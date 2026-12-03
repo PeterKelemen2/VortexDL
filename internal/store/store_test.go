@@ -39,8 +39,8 @@ func TestFreshDatabaseMigrates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 5 {
-		t.Fatalf("applied %d migrations, want 5", len(applied))
+	if len(applied) != 6 {
+		t.Fatalf("applied %d migrations, want 6", len(applied))
 	}
 	if n := count(t, st, `SELECT count(*) FROM roles WHERE name IN ('admin','user')`); n != 2 {
 		t.Fatalf("roles seeded: %d, want 2", n)

@@ -118,7 +118,7 @@ func (h *handlers) verificationRequired(email string, verified bool) bool {
 	return h.deps.Auth.RequireEmailVerification && h.emailEnabled() && email != "" && !verified
 }
 
-func (h *handlers) startSession(w http.ResponseWriter, r *http.Request, u store.User, action string) error {
+func (h *handlers) startSession(w http.ResponseWriter, r *http.Request, u store.User, action audit.Action) error {
 	token, expires, err := h.deps.Sessions.Create(r.Context(), r, u, action)
 	if err != nil {
 		return err
@@ -173,7 +173,11 @@ func (h *handlers) login(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": meFromRow(row)})
+	me := meFromRow(row)
+	if !h.withProfileImage(w, r, &me) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": me})
 }
 
 func (h *handlers) logout(w http.ResponseWriter, r *http.Request) {

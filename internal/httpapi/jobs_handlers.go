@@ -308,6 +308,15 @@ func (h *handlers) events(w http.ResponseWriter, r *http.Request, p *auth.Princi
 
 	sub := h.deps.Hub.Subscribe(p.User.ID, p.IsAdmin())
 	defer h.deps.Hub.Unsubscribe(sub)
+	// A role change between this request's authentication and Subscribe
+	// would miss Hub.Recheck, so the session is checked once more now.
+	token := auth.TokenFromRequest(r)
+	if cur, err := h.deps.Sessions.Authenticate(r.Context(), token); err != nil {
+		h.deps.Hub.SetAdmin(sub, false)
+		sub.Recheck <- struct{}{} // the loop below ends the stream
+	} else {
+		h.deps.Hub.SetAdmin(sub, cur.IsAdmin())
+	}
 
 	write := func(b []byte) bool {
 		_ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
@@ -321,7 +330,6 @@ func (h *handlers) events(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		return
 	}
 
-	token := auth.TokenFromRequest(r)
 	tick := time.NewTicker(sseHeartbeat)
 	defer tick.Stop()
 	for {
@@ -335,6 +343,16 @@ func (h *handlers) events(w http.ResponseWriter, r *http.Request, p *auth.Princi
 			if !write(frame) {
 				return
 			}
+		case <-sub.Recheck:
+			cur, err := h.deps.Sessions.Authenticate(r.Context(), token)
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					frame, _ := events.Frame("session_revoked", struct{}{})
+					write(frame)
+				}
+				return
+			}
+			h.deps.Hub.SetAdmin(sub, cur.IsAdmin())
 		case <-tick.C:
 			cur, err := h.deps.Sessions.Authenticate(r.Context(), token)
 			if err != nil {

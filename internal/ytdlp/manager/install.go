@@ -170,7 +170,7 @@ func (m *Manager) run(ctx context.Context, rel Release, asset string, activate b
 		// The audit row is written even when ctx ended (shutdown, timeout).
 		actx := context.WithoutCancel(ctx)
 		_ = m.st.WriteTx(actx, func(tx *sql.Tx) error {
-			return audit.Record(actx, tx, actor, audit.Event{Action: audit.YtdlpInstallFailed,
+			return audit.Record(actx, tx, actor, audit.Event{Action: audit.YtdlpInstallFailed, Target: audit.VersionTarget(rel.Version),
 				Details: map[string]any{"version": rel.Version, "channel": rel.Channel, "code": e.Code, "message": e.Message}}, now)
 		})
 		return e
@@ -178,7 +178,7 @@ func (m *Manager) run(ctx context.Context, rel Release, asset string, activate b
 	m.log.Info("yt-dlp installed", "version", rel.Version, "channel", rel.Channel)
 	actx := context.WithoutCancel(ctx)
 	_ = m.st.WriteTx(actx, func(tx *sql.Tx) error {
-		return audit.Record(actx, tx, actor, audit.Event{Action: audit.YtdlpInstalled,
+		return audit.Record(actx, tx, actor, audit.Event{Action: audit.YtdlpInstalled, Target: audit.VersionTarget(rel.Version),
 			Details: map[string]any{"version": rel.Version, "channel": rel.Channel}}, now)
 	})
 	if activate {
@@ -383,7 +383,7 @@ func (m *Manager) activate(ctx context.Context, version string, actor audit.Acto
 		if err := store.SetSetting(ctx, tx, stateKey, s, store.NewTime(m.now())); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, actor, audit.Event{Action: audit.YtdlpActivated,
+		return audit.Record(ctx, tx, actor, audit.Event{Action: audit.YtdlpActivated, Target: audit.VersionTarget(version),
 			Details: map[string]any{"from": from, "to": version, "pinned": s.Pinned}}, m.now())
 	})
 	if err != nil {

@@ -74,7 +74,7 @@ func (s *Service) Authenticate(ctx context.Context, actor audit.Actor, username,
 func (s *Service) recordLoginFailure(ctx context.Context, actor audit.Actor, userID int64) {
 	ev := audit.Event{Action: audit.LoginFailed}
 	if userID != 0 {
-		ev.TargetType, ev.TargetID = "user", userID
+		ev.Target = audit.UserTarget(userID)
 	} else {
 		ev.Details = map[string]any{"reason": "unknown_user"}
 	}
@@ -168,7 +168,7 @@ func (s *Service) Register(ctx context.Context, actor audit.Actor, p RegisterPar
 		self := actor
 		self.UserID, self.Username = id, p.Username
 		if err := audit.Record(ctx, tx, self, audit.Event{
-			Action: audit.Register, TargetType: "user", TargetID: id,
+			Action: audit.Register, Target: audit.UserTarget(id),
 			Details: map[string]any{"role": role, "first_user": first},
 		}, now); err != nil {
 			return err
@@ -247,7 +247,7 @@ func (s *Service) UpdateProfile(ctx context.Context, actor audit.Actor, userID i
 				return err
 			}
 			if err := audit.Record(ctx, tx, actor, audit.Event{
-				Action: audit.UsernameChanged, TargetType: "user", TargetID: userID,
+				Action: audit.UsernameChanged, Target: audit.UserTarget(userID),
 				Details: map[string]any{"from": cur.Username, "to": *p.Username},
 			}, now); err != nil {
 				return err
@@ -262,7 +262,7 @@ func (s *Service) UpdateProfile(ctx context.Context, actor audit.Actor, userID i
 				return err
 			}
 			if err := audit.Record(ctx, tx, actor, audit.Event{
-				Action: audit.EmailChanged, TargetType: "user", TargetID: userID,
+				Action: audit.EmailChanged, Target: audit.UserTarget(userID),
 				Details: map[string]any{"removed": email == ""},
 			}, now); err != nil {
 				return err
@@ -312,14 +312,14 @@ func (s *Service) ChangePassword(ctx context.Context, actor audit.Actor, userID 
 	var revoked int64
 	err = s.st.WriteTx(ctx, func(tx *sql.Tx) error {
 		now := s.now()
-		if err := store.UpdatePasswordHash(ctx, tx, userID, hash, store.NewTime(now)); err != nil {
+		if err := setPassword(ctx, tx, userID, hash, now); err != nil {
 			return err
 		}
 		if revoked, err = store.RevokeOtherSessions(ctx, tx, userID, keepSessionID, store.NewTime(now)); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, actor, audit.Event{
-			Action: audit.PasswordChanged, TargetType: "user", TargetID: userID,
+			Action: audit.PasswordChanged, Target: audit.UserTarget(userID),
 			Details: map[string]any{"other_sessions_revoked": revoked},
 		}, now)
 	})
@@ -439,7 +439,7 @@ func (s *Service) VerifyEmail(ctx context.Context, actor audit.Actor, token stri
 		}
 		self := actor
 		self.UserID, self.Username = u.ID, u.Username
-		return audit.Record(ctx, tx, self, audit.Event{Action: audit.EmailVerified, TargetType: "user", TargetID: u.ID}, now)
+		return audit.Record(ctx, tx, self, audit.Event{Action: audit.EmailVerified, Target: audit.UserTarget(u.ID)}, now)
 	})
 }
 
@@ -475,8 +475,18 @@ func (s *Service) ResetPassword(ctx context.Context, actor audit.Actor, token, n
 		self := actor
 		self.UserID, self.Username = u.ID, u.Username
 		return audit.Record(ctx, tx, self, audit.Event{
-			Action: audit.PasswordReset, TargetType: "user", TargetID: u.ID,
+			Action: audit.PasswordReset, Target: audit.UserTarget(u.ID),
 			Details: map[string]any{"sessions_revoked": revoked},
 		}, now)
 	})
+}
+
+// setPassword stores a new password hash and cancels any pending
+// password-reset link: whoever holds an old link (someone with access to
+// the mailbox, say) must not be able to undo a password change.
+func setPassword(ctx context.Context, tx *sql.Tx, userID int64, hash string, now time.Time) error {
+	if err := store.UpdatePasswordHash(ctx, tx, userID, hash, store.NewTime(now)); err != nil {
+		return err
+	}
+	return store.SetToken(ctx, tx, store.TokenPasswordReset, userID, "", sql.Null[store.Time]{})
 }

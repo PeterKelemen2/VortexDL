@@ -168,7 +168,7 @@ func (s *Service) Create(ctx context.Context, actor audit.Actor, p CreateParams)
 			details["password_policy_bypassed"] = true
 		}
 		if err := audit.Record(ctx, tx, actor, audit.Event{
-			Action: audit.UserCreated, TargetType: "user", TargetID: id, Details: details,
+			Action: audit.UserCreated, Target: audit.UserTarget(id), Details: details,
 		}, now); err != nil {
 			return err
 		}
@@ -203,7 +203,7 @@ func (s *Service) SetPassword(ctx context.Context, actor audit.Actor, p SetPassw
 			return err
 		}
 		now := s.now()
-		if err := store.UpdatePasswordHash(ctx, tx, u.ID, hash, store.NewTime(now)); err != nil {
+		if err := setPassword(ctx, tx, u.ID, hash, now); err != nil {
 			return err
 		}
 		if !p.KeepSessions {
@@ -216,7 +216,7 @@ func (s *Service) SetPassword(ctx context.Context, actor audit.Actor, p SetPassw
 			details["password_policy_bypassed"] = true
 		}
 		return audit.Record(ctx, tx, actor, audit.Event{
-			Action: audit.UserPasswordSet, TargetType: "user", TargetID: u.ID, Details: details,
+			Action: audit.UserPasswordSet, Target: audit.UserTarget(u.ID), Details: details,
 		}, now)
 	})
 	return revoked, err
@@ -260,7 +260,7 @@ func (s *Service) SetRole(ctx context.Context, actor audit.Actor, username, role
 			details["last_admin_rule_bypassed"] = true
 		}
 		return audit.Record(ctx, tx, actor, audit.Event{
-			Action: audit.UserRoleChanged, TargetType: "user", TargetID: u.ID, Details: details,
+			Action: audit.UserRoleChanged, Target: audit.UserTarget(u.ID), Details: details,
 		}, now)
 	})
 	return changed, err
@@ -280,7 +280,7 @@ func (s *Service) RevokeSessions(ctx context.Context, actor audit.Actor, usernam
 			return err
 		}
 		return audit.Record(ctx, tx, actor, audit.Event{
-			Action: audit.UserSessionsRevoked, TargetType: "user", TargetID: u.ID,
+			Action: audit.UserSessionsRevoked, Target: audit.UserTarget(u.ID),
 			Details: map[string]any{"sessions_revoked": revoked},
 		}, now)
 	})

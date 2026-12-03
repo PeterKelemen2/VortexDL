@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -294,5 +295,47 @@ func TestRegister(t *testing.T) {
 	u, first, err = svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Email: "b@x.io", Password: goodPassword, Open: true, EmailEnabled: true})
 	if err != nil || first || u.Role != "user" || u.EmailVerified {
 		t.Fatalf("open: %+v %v %v", u, first, err)
+	}
+}
+
+// Any password change cancels a pending reset link, so whoever holds the
+// link (someone in the user's mailbox, say) can't undo it.
+func TestPasswordChangeCancelsResetLink(t *testing.T) {
+	ctx := context.Background()
+	_, svc := setup(t)
+	u, err := svc.Create(ctx, audit.CLI, users.CreateParams{Username: "bob", Role: "user", Password: goodPassword, Email: "bob@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Create(ctx, audit.CLI, users.CreateParams{Username: "root", Role: "admin", Password: goodPassword}); err != nil {
+		t.Fatal(err)
+	}
+	current := goodPassword
+	for name, change := range map[string]func(pw string) error{
+		"own change": func(pw string) error {
+			_, err := svc.ChangePassword(ctx, audit.System, u.ID, current, pw, 0)
+			return err
+		},
+		"admin set": func(pw string) error {
+			_, err := svc.AdminSetPassword(ctx, audit.System, u.ID, "bob", pw, false)
+			return err
+		},
+		"cli set": func(pw string) error {
+			_, err := svc.SetPassword(ctx, audit.CLI, users.SetPasswordParams{Username: "bob", Password: pw})
+			return err
+		},
+	} {
+		token, _, err := svc.IssuePasswordReset(ctx, "bob@example.com", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := "changed-by-" + strings.ReplaceAll(name, " ", "-") + "-pw"
+		if err := change(next); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		current = next
+		if err := svc.ResetPassword(ctx, audit.System, token, "attacker-chosen-password"); !errors.Is(err, users.ErrInvalidToken) {
+			t.Fatalf("%s: the old reset link still works: %v", name, err)
+		}
 	}
 }

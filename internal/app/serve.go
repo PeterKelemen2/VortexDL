@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/PeterKelemen2/VortexDL/internal/auth"
+	"github.com/PeterKelemen2/VortexDL/internal/avatars"
 	"github.com/PeterKelemen2/VortexDL/internal/config"
 	"github.com/PeterKelemen2/VortexDL/internal/egress"
 	"github.com/PeterKelemen2/VortexDL/internal/events"
@@ -121,6 +122,19 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	defer stopJanitor()
 	go janitor(janitorCtx, sessions, limits, log)
 
+	// Profile images from the Python version are re-encoded once, in the
+	// background; until then those users show no avatar.
+	avatarSvc := avatars.New(cfg.Avatars, st, log)
+	importCtx, stopImport := context.WithCancel(context.Background())
+	importDone := make(chan struct{})
+	go func() {
+		defer close(importDone)
+		if err := avatarSvc.ImportLegacy(importCtx); err != nil && importCtx.Err() == nil {
+			log.Error("importing profile images from the Python version failed", "err", err)
+		}
+	}()
+	defer func() { stopImport(); <-importDone }()
+
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.ListenAddr, err)
@@ -145,9 +159,11 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 				PasswordResetTTL:         cfg.PasswordResetTTL,
 				CookieSecure:             cfg.CookieSecure,
 			},
-			Jobs:  jobSvc,
-			Hub:   hub,
-			Ytdlp: ytdlpMgr,
+			Jobs:    jobSvc,
+			Hub:     hub,
+			Ytdlp:   ytdlpMgr,
+			Avatars: avatarSvc,
+			Config:  cfg,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,

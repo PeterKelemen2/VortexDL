@@ -58,6 +58,7 @@ type Config struct {
 
 	Downloads Downloads
 	Ytdlp     Ytdlp
+	Avatars   Avatars
 
 	// Warnings are non-fatal problems to log once the logger exists.
 	Warnings []string
@@ -263,6 +264,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c.loadRateLimits(&r)
 	c.loadDownloads(&r)
 	c.loadYtdlp(&r)
+	c.loadAvatars(&r)
 
 	for _, name := range []string{"JWT_SECRET", "JWT_ISSUER", "JWT_AUDIENCE", "JWT_ALGORITHM", "COOKIE_SAMESITE", "CORS_ORIGINS", "RATE_LIMIT_REFRESH"} {
 		if getenv(name) != "" {
@@ -486,6 +488,47 @@ func (c *Config) loadYtdlp(r *reader) {
 		r.fail(fmt.Errorf("YTDLP_CHECK_TIME must be HH:MM (24-hour), got %q", y.CheckTime))
 	}
 	c.Ytdlp = y
+}
+
+// Avatars configures profile images (plan §3.7).
+type Avatars struct {
+	// Dir holds the re-encoded images (PROFILE_IMAGE_DIR, default
+	// <data dir>/avatars).
+	Dir string
+	// MaxBytes caps an upload (PROFILE_IMAGE_MAX_SIZE_MB, default 5).
+	MaxBytes int64
+	// LegacyDir is where the Python version kept uploads
+	// (PROFILE_IMAGE_UPLOAD_DIR, default the "uploads" folder next to the
+	// data folder: /app/uploads in the old container). Its images are
+	// imported once and never served from there.
+	LegacyDir string
+}
+
+func (c *Config) loadAvatars(r *reader) {
+	dataDir := filepath.Dir(c.DatabasePath)
+	a := Avatars{
+		Dir:       r.str("PROFILE_IMAGE_DIR", filepath.Join(dataDir, "avatars")),
+		LegacyDir: r.str("PROFILE_IMAGE_UPLOAD_DIR", filepath.Join(filepath.Dir(dataDir), "uploads")),
+	}
+	mb := r.integer("PROFILE_IMAGE_MAX_SIZE_MB", 5)
+	if mb < 1 || mb > 50 {
+		r.fail(fmt.Errorf("PROFILE_IMAGE_MAX_SIZE_MB must be between 1 and 50, got %d", mb))
+	}
+	a.MaxBytes = int64(mb) << 20
+	for _, dir := range []*string{&a.Dir, &a.LegacyDir} {
+		if abs, err := filepath.Abs(*dir); err != nil {
+			r.fail(fmt.Errorf("profile image folder: %w", err))
+		} else {
+			*dir = abs
+		}
+	}
+	for _, name := range []string{"PROFILE_IMAGE_UPLOAD_SUBDIR", "PROFILE_IMAGE_URL_PATH", "PROFILE_IMAGE_VARIANT_AVATAR_SIZE",
+		"PROFILE_IMAGE_VARIANT_THUMBNAIL_SIZE", "PROFILE_IMAGE_VARIANT_PREVIEW_SIZE", "PROFILE_IMAGE_VARIANT_QUALITY", "PROFILE_IMAGE_VARIANT_SEPARATOR"} {
+		if r.getenv(name) != "" {
+			c.warn(name + " is no longer used and can be removed: profile images are re-encoded and served by the app")
+		}
+	}
+	c.Avatars = a
 }
 
 func validAssetName(s string) bool {

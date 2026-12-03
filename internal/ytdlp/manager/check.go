@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/PeterKelemen2/VortexDL/internal/audit"
@@ -25,7 +24,8 @@ type releaseCache struct {
 
 func releasesKey(channel string) string { return "ytdlp.releases." + channel }
 
-func dismissedKey(userID int64) string { return "ytdlp.dismissed." + strconv.FormatInt(userID, 10) }
+// dismissedKey is the per-admin dismissal setting; user deletion removes it.
+func dismissedKey(userID int64) string { return store.DismissedSettingKey(userID) }
 
 // cachedReleases returns the stored list without asking GitHub; ok is false
 // when there is none.

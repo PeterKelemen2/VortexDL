@@ -236,7 +236,7 @@ func (e *env) status(userID int64) Status {
 
 // audits returns the details of the audit rows of action, oldest first,
 // with the actor type under "actor_type".
-func (e *env) audits(action string) []map[string]any {
+func (e *env) audits(action audit.Action) []map[string]any {
 	e.t.Helper()
 	rows, err := e.st.R.QueryContext(e.ctx,
 		`SELECT actor_type, COALESCE(details, '{}') FROM audit_logs WHERE action = ? ORDER BY id`, action)

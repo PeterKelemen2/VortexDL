@@ -12,33 +12,62 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 )
 
-// Actions. The full list is AuditAction in api/openapi.yaml.
+// Action names one kind of audited change. The set must equal AuditAction
+// in api/openapi.yaml (TestActionsMatchSpec checks).
+type Action string
+
+// Actions.
 const (
-	UserCreated         = "admin.user_created"
-	UserRoleChanged     = "admin.user_role_changed"
-	UserPasswordSet     = "admin.user_password_set"
-	UserSessionsRevoked = "admin.user_sessions_revoked"
+	UserCreated         Action = "admin.user_created"
+	UserUpdated         Action = "admin.user_updated"
+	UserRoleChanged     Action = "admin.user_role_changed"
+	UserPasswordSet     Action = "admin.user_password_set"
+	UserSessionsRevoked Action = "admin.user_sessions_revoked"
+	UserDeleted         Action = "admin.user_deleted"
 
-	Login              = "user.login"
-	LoginFailed        = "user.login_failed"
-	Logout             = "user.logout"
-	Register           = "user.register"
-	PasswordChanged    = "user.password_changed"
-	PasswordReset      = "user.password_reset"
-	UsernameChanged    = "user.username_changed"
-	EmailChanged       = "user.email_changed"
-	EmailVerified      = "user.email_verified"
-	OwnSessionsRevoked = "user.sessions_revoked"
+	Login              Action = "user.login"
+	LoginFailed        Action = "user.login_failed"
+	Logout             Action = "user.logout"
+	Register           Action = "user.register"
+	PasswordChanged    Action = "user.password_changed"
+	PasswordReset      Action = "user.password_reset"
+	UsernameChanged    Action = "user.username_changed"
+	EmailChanged       Action = "user.email_changed"
+	EmailVerified      Action = "user.email_verified"
+	OwnSessionsRevoked Action = "user.sessions_revoked"
+	AvatarChanged      Action = "user.avatar_changed"
 
-	DestinationFolderCreated  = "destination.folder_created"
-	JobCompletedToDestination = "job.completed_to_destination"
+	DestinationFolderCreated  Action = "destination.folder_created"
+	JobCompletedToDestination Action = "job.completed_to_destination"
 
-	YtdlpChecked         = "ytdlp.checked"
-	YtdlpInstalled       = "ytdlp.installed"
-	YtdlpInstallFailed   = "ytdlp.install_failed"
-	YtdlpActivated       = "ytdlp.activated"
-	YtdlpSettingsChanged = "ytdlp.settings_changed"
+	YtdlpChecked         Action = "ytdlp.checked"
+	YtdlpInstalled       Action = "ytdlp.installed"
+	YtdlpInstallFailed   Action = "ytdlp.install_failed"
+	YtdlpActivated       Action = "ytdlp.activated"
+	YtdlpSettingsChanged Action = "ytdlp.settings_changed"
 )
+
+// Actions lists every Action.
+var Actions = []Action{
+	UserCreated, UserUpdated, UserRoleChanged, UserPasswordSet, UserSessionsRevoked, UserDeleted,
+	Login, LoginFailed, Logout, Register, PasswordChanged, PasswordReset, UsernameChanged,
+	EmailChanged, EmailVerified, OwnSessionsRevoked, AvatarChanged,
+	DestinationFolderCreated, JobCompletedToDestination,
+	YtdlpChecked, YtdlpInstalled, YtdlpInstallFailed, YtdlpActivated, YtdlpSettingsChanged,
+}
+
+// Target is what an action changed: target_type and target_id in the log.
+type Target struct {
+	Type string // "user", "job", "destination" or "ytdlp"
+	ID   string
+}
+
+// UserTarget, JobTarget, DestinationTarget and VersionTarget build the
+// Target of each kind.
+func UserTarget(id int64) Target           { return Target{"user", strconv.FormatInt(id, 10)} }
+func JobTarget(id int64) Target            { return Target{"job", strconv.FormatInt(id, 10)} }
+func DestinationTarget(name string) Target { return Target{"destination", name} }
+func VersionTarget(version string) Target  { return Target{"ytdlp", version} }
 
 // Actor types.
 const (
@@ -68,17 +97,17 @@ var Scheduler = Actor{Type: ActorScheduler}
 
 // Event is one action to record.
 type Event struct {
-	Action     string
-	TargetType string
-	TargetID   int64
-	Details    map[string]any
+	Action Action
+	Target Target // zero when the action has no target
+	// Details are action-specific fields. Never put secrets in them.
+	Details map[string]any
 }
 
 // Record writes ev, performed by actor, using q (normally the transaction
 // that made the change).
 func Record(ctx context.Context, q store.Querier, actor Actor, ev Event, now time.Time) error {
 	row := store.AuditRow{
-		Action:    ev.Action,
+		Action:    string(ev.Action),
 		ActorType: actor.Type,
 		Details:   ev.Details,
 		CreatedAt: store.NewTime(now),
@@ -92,9 +121,9 @@ func Record(ctx context.Context, q store.Querier, actor Actor, ev Event, now tim
 	if actor.IP != "" {
 		row.IPAddress = sql.NullString{String: actor.IP, Valid: true}
 	}
-	if ev.TargetType != "" {
-		row.TargetType = sql.NullString{String: ev.TargetType, Valid: true}
-		row.TargetID = sql.NullString{String: strconv.FormatInt(ev.TargetID, 10), Valid: true}
+	if ev.Target.Type != "" {
+		row.TargetType = sql.NullString{String: ev.Target.Type, Valid: true}
+		row.TargetID = sql.NullString{String: ev.Target.ID, Valid: true}
 	}
 	return store.InsertAudit(ctx, q, row)
 }

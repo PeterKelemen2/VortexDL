@@ -189,8 +189,8 @@ func TestYtdlpInstallUseListStatus(t *testing.T) {
 	}
 
 	actions := h.cliAuditActions()
-	for _, want := range []string{audit.YtdlpInstalled, audit.YtdlpActivated, audit.YtdlpChecked} {
-		if !slices.Contains(actions, want) {
+	for _, want := range []audit.Action{audit.YtdlpInstalled, audit.YtdlpActivated, audit.YtdlpChecked} {
+		if !slices.Contains(actions, string(want)) {
 			t.Errorf("no %s audit row with actor cli; got %v", want, actions)
 		}
 	}
@@ -249,7 +249,7 @@ func TestYtdlpTamperedRelease(t *testing.T) {
 	if strOf(st.ActiveVersion) != "2026.09.01" || slices.Contains(st.InstalledVersions, "2026.09.15") {
 		t.Fatalf("after tampered install: %+v", st)
 	}
-	if !slices.Contains(h.cliAuditActions(), audit.YtdlpInstallFailed) {
+	if !slices.Contains(h.cliAuditActions(), string(audit.YtdlpInstallFailed)) {
 		t.Fatal("the failed install wasn't audited")
 	}
 }

@@ -521,8 +521,8 @@ paths:
       operationId: getAvatarImage
       summary: Image bytes
       description: |
-        - Any signed-in user can fetch another user's **active** image, for example for the admin user list.
-        - Inactive images can only be fetched by their owner.
+        - Any signed-in user can fetch the `avatar`, `thumbnail` and `preview` sizes of another user's **active** image, for example for the admin user list.
+        - The `master` (the whole uploaded photo, before the crop) and inactive images can only be fetched by their owner.
         - Responses use `Cache-Control: private` and `X-Content-Type-Options: nosniff`.
       responses:
         "200":
@@ -932,6 +932,7 @@ paths:
               schema: { $ref: "#/components/schemas/AdminUserPage" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
     post:
       tags: [admin]
       operationId: adminCreateUser
@@ -1036,7 +1037,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422":
-          description: "`confirmation_mismatch`"
+          description: "`validation_failed` (no `confirm_username`) or `confirmation_mismatch`"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1113,6 +1114,7 @@ paths:
               schema: { $ref: "#/components/schemas/AuditPage" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /admin/settings:
     get:
@@ -1990,6 +1992,7 @@ components:
         - user.email_changed
         - user.email_verified
         - user.sessions_revoked
+        - user.avatar_changed
         - admin.user_created
         - admin.user_updated
         - admin.user_role_changed
@@ -2009,7 +2012,13 @@ components:
       additionalProperties: false
       properties:
         id: { type: integer }
-        action: { $ref: "#/components/schemas/AuditAction" }
+        action:
+          type: string
+          description: >-
+            One of AuditAction for events this version recorded. Events
+            recorded by the Python version keep their original name, which
+            may not be in AuditAction (for example `user.2fa_enabled` or
+            `user.api_key_created`).
         actor_type:
           type: string
           enum: [user, cli, scheduler, system]
@@ -2025,7 +2034,7 @@ components:
           description: The target's ID, a destination name or a version.
         details:
           type: object
-          description: 'Action-specific fields, for example `{"from": "user", "to": "admin"}`. Never contains secrets.'
+          description: 'Action-specific fields, for example `{"from": "user", "to": "admin"}`. Never contains secrets. Events recorded by the Python version have `{"legacy_detail": "<its free-form text>"}` when it stored any, otherwise `{}`.'
           additionalProperties: true
         ip_address: { type: [string, "null"] }
         created_at: { $ref: "#/components/schemas/Timestamp" }

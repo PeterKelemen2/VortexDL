@@ -14,7 +14,11 @@ import (
 )
 
 func (h *handlers) getMe(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
-	writeJSON(w, http.StatusOK, meFromRow(p.User))
+	me := meFromRow(p.User)
+	if !h.withProfileImage(w, r, &me) {
+		return
+	}
+	writeJSON(w, http.StatusOK, me)
 }
 
 // passwordBackoffKey is the backoff key for current-password checks, so a
@@ -75,7 +79,11 @@ func (h *handlers) updateMe(w http.ResponseWriter, r *http.Request, p *auth.Prin
 	if emailChanged && h.emailEnabled() {
 		h.sendVerification(r.Context(), u.ID)
 	}
-	writeJSON(w, http.StatusOK, meFromUser(u))
+	me := meFromUser(u)
+	if !h.withProfileImage(w, r, &me) {
+		return
+	}
+	writeJSON(w, http.StatusOK, me)
 }
 
 type changePasswordRequest struct {

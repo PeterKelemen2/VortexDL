@@ -5,10 +5,12 @@ import (
 	"io"
 	"net/url"
 	"testing"
+
+	"github.com/PeterKelemen2/VortexDL/internal/audit"
 )
 
 func TestDestinationEndpoints(t *testing.T) {
-	_, admin, bob := jobStack(t)
+	s, admin, bob := jobStack(t)
 
 	var list []map[string]any
 	if err := json.Unmarshal(admin.must(200, "GET", "/destinations", nil).raw, &list); err != nil {
@@ -21,6 +23,9 @@ func TestDestinationEndpoints(t *testing.T) {
 	r := admin.must(201, "POST", "/destinations/Videos/folders", map[string]string{"path": "Shows/New Show/"})
 	if r.body["path"] != "Shows/New Show" || r.body["destination"] != "Videos" {
 		t.Fatalf("create folder: %v", r.body)
+	}
+	if d := s.expectAudit("createDestinationFolder", audit.DestinationFolderCreated, admin.myID(), audit.DestinationTarget("Videos")).Details; d["path"] != "Shows/New Show" || d["destination"] != "Videos" {
+		t.Fatalf("folder audit details: %v", d)
 	}
 	if r := admin.do("POST", "/destinations/Videos/folders", map[string]string{"path": "Shows/New Show"}); r.status != 409 || r.code() != "folder_exists" {
 		t.Fatalf("existing folder: %d %s", r.status, r.raw)
@@ -36,6 +41,9 @@ func TestDestinationEndpoints(t *testing.T) {
 	folders := r.body["folders"].([]any)
 	if r.body["path"] != "Shows" || len(folders) != 1 || folders[0].(map[string]any)["name"] != "New Show" || r.body["truncated"] != false {
 		t.Fatalf("browse: %v", r.body)
+	}
+	if n := s.auditCount(audit.DestinationFolderCreated); n != 1 {
+		t.Fatalf("refused folder creations audited: %d rows", n)
 	}
 	if r := admin.do("GET", "/destinations/Videos/browse?path="+url.QueryEscape("../.."), nil); r.status != 422 {
 		t.Fatalf("browse ..: %d", r.status)
@@ -69,6 +77,11 @@ func TestDownloadToDestinationHTTP(t *testing.T) {
 	f := j["files"].([]any)[0].(map[string]any)
 	if j["status"] != "finished" || f["relative_path"] != "Movies/Fake Video.mp4" || j["files_expire_at"] != nil {
 		t.Fatalf("job: %v", j)
+	}
+	ja := s.expectAudit("createDownloadJob", audit.JobCompletedToDestination, admin.myID(), audit.JobTarget(int64(id)))
+	if files, _ := ja.Details["files"].([]any); ja.Details["destination"] != "Videos" || ja.Details["subfolder"] != "Movies" ||
+		len(files) != 1 || files[0] != "Movies/Fake Video.mp4" {
+		t.Fatalf("job audit details: %v", ja.Details)
 	}
 	res := admin.raw("GET", "/jobs/"+jsonNum(id)+"/files/0", nil)
 	body, _ := io.ReadAll(res.Body)

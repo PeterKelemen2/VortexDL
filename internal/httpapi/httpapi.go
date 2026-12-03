@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/PeterKelemen2/VortexDL/internal/auth"
+	"github.com/PeterKelemen2/VortexDL/internal/avatars"
+	"github.com/PeterKelemen2/VortexDL/internal/config"
 	"github.com/PeterKelemen2/VortexDL/internal/events"
 	"github.com/PeterKelemen2/VortexDL/internal/jobs"
 	"github.com/PeterKelemen2/VortexDL/internal/mail"
@@ -47,6 +49,13 @@ type Deps struct {
 
 	// Ytdlp serves /admin/ytdlp*; nil leaves those routes out.
 	Ytdlp *manager.Manager
+
+	// Avatars serves /auth/me/avatars* and /media/avatars/*; nil leaves
+	// those routes out (and profile_image is always null).
+	Avatars *avatars.Service
+
+	// Config is the effective configuration, for GET /admin/settings.
+	Config config.Config
 }
 
 // AuthSettings are the account-related settings handlers need.
@@ -132,6 +141,11 @@ func (h *handlers) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /auth/sessions/{session_id}", h.user(h.revokeSession))
 
 	mux.HandleFunc("POST /admin/users", h.admin(h.adminCreateUser))
+	h.adminUserRoutes(mux)
+	h.adminAuditRoutes(mux)
+	if h.deps.Avatars != nil {
+		h.avatarRoutes(mux)
+	}
 
 	if h.deps.Jobs != nil && h.deps.Hub != nil {
 		h.jobRoutes(mux)

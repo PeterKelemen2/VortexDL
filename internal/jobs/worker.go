@@ -240,7 +240,7 @@ func (s *Service) finish(ctx context.Context, j store.Job, files []store.JobFile
 			paths[i] = f.Path
 		}
 		return audit.Record(ctx, tx, audit.Actor{Type: audit.ActorUser, UserID: u.ID, Username: u.Username},
-			audit.Event{Action: audit.JobCompletedToDestination, TargetType: "job", TargetID: j.ID, Details: map[string]any{
+			audit.Event{Action: audit.JobCompletedToDestination, Target: audit.JobTarget(j.ID), Details: map[string]any{
 				"destination": j.Destination, "subfolder": j.Subfolder.String, "files": paths,
 			}}, now.Time)
 	})

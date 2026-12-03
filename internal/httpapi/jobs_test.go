@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PeterKelemen2/VortexDL/internal/audit"
 	"github.com/PeterKelemen2/VortexDL/internal/config"
 )
 
@@ -79,6 +80,9 @@ func TestJobLifecycleHTTP(t *testing.T) {
 	}
 	if strings.Contains(string(bob.must(200, "GET", "/jobs/"+jsonNum(id), nil).raw), s.cfg.DeviceDir) {
 		t.Fatal("response contains a server path")
+	}
+	if n := s.auditCount(audit.JobCompletedToDestination); n != 0 {
+		t.Fatalf("device job audited as saved to a destination: %d rows", n)
 	}
 
 	// Whole file.

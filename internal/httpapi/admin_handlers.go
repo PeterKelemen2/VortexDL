@@ -52,10 +52,14 @@ func (h *handlers) adminCreateUser(w http.ResponseWriter, r *http.Request, p *au
 		h.serviceError(w, r, err, "password")
 		return
 	}
-	resp := map[string]any{"user": adminUserJSON{
-		ID: u.ID, Username: u.Username, Email: optEmail(u.Email), EmailVerified: u.EmailVerified,
-		Role: u.Role, CreatedAt: u.CreatedAt.UTC(), UpdatedAt: u.UpdatedAt.UTC(),
-	}}
+	// Read back through the same query as GET /admin/users/{id}, so every
+	// AdminUser field (sessions, avatar, last seen) is filled the same way.
+	view, err := h.deps.Users.AdminGet(r.Context(), u.ID)
+	if err != nil {
+		h.internalError(w, r, err)
+		return
+	}
+	resp := map[string]any{"user": h.adminUserFrom(view)}
 	if req.GeneratePassword {
 		resp["generated_password"] = pw
 	}

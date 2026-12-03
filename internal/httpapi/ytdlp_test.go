@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PeterKelemen2/VortexDL/internal/audit"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/manager/managertest"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/ytdlptest"
 )
@@ -163,6 +164,7 @@ func TestYtdlpFlow(t *testing.T) {
 	if d := s.lastAudit("ytdlp.installed", adminID); d["version"] != ytNew {
 		t.Fatalf("installed audit: %v", d)
 	}
+	s.expectAudit("installYtdlp", audit.YtdlpInstalled, int64(adminID), audit.VersionTarget(ytNew))
 	if d := s.lastAudit("ytdlp.activated", adminID); d["to"] != ytNew {
 		t.Fatalf("activated audit: %v", d)
 	}
@@ -175,6 +177,7 @@ func TestYtdlpFlow(t *testing.T) {
 	if d := s.lastAudit("ytdlp.checked", adminID); d["ok"] != true || d["latest"] != ytNew {
 		t.Fatalf("checked audit: %v", d)
 	}
+	s.expectAudit("checkYtdlpUpdates", audit.YtdlpChecked, int64(adminID), audit.Target{})
 
 	// Install the older one without activating it, then roll back to it.
 	admin.must(202, "POST", "/admin/ytdlp/install", map[string]any{"version": ytOld, "channel": "stable", "activate": false})
@@ -189,6 +192,7 @@ func TestYtdlpFlow(t *testing.T) {
 	if d := s.lastAudit("ytdlp.activated", adminID); d["from"] != ytNew || d["to"] != ytOld || d["pinned"] != true {
 		t.Fatalf("rollback audit: %v", d)
 	}
+	s.expectAudit("activateYtdlp", audit.YtdlpActivated, int64(adminID), audit.VersionTarget(ytOld))
 
 	// The check now finds an update.
 	st = admin.must(200, "POST", "/admin/ytdlp/check", nil).body
@@ -225,6 +229,7 @@ func TestYtdlpFlow(t *testing.T) {
 	if to, _ := d["to"].(map[string]any); to["auto_update"] != "off" || to["channel"] != "nightly" {
 		t.Fatalf("settings audit: %v", d)
 	}
+	s.expectAudit("updateYtdlpSettings", audit.YtdlpSettingsChanged, int64(adminID), audit.Target{})
 
 	// Errors: unknown and missing versions.
 	if r := admin.do("POST", "/admin/ytdlp/activate", map[string]any{"version": "2025.01.01"}); r.status != 404 || r.code() != "version_not_installed" {
@@ -232,6 +237,9 @@ func TestYtdlpFlow(t *testing.T) {
 	}
 	if r := admin.do("POST", "/admin/ytdlp/install", map[string]any{"version": "2025.01.01", "channel": "stable"}); r.status != 404 || r.code() != "version_not_found" {
 		t.Fatalf("install unknown: %d %s", r.status, r.raw)
+	}
+	if a, i, f := s.auditCount(audit.YtdlpActivated), s.auditCount(audit.YtdlpInstalled), s.auditCount(audit.YtdlpInstallFailed); a != 2 || i != 2 || f != 0 {
+		t.Fatalf("refused requests audited: %d activated, %d installed, %d failed rows", a, i, f)
 	}
 }
 
@@ -251,6 +259,7 @@ func TestYtdlpInstallFailure(t *testing.T) {
 	if d := s.lastAudit("ytdlp.install_failed", adminID); d["version"] != "2026.11.21" || d["code"] != "checksum_mismatch" {
 		t.Fatalf("install_failed audit: %v", d)
 	}
+	s.expectAudit("installYtdlp", audit.YtdlpInstallFailed, int64(adminID), audit.VersionTarget("2026.11.21"))
 	if rows := s.auditRows("ytdlp.installed"); len(rows) != 0 {
 		t.Fatalf("tampered release audited as installed: %v", rows)
 	}

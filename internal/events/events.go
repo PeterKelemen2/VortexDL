@@ -21,6 +21,9 @@ type Sub struct {
 	// C delivers encoded frames. It is closed when the hub drops the
 	// subscriber or shuts down.
 	C chan []byte
+	// Recheck asks the stream to authenticate its session again now (see
+	// Hub.Recheck).
+	Recheck chan struct{}
 
 	admin bool
 }
@@ -38,7 +41,7 @@ func NewHub() *Hub { return &Hub{subs: map[*Sub]struct{}{}} }
 // Subscribe registers a stream. On a closed hub the returned channel is
 // already closed.
 func (h *Hub) Subscribe(userID int64, admin bool) *Sub {
-	s := &Sub{UserID: userID, C: make(chan []byte, bufferSize), admin: admin}
+	s := &Sub{UserID: userID, C: make(chan []byte, bufferSize), Recheck: make(chan struct{}, 1), admin: admin}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -55,6 +58,26 @@ func (h *Hub) SetAdmin(s *Sub, admin bool) {
 	h.mu.Lock()
 	s.admin = admin
 	h.mu.Unlock()
+}
+
+// Recheck is called after an admin changed userID's role, password or
+// sessions, or deleted the account. Their streams stop getting admin events
+// at once and re-authenticate without waiting for the next heartbeat, so a
+// revoked session ends with session_revoked right away and a re-check that
+// still finds an admin restores the admin events.
+func (h *Hub) Recheck(userID int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for s := range h.subs {
+		if s.UserID != userID {
+			continue
+		}
+		s.admin = false
+		select {
+		case s.Recheck <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // Unsubscribe removes s. It is safe to call more than once.

@@ -37,7 +37,7 @@ func (s *Service) CreateFolder(ctx context.Context, actor audit.Actor, name, pat
 	}
 	now := s.now()
 	err = s.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		return audit.Record(ctx, tx, actor, audit.Event{Action: audit.DestinationFolderCreated,
+		return audit.Record(ctx, tx, actor, audit.Event{Action: audit.DestinationFolderCreated, Target: audit.DestinationTarget(name),
 			Details: map[string]any{"destination": name, "path": clean}}, now)
 	})
 	if err != nil {

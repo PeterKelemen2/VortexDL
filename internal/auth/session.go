@@ -76,7 +76,7 @@ func hashToken(token string) []byte {
 
 // Create starts a session for userID and returns the token for the cookie.
 // If action is not empty, an audit event is written in the same transaction.
-func (m *Sessions) Create(ctx context.Context, r *http.Request, user store.User, action string) (string, time.Time, error) {
+func (m *Sessions) Create(ctx context.Context, r *http.Request, user store.User, action audit.Action) (string, time.Time, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", time.Time{}, err
@@ -106,7 +106,7 @@ func (m *Sessions) Create(ctx context.Context, r *http.Request, user store.User,
 		}
 		p := Principal{SessionID: id, User: user}
 		return audit.Record(ctx, tx, p.Actor(ci), audit.Event{
-			Action: action, TargetType: "user", TargetID: user.ID,
+			Action: action, Target: audit.UserTarget(user.ID),
 			Details: map[string]any{"session_id": id},
 		}, now)
 	})
@@ -153,14 +153,14 @@ func (m *Sessions) Rotate(ctx context.Context, r *http.Request, p *Principal) (s
 // Revoke ends one of a user's sessions and audits it with action (Logout for
 // the session's own logout, OwnSessionsRevoked otherwise). It returns
 // store.ErrNotFound if the session isn't the user's or is already over.
-func (m *Sessions) Revoke(ctx context.Context, actor audit.Actor, userID, sessionID int64, action string) error {
+func (m *Sessions) Revoke(ctx context.Context, actor audit.Actor, userID, sessionID int64, action audit.Action) error {
 	return m.st.WriteTx(ctx, func(tx *sql.Tx) error {
 		now := m.now()
 		if err := store.RevokeSession(ctx, tx, userID, sessionID, store.NewTime(now)); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, actor, audit.Event{
-			Action: action, TargetType: "user", TargetID: userID,
+			Action: action, Target: audit.UserTarget(userID),
 			Details: map[string]any{"session_id": sessionID},
 		}, now)
 	})
@@ -176,7 +176,7 @@ func (m *Sessions) RevokeOthers(ctx context.Context, actor audit.Actor, userID, 
 			return err
 		}
 		return audit.Record(ctx, tx, actor, audit.Event{
-			Action: audit.OwnSessionsRevoked, TargetType: "user", TargetID: userID,
+			Action: audit.OwnSessionsRevoked, Target: audit.UserTarget(userID),
 			Details: map[string]any{"sessions_revoked": n},
 		}, now)
 	})

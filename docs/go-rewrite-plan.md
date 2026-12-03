@@ -317,6 +317,56 @@ Further rules:
   3. Cancel the workers. Their jobs return to `queued`, and their staging directories are removed.
   4. Close the DB.
 
+**As built (phase 5):**
+- **Image pipeline** (`internal/media`):
+  - JPEG, PNG and WebP are detected from the bytes; GIF, SVG and animated WebP are refused (`unsupported_image`).
+  - Limits: `PROFILE_IMAGE_MAX_SIZE_MB` (5), 16 MP, 8000 px on a side (checked with `DecodeConfig` before decoding), at least 32 px.
+  - EXIF orientation is read from JPEG APP1, WebP `EXIF` and PNG `eXIf` with a bounds-checked parser.
+  - The master is re-encoded as JPEG (quality 90), or as PNG if any pixel isn't opaque. Variants are 120/200/420 px squares, JPEG or PNG by the same rule, so a variant's type can differ from the master's.
+  - One image is processed at a time: a hostile 16 MP 16-bit PNG needs about 250 MB while it is decoded and oriented, and profile photos are rare.
+- **Storage** (`internal/avatars`, migration `00006`):
+  - Files: `PROFILE_IMAGE_DIR/<user id>/<image id>/<variant>.<ext>`. Rows have `storage_version` 2; Python-era rows are 1 until imported. A partial unique index allows one active image per user, and a per-user lock serialises one user's image changes.
+  - An upload stays inactive until it is cropped. Re-cropping replaces the variants.
+  - A user keeps at most 20 images; an upload past that deletes the oldest inactive ones, listed under `pruned` in the audit details.
+  - URLs carry `?v=<updated_at in ms>`, so `Cache-Control: private, max-age=86400` never shows an old crop.
+  - Images are served with `nosniff` and `Content-Security-Policy: sandbox`, to signed-in users only. Anyone signed in may fetch the cropped sizes of another user's *active* image (for the user list). The master (the whole uploaded photo) and inactive images are the owner's only; everything else is 404.
+  - Crash leftovers (temp files, and image folders whose row was never committed) are removed at the next start once they are an hour old.
+  - Known gap: a crop renames the new variants inside its transaction, so if the commit itself fails the files show the new crop while the row keeps the old one. A SQLite commit failure is rare, and the next crop fixes it.
+- **Import of Python-era photos** (§6 item 7):
+  - Runs once in the background at startup. Originals are read through `os.Root(PROFILE_IMAGE_UPLOAD_DIR)` (default: the `uploads` folder next to the data folder, `/app/uploads` in the old container), re-encoded, and never modified or deleted, so a rollback still has them.
+  - Python's float crops are truncated like Python did. An active image without a usable crop gets a centred one.
+  - **Rows are never deleted by the import.** A missing, escaping (`..`, absolute, symlink out) or undecodable original leaves the row as it is, with a warning, and it is retried at every start. A wrongly mounted folder (Docker creates an empty one) therefore costs nobody their photo. Until then the user shows no avatar.
+  - The import rewrites the type, size and crop columns but keeps `file_path` pointing at the original. The crop stays in the oriented-pixel space Python used, so the Python backend still shows the photo after a rollback. Go computes the image folder from the IDs.
+  - Deleting a user doesn't touch that user's Python originals.
+- **Admin users** (`internal/users/admin.go`):
+  - `confirm_username` must match the current username exactly. The last-admin check runs inside the `BEGIN IMMEDIATE` transaction; concurrent mutual demotion is tested.
+  - A role change, a password set and a sign-out revoke the user's sessions. The user's open event streams lose admin events at once and end with `session_revoked` without waiting for the heartbeat (`Hub.Recheck`).
+  - An email set by an admin counts as verified and cancels a pending password-reset link. A PATCH that changes nothing is not audited.
+  - Every password change (own, admin, CLI, but not the transparent rehash at login) cancels a pending password-reset link, so whoever holds an old link can't undo it.
+  - A new event stream checks its session once more right after subscribing, so a demotion that lands between the request's authentication and the subscription isn't missed.
+  - **Delete:**
+    1. The rules are checked read-only first, so a refused delete cancels nothing.
+    2. The user's jobs are cancelled, with a bounded wait (15 s).
+    3. One transaction checks the rules again and deletes the rows of every table with a user foreign key; `TestUserOwnedTablesComplete` fails if a migration adds one that isn't handled. It also deletes the `ytdlp.dismissed.<uid>` setting and keeps the audit rows (with `user_id` nulled, `username` kept).
+    4. After the commit, the device files and avatar folder are removed. Host-destination files stay.
+
+    Accepted limits:
+    - The jobs cancelled in step 2 stay cancelled if the re-check in step 3 then fails (a concurrent rename or demotion, a narrow race).
+    - The target's sessions stay valid during the wait, so anything they start meanwhile is removed with the rest.
+    - User and image IDs can be reused after the newest row is deleted, because the legacy tables have no `AUTOINCREMENT`. The audit filter `user_id=N` then also shows the deleted user's target rows; their `admin.user_deleted` row names the user.
+- **Audit:**
+  - `audit.Action` is a typed string with every constant in `audit.Actions`; `TestActionsMatchSpec` keeps that list equal to the `AuditAction` enum. `audit.Target` holds the target type and ID (user, job, destination name or yt-dlp version).
+  - Details stay a map: a struct per action, as sketched above, would have added ~25 types for no checked benefit. This is a deviation.
+  - New action `user.avatar_changed` (details `change`: uploaded, cropped, activated or deleted).
+  - **Exit criterion as enforced:** `TestMain` in `internal/httpapi` scans `api/openapi.yaml` for every POST/PUT/PATCH/DELETE operation. After a full, passing run it fails unless each one was asserted with `expectAudit` (actor, target and details checked) or is in a short exemption list with a reason. The list is:
+    - `requestEmailVerification` and `requestPasswordReset`: they only send a link; using it is audited.
+    - `cancelJob`, `retryJob` and `deleteJob`: the caller's own job, whose history is the record.
+    - `dismissYtdlpUpdate`: a display preference.
+
+    `createDownloadJob` counts as covered through `job.completed_to_destination`, written when a host-destination job finishes; device-only jobs are not audited.
+  - Rows from the Python version already use the new names where an equivalent exists. The others (`user.2fa_*`, `user.api_key_*`) are returned unchanged, so `AuditEvent.action` is a plain string in the spec. A legacy free-text `detail` is returned as `details.legacy_detail`.
+- **`GET /admin/settings`** is built by one function that copies each reported field explicitly. A test feeds it a config full of secrets and checks that none appear.
+
 ### 3.9 SQLite setup
 
 - **Writer pool:** `MaxOpenConns=1`, `_txlock=immediate`.
@@ -665,7 +715,7 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 | **3. Jobs + device downloads** ✅ | DB queue, yt-dlp runner, egress guard, cancel, events hub, SSE, device download area, file and zip serving, retention, quota, free-space check, janitor. | Fake yt-dlp script tests. The SSRF test suite blocks every listed range. Expired files are removed. A user over quota is refused. All four are covered by tests. Still to do once: one run against a real yt-dlp (see §3.5, "As built"). The child subreaper from §7 moves to phase 6: until then, run the container with `init: true`. |
 | **4. Host destinations** ✅ | Destination config and startup checks, admin-only browse and mkdir, staging and atomic move, no-overwrite naming, playlist subfolders, role re-check before the move. | Fuzz tests on subfolder paths. A symlink pointing outside the root is refused. A cancel leaves the library untouched. A regular user gets 403, and a user demoted while the job waits gets a failed job. All covered by tests, including a user demoted *while yt-dlp runs*; see §3.6, "As built". |
 | **4b. yt-dlp manager** ✅ | Release listing (stable/nightly), asset selection, download + SHA-256 + signature check + smoke test, install/activate/rollback/pin, first-run setup with queued jobs held, nightly check, auto-update modes, admin banner + SSE events, `vortexdl ytdlp …` commands. | Against a fake GitHub server (`httptest`): a bad checksum, a bad signature, a binary that fails the smoke test and an oversized asset are each rejected and never activated. First run with no network keeps jobs queued and retries. A pinned version isn't auto-updated. All covered by tests in `internal/ytdlp/manager` (the size cap four ways), plus `TestJobsWaitForYtdlp`. Still to do once: install a real release with the real key and run a real job (see §3.5 and §7, "As built"). |
-| **5. Profile + admin + audit** | Image pipeline, admin endpoints, last-admin rule, typed audit. | Every mutating endpoint has an audit assertion. |
+| **5. Profile + admin + audit** ✅ | Image pipeline, admin endpoints, last-admin rule, typed audit. | Every mutating endpoint has an audit assertion. Enforced by the coverage check in `internal/httpapi` `TestMain`, with six documented exemptions (see §3.8, "As built"). |
 | **6. Cutover** | New Dockerfile (minimal static ffmpeg stage + feature test matrix, distroless runtime, yt-dlp `/tmp` check), minimal frontend adaptation (`api.js`, `stores/auth.js`, `stores/jobs.js` SSE + file endpoints, error shape; `DestinationSelector` + `RemoteFolderBrowser` repointed at `/destinations`; `RemoteMachinesSettings`, `ApiKeysSettings` and `TwoFactorSettings` removed; login form loses the code step), README. | Upgrade test: the old volume goes in, the Go image starts, and existing users log in. |
 | **7. Frontend redesign** | Separate track. Generate the TS client from OpenAPI. | — |
 

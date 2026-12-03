@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -310,6 +311,44 @@ func TestYtdlpSettings(t *testing.T) {
 	} {
 		if _, err := Load(env(bad)); err == nil {
 			t.Errorf("%s: %v accepted", name, bad)
+		}
+	}
+}
+
+func TestAvatarSettings(t *testing.T) {
+	c, err := Load(env(map[string]string{"DATABASE_PATH": "/app/data/app.db"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.Avatars
+	if a.Dir != "/app/data/avatars" || a.MaxBytes != 5<<20 || a.LegacyDir != "/app/uploads" {
+		t.Fatalf("defaults: %+v", a)
+	}
+
+	dirFile := filepath.Join(t.TempDir(), "dir")
+	if err := os.WriteFile(dirFile, []byte("/srv/avatars\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err = Load(env(map[string]string{
+		"PROFILE_IMAGE_DIR_FILE":    dirFile,
+		"PROFILE_IMAGE_MAX_SIZE_MB": "8",
+		"PROFILE_IMAGE_UPLOAD_DIR":  "/old/uploads",
+		"PROFILE_IMAGE_URL_PATH":    "/uploads",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = c.Avatars
+	if a.Dir != "/srv/avatars" || a.MaxBytes != 8<<20 || a.LegacyDir != "/old/uploads" {
+		t.Fatalf("parsed: %+v", a)
+	}
+	if !slices.ContainsFunc(c.Warnings, func(w string) bool { return strings.HasPrefix(w, "PROFILE_IMAGE_URL_PATH") }) {
+		t.Fatalf("no warning for PROFILE_IMAGE_URL_PATH: %v", c.Warnings)
+	}
+
+	for _, bad := range []string{"0", "51", "five"} {
+		if _, err := Load(env(map[string]string{"PROFILE_IMAGE_MAX_SIZE_MB": bad})); err == nil {
+			t.Errorf("PROFILE_IMAGE_MAX_SIZE_MB=%s accepted", bad)
 		}
 	}
 }

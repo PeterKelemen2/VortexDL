@@ -21,7 +21,9 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/PeterKelemen2/VortexDL/internal/audit"
 	"github.com/PeterKelemen2/VortexDL/internal/auth"
+	"github.com/PeterKelemen2/VortexDL/internal/avatars"
 	"github.com/PeterKelemen2/VortexDL/internal/config"
 	"github.com/PeterKelemen2/VortexDL/internal/egress"
 	"github.com/PeterKelemen2/VortexDL/internal/events"
@@ -42,7 +44,9 @@ func TestMain(m *testing.M) {
 	// Cheap hashing keeps these tests fast; the parameters themselves are
 	// tested in the password package.
 	password.DefaultParams = password.Params{MemoryKiB: 64, Time: 1, Threads: 1, KeyLen: 32, SaltLen: 16}
-	os.Exit(m.Run())
+	// After a full, passing run, every mutating endpoint must have had its
+	// audit row asserted (audit_coverage_test.go).
+	os.Exit(checkAuditCoverage(m.Run()))
 }
 
 const pw = "a-long-enough-password"
@@ -73,6 +77,8 @@ type stackOpts struct {
 	// GitHub; ytdlpPath turns on an unmanaged one instead.
 	ytdlpGH   *managertest.Server
 	ytdlpPath string
+	// avatarMaxBytes caps uploads (default 5 MiB).
+	avatarMaxBytes int64
 }
 
 type stack struct {
@@ -85,6 +91,11 @@ type stack struct {
 	hub    *events.Hub
 	cfg    config.Downloads
 	ytdlp  *manager.Manager
+	// avatars is always on; avatarCfg.Dir is a temp folder.
+	avatars   *avatars.Service
+	avatarCfg config.Avatars
+	// config is what GET /admin/settings reports.
+	config config.Config
 }
 
 func newStack(t *testing.T, o stackOpts) *stack {
@@ -173,6 +184,21 @@ func newStack(t *testing.T, o stackOpts) *stack {
 	case o.ytdlpPath != "":
 		s.ytdlp = manager.NewUnmanaged(o.ytdlpPath)
 	}
+	if o.avatarMaxBytes == 0 {
+		o.avatarMaxBytes = 5 << 20
+	}
+	avatarDir := t.TempDir()
+	s.avatarCfg = config.Avatars{
+		Dir: filepath.Join(avatarDir, "avatars"), MaxBytes: o.avatarMaxBytes, LegacyDir: filepath.Join(avatarDir, "uploads"),
+	}
+	s.avatars = avatars.New(s.avatarCfg, st, log)
+	s.config = config.Config{
+		DatabasePath: o.dbPath, RegistrationMode: o.mode, CookieSecure: "auto", TrustedProxies: o.trusted,
+		RequireEmailVerification: o.requireVerify, Downloads: s.cfg, Avatars: s.avatarCfg,
+	}
+	if o.email {
+		s.config.SMTP.Host = "smtp.test"
+	}
 	h := New(Deps{
 		DB: st, Log: log, Version: "test", Static: fstest.MapFS{},
 		Users:    users.NewService(st),
@@ -193,9 +219,11 @@ func newStack(t *testing.T, o stackOpts) *stack {
 			Accounts:          auth.NewBackoff(),
 			Download:          auth.NewLimiter(100, time.Minute, o.rateLimits),
 		},
-		Jobs:  jobSvc,
-		Hub:   hub,
-		Ytdlp: s.ytdlp,
+		Jobs:    jobSvc,
+		Hub:     hub,
+		Ytdlp:   s.ytdlp,
+		Avatars: s.avatars,
+		Config:  s.config,
 	})
 
 	s.srv = httptest.NewServer(h)
@@ -346,6 +374,11 @@ func TestFirstUserSetup(t *testing.T) {
 	if me.body["role"] != "admin" || me.body["email_verified"] != true || me.body["profile_image"] != nil {
 		t.Fatalf("me: %v", me.body)
 	}
+	adminID := int64(me.body["id"].(float64))
+	if d := s.expectAudit("register", audit.Register, adminID, audit.UserTarget(adminID)).Details; d["role"] != "admin" || d["first_user"] != true {
+		t.Fatalf("register audit details: %v", d)
+	}
+	s.expectAudit("register", audit.Login, adminID, audit.UserTarget(adminID))
 
 	r = s.client().must(200, "GET", "/auth/setup", nil)
 	if r.body["needs_setup"] != false || r.body["registration_open"] != false {
@@ -354,6 +387,9 @@ func TestFirstUserSetup(t *testing.T) {
 	r = s.client().do("POST", "/auth/register", map[string]any{"username": "second", "password": pw})
 	if r.status != 403 || r.code() != "registration_closed" {
 		t.Fatalf("second register: %d %s", r.status, r.raw)
+	}
+	if n := s.auditCount(audit.Register); n != 1 {
+		t.Fatalf("refused registration audited: %d register rows", n)
 	}
 }
 
@@ -418,6 +454,13 @@ func TestOpenRegistrationWithVerification(t *testing.T) {
 	if r.body["logged_in"] != false || r.body["verification_required"] != true {
 		t.Fatalf("register bob: %v", r.body)
 	}
+	bobID := int64(r.body["user"].(map[string]any)["id"].(float64))
+	if d := s.expectAudit("register", audit.Register, bobID, audit.UserTarget(bobID)).Details; d["role"] != "user" || d["first_user"] != false {
+		t.Fatalf("register audit details: %v", d)
+	}
+	if n := s.auditCount(audit.Login); n != 1 {
+		t.Fatalf("unverified registration audited a login: %d login rows", n)
+	}
 	if r := c.login("bob", pw); r.status != 403 || r.code() != "email_not_verified" {
 		t.Fatalf("login before verifying: %d %s", r.status, r.raw)
 	}
@@ -426,8 +469,14 @@ func TestOpenRegistrationWithVerification(t *testing.T) {
 		t.Fatalf("verification mail: %+v", mails)
 	}
 	c.must(204, "POST", "/auth/verify-email", map[string]string{"token": s.lastToken()})
+	if a := s.expectAudit("verifyEmail", audit.EmailVerified, bobID, audit.UserTarget(bobID)); a.ActorType != audit.ActorUser || a.IP != "127.0.0.1" {
+		t.Fatalf("verify-email audit: %+v", a)
+	}
 	if r := c.do("POST", "/auth/verify-email", map[string]string{"token": s.lastToken()}); r.status != 400 || r.code() != "invalid_token" {
 		t.Fatalf("token reuse: %d %s", r.status, r.raw)
+	}
+	if n := s.auditCount(audit.EmailVerified); n != 1 {
+		t.Fatalf("reused token audited: %d rows", n)
 	}
 	r = c.must(200, "POST", "/auth/login", map[string]string{"username": "bob", "password": pw})
 	if r.body["user"].(map[string]any)["role"] != "user" {
@@ -439,11 +488,16 @@ func TestLoginLogoutAndSessions(t *testing.T) {
 	s := newStack(t, stackOpts{})
 	a := setupAdmin(t, s)
 
+	adminID := a.myID()
 	if r := s.client().login("admin", "wrong-password-here"); r.status != 401 || r.code() != "invalid_credentials" {
 		t.Fatalf("wrong password: %d %s", r.status, r.raw)
 	}
+	s.expectAudit("login", audit.LoginFailed, 0, audit.UserTarget(adminID))
 	if r := s.client().login("nobody", pw); r.status != 401 || r.code() != "invalid_credentials" {
 		t.Fatalf("unknown user: %d %s", r.status, r.raw)
+	}
+	if d := s.expectAudit("login", audit.LoginFailed, 0, audit.Target{}).Details; d["reason"] != "unknown_user" {
+		t.Fatalf("unknown-user audit details: %v", d)
 	}
 
 	b := s.client()
@@ -451,6 +505,11 @@ func TestLoginLogoutAndSessions(t *testing.T) {
 	if r.body["user"].(map[string]any)["username"] != "admin" {
 		t.Fatalf("login body: %v", r.body)
 	}
+	loginAudit := s.expectAudit("login", audit.Login, adminID, audit.UserTarget(adminID))
+	if loginAudit.ActorType != audit.ActorUser || loginAudit.IP != "127.0.0.1" {
+		t.Fatalf("login audit: %+v", loginAudit)
+	}
+	bSession := loginAudit.Details["session_id"]
 	ck := r.header.Get("Set-Cookie")
 	if !strings.Contains(ck, "vdl_session=") || !strings.Contains(ck, "HttpOnly") || !strings.Contains(ck, "SameSite=Lax") || strings.Contains(ck, "Secure") {
 		t.Fatalf("cookie over plain HTTP: %q", ck)
@@ -476,17 +535,29 @@ func TestLoginLogoutAndSessions(t *testing.T) {
 	if current != 1 {
 		t.Fatalf("current flags: %v", list)
 	}
+	if otherID == bSession || bSession == nil {
+		t.Fatalf("login audit names session %v, not b's", bSession)
+	}
 
 	// b revokes a's session by ID.
 	b.must(204, "DELETE", "/auth/sessions/"+jsonNum(otherID), nil)
+	if d := s.expectAudit("revokeSession", audit.OwnSessionsRevoked, adminID, audit.UserTarget(adminID)).Details; d["session_id"] != otherID {
+		t.Fatalf("revoke audit details: %v, want session %v", d, otherID)
+	}
 	a.must(401, "GET", "/auth/me", nil)
 	b.must(404, "DELETE", "/auth/sessions/"+jsonNum(otherID), nil)
 	b.must(404, "DELETE", "/auth/sessions/999999", nil)
+	if n := s.auditCount(audit.OwnSessionsRevoked); n != 1 {
+		t.Fatalf("failed revocations audited: %d rows", n)
+	}
 
 	// Sign out everywhere else keeps the current session.
 	a2 := s.client()
 	a2.must(200, "POST", "/auth/login", map[string]string{"username": "admin", "password": pw})
 	b.must(204, "DELETE", "/auth/sessions", nil)
+	if d := s.expectAudit("revokeOtherSessions", audit.OwnSessionsRevoked, adminID, audit.UserTarget(adminID)).Details; d["sessions_revoked"] != float64(1) {
+		t.Fatalf("revoke-others audit details: %v", d)
+	}
 	a2.must(401, "GET", "/auth/me", nil)
 	b.must(200, "GET", "/auth/me", nil)
 
@@ -494,8 +565,14 @@ func TestLoginLogoutAndSessions(t *testing.T) {
 	if !strings.Contains(r.header.Get("Set-Cookie"), "Max-Age=0") {
 		t.Fatalf("logout cookie: %q", r.header.Get("Set-Cookie"))
 	}
+	if d := s.expectAudit("logout", audit.Logout, adminID, audit.UserTarget(adminID)).Details; d["session_id"] != bSession {
+		t.Fatalf("logout audit details: %v, want session %v", d, bSession)
+	}
 	b.must(401, "GET", "/auth/me", nil)
 	b.must(204, "POST", "/auth/logout", nil) // idempotent
+	if n := s.auditCount(audit.Logout); n != 1 {
+		t.Fatalf("signed-out logout audited: %d rows", n)
+	}
 
 	actions := strings.Join(s.auditActions(), ",")
 	for _, want := range []string{"user.register", "user.login", "user.login_failed", "user.sessions_revoked", "user.logout"} {
@@ -554,6 +631,13 @@ func TestChangePasswordRotatesSession(t *testing.T) {
 		t.Fatalf("weak new: %d %s", r.status, r.raw)
 	}
 	a.must(204, "POST", "/auth/me/password", map[string]string{"current_password": pw, "new_password": "another-good-password"})
+	adminID := a.myID()
+	if d := s.expectAudit("changePassword", audit.PasswordChanged, adminID, audit.UserTarget(adminID)).Details; d["other_sessions_revoked"] != float64(1) {
+		t.Fatalf("password audit details: %v", d)
+	}
+	if n := s.auditCount(audit.PasswordChanged); n != 1 {
+		t.Fatalf("refused password changes audited: %d rows", n)
+	}
 
 	if a.c.Jar.Cookies(u)[0].Value == oldCookie {
 		t.Fatal("session token not rotated")
@@ -594,9 +678,22 @@ func TestUpdateMe(t *testing.T) {
 	if m := s.mails(); len(m) != before+1 || m[len(m)-1].To != "boss@example.com" {
 		t.Fatalf("no verification mail for the new address: %+v", m)
 	}
+	adminID := a.myID()
+	if d := s.expectAudit("updateMe", audit.UsernameChanged, adminID, audit.UserTarget(adminID)).Details; d["from"] != "admin" || d["to"] != "boss" {
+		t.Fatalf("username audit details: %v", d)
+	}
+	if d := s.expectAudit("updateMe", audit.EmailChanged, adminID, audit.UserTarget(adminID)).Details; d["removed"] != false {
+		t.Fatalf("email audit details: %v", d)
+	}
+	if n, m := s.auditCount(audit.UsernameChanged), s.auditCount(audit.EmailChanged); n != 1 || m != 1 {
+		t.Fatalf("refused updates audited: %d username, %d email rows", n, m)
+	}
 	r = a.must(200, "PATCH", "/auth/me", map[string]any{"current_password": pw, "email": nil})
 	if r.body["email"] != nil {
 		t.Fatalf("email not removed: %v", r.body)
+	}
+	if d := s.expectAudit("updateMe", audit.EmailChanged, adminID, audit.UserTarget(adminID)).Details; d["removed"] != true {
+		t.Fatalf("email removal audit details: %v", d)
 	}
 }
 
@@ -606,6 +703,7 @@ func TestPasswordReset(t *testing.T) {
 	s.client().must(201, "POST", "/auth/register", map[string]any{"username": "bob", "password": pw, "email": "bob@example.com"})
 	bob := s.client()
 	bob.must(200, "POST", "/auth/login", map[string]string{"username": "bob", "password": pw})
+	bobID := bob.myID()
 	sentBefore := len(s.mails())
 
 	c := s.client()
@@ -624,8 +722,14 @@ func TestPasswordReset(t *testing.T) {
 		t.Fatalf("weak password: %d", r.status)
 	}
 	c.must(204, "POST", "/auth/password-reset", map[string]string{"token": token, "new_password": "bobs-new-password"})
+	if d := s.expectAudit("resetPassword", audit.PasswordReset, bobID, audit.UserTarget(bobID)).Details; d["sessions_revoked"] != float64(2) {
+		t.Fatalf("reset audit details: %v", d)
+	}
 	if r := c.do("POST", "/auth/password-reset", map[string]string{"token": token, "new_password": "bobs-new-password"}); r.status != 400 {
 		t.Fatalf("token reuse: %d", r.status)
+	}
+	if n := s.auditCount(audit.PasswordReset); n != 1 {
+		t.Fatalf("weak or reused reset audited: %d rows", n)
 	}
 	bob.must(401, "GET", "/auth/me", nil)
 	if r := s.client().login("bob", pw); r.status != 401 {
