@@ -242,7 +242,7 @@ func TestLegacyDatabaseSeedAndReset(t *testing.T) {
 	}
 
 	r = h.mustRun("", "migrate", "--status")
-	if strings.Count(r.stdout, "applied") != 2 {
+	if strings.Contains(r.stdout, "pending") || !strings.Contains(r.stdout, "00002_go_foundation    applied") {
 		t.Fatalf("migrate --status:\n%s", r.stdout)
 	}
 }

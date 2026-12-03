@@ -547,10 +547,12 @@ paths:
         - Any other value must be a destination name from `GET /destinations`, which is **admin only**. The worker checks the role again before it moves the files.
 
         **Rejections**
-        - `422` for an invalid URL or subfolder (`..`, absolute path, control characters, a name over 255 bytes).
+        - `422` for an invalid URL or option value, or a subfolder that is invalid (`..`, absolute path, control characters, a name over 255 bytes) or given with `destination: device`. Field names in `fields` are `url`, `subfolder` and `options.<name>`.
+        - `400` for an option name that doesn't exist (no raw yt-dlp flags can be passed).
         - `403 destination_forbidden` when a non-admin names a host destination.
         - `404 destination_not_found`.
-        - `409 quota_exceeded` while the user's waiting device files exceed `DEVICE_DOWNLOAD_QUOTA`.
+        - `409 quota_exceeded` while the user's waiting device files exceed `DEVICE_DOWNLOAD_QUOTA`. The check counts finished jobs whose files are still kept; a running job isn't counted until it finishes.
+        - `429` after `RATE_LIMIT_DOWNLOAD` new jobs per user (default 20 per minute). Retries count too.
 
         A URL that resolves to a private or loopback address isn't rejected here. The download fails when it runs, with error code `private_address_blocked`, because only the egress proxy sees the resolved address.
       requestBody:
@@ -664,7 +666,7 @@ paths:
       tags: [jobs]
       operationId: retryJob
       summary: Queue a failed or canceled job again with the same options
-      description: The destination rules are checked again, so a user who has lost the admin role can't retry into a host folder.
+      description: The destination rules and the quota are checked again, so a user who has lost the admin role can't retry into a host folder. The job keeps its ID; its error, result and yt-dlp version are cleared.
       responses:
         "202":
           description: Queued again
@@ -683,6 +685,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /jobs/{job_id}/files/{index}:
     parameters:
@@ -699,6 +702,7 @@ paths:
       description: |
         - Supports `Range` requests, so downloads can resume.
         - `Content-Disposition: attachment` carries the file name, RFC 6266/5987-encoded.
+        - `Content-Type` is the file's audio, video or image type, otherwise `application/octet-stream`. The response also carries `Content-Security-Policy: sandbox`, so a file is never rendered as part of the app.
         - Device files come from the user's private area.
         - For an admin's host-destination job, the file is read from the destination.
         - All reads are confined with `os.Root`, so a request can't reach a file outside that folder, even through a symlink.
@@ -726,7 +730,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "410":
-          description: "`file_expired` (retention elapsed) or `file_missing` (deleted on disk)"
+          description: "`file_expired` (retention elapsed) or `file_missing` (deleted on disk, or a job from the Python version, whose files aren't tracked)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -774,7 +778,8 @@ paths:
         **Connection behaviour**
         - The first event on every connection is `ready`. **On `ready`, the client reloads what it shows** (for example `GET /jobs`). The server doesn't replay missed events, and `Last-Event-ID` is ignored.
         - A comment line (`: ping`) is sent every 20 s.
-        - The server closes the stream when the session ends, when the client falls too far behind, or on shutdown. The client then reconnects with back-off. `retry: 5000` is sent at the start.
+        - The server closes the stream when the session ends, when the client falls too far behind (64 queued events), or on shutdown. The client then reconnects with back-off. `retry: 5000` is sent at the start.
+        - The session is checked again with every ping, so a session revoked anywhere (another device, an admin, the CLI) ends the stream with `session_revoked` within 20 s. The same check picks up role changes for admin-only events.
 
         **Event types.** `data` is JSON in each case.
 
@@ -1693,7 +1698,7 @@ components:
           description: For host destinations, the path relative to the destination root, for example `Music/Album/01 - Song.mp3`. Null for device jobs.
         available:
           type: boolean
-          description: False once a device file has expired or been deleted.
+          description: False once a device file has expired or been deleted. A `job_update` event is sent when the janitor deletes expired files.
     JobProgress:
       type: object
       required: [percent]
@@ -1726,6 +1731,9 @@ components:
             - destination_forbidden
             - destination_unavailable
             - ytdlp_unavailable
+            - format_unavailable
+            - postprocessing_failed
+            - invalid_job
         message: { type: string }
     Job:
       type: object
@@ -1753,7 +1761,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Timestamp"
             - type: "null"
-          description: Device jobs only. When the device files will be deleted.
+          description: Device jobs with files only. When the device files will be deleted; null when `DEVICE_DOWNLOAD_RETENTION=0` (kept until the job is deleted).
         error:
           oneOf:
             - $ref: "#/components/schemas/JobError"

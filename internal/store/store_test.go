@@ -39,8 +39,8 @@ func TestFreshDatabaseMigrates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 2 {
-		t.Fatalf("applied %d migrations, want 2", len(applied))
+	if len(applied) != 3 {
+		t.Fatalf("applied %d migrations, want 3", len(applied))
 	}
 	if n := count(t, st, `SELECT count(*) FROM roles WHERE name IN ('admin','user')`); n != 2 {
 		t.Fatalf("roles seeded: %d, want 2", n)
@@ -102,7 +102,9 @@ func TestLegacyDatabaseKeepsDataAndLosesOrphans(t *testing.T) {
 		want  int
 	}{
 		{`SELECT count(*) FROM users`, 2},
-		{`SELECT count(*) FROM jobs`, 1},                                                   // orphan job removed
+		{`SELECT count(*) FROM jobs`, 3}, // orphan job removed
+		{`SELECT count(*) FROM jobs WHERE id = 3 AND status = 'failed' AND error_code = 'destination_unavailable' AND finished_at LIKE '____-__-__ __:__:__.______'`, 1}, // remote job can't run
+		{`SELECT count(*) FROM jobs WHERE id = 4 AND status = 'queued' AND destination = 'device'`, 1},                                                                   // local job runs as a device download
 		{`SELECT count(*) FROM refresh_tokens`, 1},                                         // orphan token removed
 		{`SELECT count(*) FROM user_remote_machines`, 0},                                   // machine 5 never existed
 		{`SELECT count(*) FROM audit_logs`, 2},                                             // audit rows survive...

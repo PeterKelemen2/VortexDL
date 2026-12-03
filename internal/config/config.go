@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +55,8 @@ type Config struct {
 	PasswordResetTTL         time.Duration
 
 	RateLimits RateLimits
+
+	Downloads Downloads
 
 	// Warnings are non-fatal problems to log once the logger exists.
 	Warnings []string
@@ -118,13 +121,51 @@ type Rate struct {
 	Per   time.Duration
 }
 
-// RateLimits are the per-IP limits on unauthenticated endpoints.
+// RateLimits are the per-IP limits on unauthenticated endpoints, plus the
+// per-user limit on new download jobs.
 type RateLimits struct {
 	Enabled           bool
 	Login             Rate
 	Register          Rate
 	PasswordReset     Rate
 	EmailVerification Rate
+	Download          Rate
+}
+
+// Filename modes.
+const (
+	FilenameDefault = "default"
+	FilenameWindows = "windows"
+)
+
+// Downloads configures the job queue, yt-dlp and the device download area.
+type Downloads struct {
+	// DeviceDir holds each user's finished files until the browser fetches
+	// them, plus the staging folders of running device jobs.
+	DeviceDir string
+	// Retention is how long device files are kept after the job finishes.
+	// Zero keeps them until the user deletes the job.
+	Retention time.Duration
+	// Quota caps the bytes one user may leave waiting. Zero means no limit.
+	Quota int64
+	// MinFreeBytes is the free space a job needs before it starts.
+	MinFreeBytes int64
+	// MaxFileSize is passed to yt-dlp as --max-filesize.
+	MaxFileSize int64
+	// Workers is the number of jobs that run at the same time.
+	Workers int
+	// PlaylistMaxItems caps the entries downloaded from one playlist.
+	PlaylistMaxItems int
+	// AllowPrivateTargets lets yt-dlp reach loopback and LAN addresses.
+	AllowPrivateTargets bool
+	// YtdlpPath, when set, is used as is (the version manager is off).
+	YtdlpPath string
+	// FFmpegPath is passed to yt-dlp as --ffmpeg-location when set.
+	FFmpegPath string
+	// CacheDir is yt-dlp's cache (signature functions and similar).
+	CacheDir string
+	// FilenameMode is default or windows (--windows-filenames).
+	FilenameMode string
 }
 
 // DefaultDatabasePath matches the Python backend's default, so an existing
@@ -181,6 +222,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c.loadAuth(&r)
 	c.loadEmail(&r)
 	c.loadRateLimits(&r)
+	c.loadDownloads(&r)
 
 	for _, name := range []string{"JWT_SECRET", "JWT_ISSUER", "JWT_AUDIENCE", "JWT_ALGORITHM", "COOKIE_SAMESITE", "CORS_ORIGINS", "RATE_LIMIT_REFRESH"} {
 		if getenv(name) != "" {
@@ -305,7 +347,54 @@ func (c *Config) loadRateLimits(r *reader) {
 		Register:          r.rate("RATE_LIMIT_REGISTER", Rate{5, time.Minute}),
 		PasswordReset:     r.rate("RATE_LIMIT_PASSWORD_RESET", Rate{5, time.Hour}),
 		EmailVerification: r.rate("RATE_LIMIT_EMAIL_VERIFICATION", Rate{5, time.Hour}),
+		Download:          r.rate("RATE_LIMIT_DOWNLOAD", Rate{20, time.Minute}),
 	}
+}
+
+func (c *Config) loadDownloads(r *reader) {
+	dataDir := filepath.Dir(c.DatabasePath)
+	d := Downloads{
+		DeviceDir:           r.str("DEVICE_DOWNLOAD_DIR", filepath.Join(dataDir, "device-downloads")),
+		Retention:           r.durationOrZero("DEVICE_DOWNLOAD_RETENTION", 24*time.Hour),
+		Quota:               r.size("DEVICE_DOWNLOAD_QUOTA", 20<<30),
+		MinFreeBytes:        r.size("MIN_FREE_BYTES", 1<<30),
+		Workers:             r.integer("JOB_WORKER_CONCURRENCY", 2),
+		PlaylistMaxItems:    r.integer("PLAYLIST_MAX_ITEMS", 100),
+		AllowPrivateTargets: r.boolean("ALLOW_PRIVATE_DOWNLOAD_TARGETS", false),
+		YtdlpPath:           r.str("YTDLP_PATH", ""),
+		FFmpegPath:          r.str("FFMPEG_PATH", ""),
+		CacheDir:            r.str("YTDLP_CACHE_DIR", filepath.Join(dataDir, "cache", "yt-dlp")),
+		FilenameMode:        strings.ToLower(r.str("FILENAME_MODE", FilenameDefault)),
+	}
+	if r.getenv("DOWNLOAD_MAX_FILE_SIZE") == "" && r.getenv("DOWNLOAD_MAX_FILE_SIZE_FILE") == "" {
+		d.MaxFileSize = r.size("DOWNLOAD_MAX_FILE_SIZE_BYTES", 10<<30) // Python-era name
+	} else {
+		d.MaxFileSize = r.size("DOWNLOAD_MAX_FILE_SIZE", 10<<30)
+	}
+	if d.MaxFileSize == 0 {
+		r.fail(errors.New("DOWNLOAD_MAX_FILE_SIZE must be greater than 0"))
+	}
+	if d.Workers > 16 {
+		r.fail(fmt.Errorf("JOB_WORKER_CONCURRENCY must be at most 16, got %d", d.Workers))
+	}
+	if d.PlaylistMaxItems > 10000 {
+		r.fail(fmt.Errorf("PLAYLIST_MAX_ITEMS must be at most 10000, got %d", d.PlaylistMaxItems))
+	}
+	for name, p := range map[string]*string{"DEVICE_DOWNLOAD_DIR": &d.DeviceDir, "YTDLP_CACHE_DIR": &d.CacheDir} {
+		abs, err := filepath.Abs(*p)
+		if err != nil {
+			r.fail(fmt.Errorf("%s: %w", name, err))
+			continue
+		}
+		*p = abs
+	}
+	if d.FilenameMode != FilenameDefault && d.FilenameMode != FilenameWindows {
+		r.fail(fmt.Errorf("FILENAME_MODE must be default or windows, got %q", d.FilenameMode))
+	}
+	if r.getenv("DOWNLOAD_DIR") != "" {
+		c.warn("DOWNLOAD_DIR is no longer used: files from the Python version stay where they are, and new device downloads go to DEVICE_DOWNLOAD_DIR (" + d.DeviceDir + ")")
+	}
+	c.Downloads = d
 }
 
 type reader struct {
@@ -378,6 +467,51 @@ func (r *reader) duration(name string, def time.Duration) time.Duration {
 		return def
 	}
 	return d
+}
+
+// durationOrZero is duration, but also accepts 0 (meaning "never").
+func (r *reader) durationOrZero(name string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(r.str(name, "")); v == "0" {
+		return 0
+	}
+	return r.duration(name, def)
+}
+
+func (r *reader) size(name string, def int64) int64 {
+	v := strings.TrimSpace(r.str(name, ""))
+	if v == "" {
+		return def
+	}
+	n, err := ParseSize(v)
+	if err != nil {
+		r.fail(fmt.Errorf("%s: %w", name, err))
+		return def
+	}
+	return n
+}
+
+// ParseSize parses a byte count such as 1073741824, 500MB, 20GiB or 1.5G.
+// Decimal units (KB, MB, GB, TB) are powers of 1000, binary ones (KiB, MiB,
+// GiB, TiB) and the single letters K, M, G, T are powers of 1024.
+func ParseSize(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	i := strings.IndexFunc(s, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
+	num, unit := s, ""
+	if i >= 0 {
+		num, unit = strings.TrimSpace(s[:i]), strings.ToLower(strings.TrimSpace(s[i:]))
+	}
+	mult := map[string]float64{
+		"": 1, "b": 1,
+		"k": 1 << 10, "kib": 1 << 10, "kb": 1e3,
+		"m": 1 << 20, "mib": 1 << 20, "mb": 1e6,
+		"g": 1 << 30, "gib": 1 << 30, "gb": 1e9,
+		"t": 1 << 40, "tib": 1 << 40, "tb": 1e12,
+	}[unit]
+	f, err := strconv.ParseFloat(num, 64)
+	if mult == 0 || err != nil || f < 0 || f*mult > 1<<62 {
+		return 0, fmt.Errorf("%q is not a size (examples: 0, 500MB, 20GiB)", s)
+	}
+	return int64(f * mult), nil
 }
 
 // secondsOrDuration accepts a plain number of seconds (the Python format) or a duration.

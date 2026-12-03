@@ -72,6 +72,9 @@ func NewLegacyDB(t testing.TB, alembicVersion string) string {
 		VALUES (2, ?, NULL, ?, 2, ?, ?, 0, 0)`, LegacyUser, LegacyHash(t, LegacyUserPassword), ts, ts)
 
 	exec(`INSERT INTO jobs (id, user_id, job_type, status, progress, created_at) VALUES (1, 2, 'download', 'finished', 100, ?)`, ts)
+	// Unfinished jobs: one for a remote machine (can't run any more), one local.
+	exec(`INSERT INTO jobs (id, user_id, job_type, status, progress, created_at, destination_type) VALUES (3, 2, 'download', 'queued', 0, ?, 'remote')`, ts)
+	exec(`INSERT INTO jobs (id, user_id, job_type, status, progress, created_at, destination_type) VALUES (4, 2, 'download', 'queued', 0, ?, 'local')`, ts)
 	exec(`INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked, created_at) VALUES (1, 1, 'abc', ?, 0, ?)`, ts, ts)
 	exec(`INSERT INTO audit_logs (id, user_id, username, action, created_at) VALUES (1, 1, 'admin', 'user.login', ?)`, ts)
 

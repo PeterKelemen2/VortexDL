@@ -23,11 +23,16 @@ import (
 
 	"github.com/PeterKelemen2/VortexDL/internal/auth"
 	"github.com/PeterKelemen2/VortexDL/internal/config"
+	"github.com/PeterKelemen2/VortexDL/internal/egress"
+	"github.com/PeterKelemen2/VortexDL/internal/events"
+	"github.com/PeterKelemen2/VortexDL/internal/jobs"
 	"github.com/PeterKelemen2/VortexDL/internal/mail"
 	"github.com/PeterKelemen2/VortexDL/internal/password"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/store/storetest"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
+	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
+	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/ytdlptest"
 )
 
 func TestMain(m *testing.M) {
@@ -59,6 +64,8 @@ type stackOpts struct {
 	loginPerMinute int
 	trusted        []netip.Prefix
 	dbPath         string
+	jobs           bool
+	downloads      func(*config.Downloads)
 }
 
 type stack struct {
@@ -67,6 +74,9 @@ type stack struct {
 	st     *store.Store
 	sent   *recordingSender
 	mailer *mail.Mailer
+	jobs   *jobs.Service
+	hub    *events.Hub
+	cfg    config.Downloads
 }
 
 func newStack(t *testing.T, o stackOpts) *stack {
@@ -94,6 +104,35 @@ func newStack(t *testing.T, o stackOpts) *stack {
 	if o.email {
 		s.mailer = mail.NewMailer(s.sent, log)
 	}
+	var jobSvc *jobs.Service
+	var hub *events.Hub
+	if o.jobs {
+		hub = events.NewHub()
+		dir := t.TempDir()
+		s.cfg = config.Downloads{
+			DeviceDir: filepath.Join(dir, "device"), Retention: time.Hour, Quota: 1 << 30, MaxFileSize: 1 << 30,
+			Workers: 2, PlaylistMaxItems: 10, CacheDir: filepath.Join(dir, "cache"), YtdlpPath: ytdlptest.Binary(t),
+			FilenameMode: config.FilenameDefault,
+		}
+		if o.downloads != nil {
+			o.downloads(&s.cfg)
+		}
+		proxy, err := egress.New(false, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { proxy.Close() })
+		jobSvc = jobs.New(st, s.cfg, hub, &ytdlp.StaticLocator{Path: s.cfg.YtdlpPath}, proxy, log)
+		if err := jobSvc.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = jobSvc.Stop(c)
+		})
+		s.jobs, s.hub = jobSvc, hub
+	}
 	h := New(Deps{
 		DB: st, Log: log, Version: "test", Static: fstest.MapFS{},
 		Users:    users.NewService(st),
@@ -112,10 +151,19 @@ func newStack(t *testing.T, o stackOpts) *stack {
 			EmailVerification: auth.NewLimiter(100, time.Minute, o.rateLimits),
 			PerAddress:        auth.NewLimiter(1, time.Minute, o.rateLimits),
 			Accounts:          auth.NewBackoff(),
+			Download:          auth.NewLimiter(100, time.Minute, o.rateLimits),
 		},
+		Jobs: jobSvc,
+		Hub:  hub,
 	})
+
 	s.srv = httptest.NewServer(h)
 	t.Cleanup(s.srv.Close)
+	if hub != nil {
+		// Cleanups run last-in first-out: event streams end before Close
+		// waits for open connections.
+		t.Cleanup(hub.Close)
+	}
 	return s
 }
 

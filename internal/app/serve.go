@@ -12,11 +12,15 @@ import (
 
 	"github.com/PeterKelemen2/VortexDL/internal/auth"
 	"github.com/PeterKelemen2/VortexDL/internal/config"
+	"github.com/PeterKelemen2/VortexDL/internal/egress"
+	"github.com/PeterKelemen2/VortexDL/internal/events"
 	"github.com/PeterKelemen2/VortexDL/internal/httpapi"
+	"github.com/PeterKelemen2/VortexDL/internal/jobs"
 	"github.com/PeterKelemen2/VortexDL/internal/mail"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
 	"github.com/PeterKelemen2/VortexDL/internal/version"
+	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
 	"github.com/PeterKelemen2/VortexDL/web"
 )
 
@@ -65,6 +69,7 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		EmailVerification: auth.NewLimiter(rl.EmailVerification.Count, rl.EmailVerification.Per, rl.Enabled),
 		PerAddress:        auth.NewLimiter(1, 2*time.Minute, rl.Enabled),
 		Accounts:          auth.NewBackoff(),
+		Download:          auth.NewLimiter(rl.Download.Count, rl.Download.Per, rl.Enabled),
 	}
 	var mailer *mail.Mailer
 	if cfg.SMTP.Enabled() {
@@ -76,6 +81,13 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if len(cfg.TrustedProxies) == 0 {
 		log.Info("no TRUSTED_PROXIES: client IPs are the connection peers and X-Forwarded-* headers are ignored")
 	}
+
+	hub := events.NewHub()
+	jobSvc, closeJobs, err := startJobs(ctx, st, cfg.Downloads, hub, log)
+	if err != nil {
+		return err
+	}
+	defer closeJobs()
 
 	janitorCtx, stopJanitor := context.WithCancel(context.Background())
 	defer stopJanitor()
@@ -105,6 +117,8 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 				PasswordResetTTL:         cfg.PasswordResetTTL,
 				CookieSecure:             cfg.CookieSecure,
 			},
+			Jobs: jobSvc,
+			Hub:  hub,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
@@ -113,6 +127,9 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		// No ReadTimeout/WriteTimeout: SSE streams and large file downloads
 		// set their own deadlines through http.ResponseController.
 	}
+
+	// Open event streams end first, or Shutdown would wait for them.
+	srv.RegisterOnShutdown(hub.Close)
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -132,6 +149,9 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	if err := jobSvc.Stop(shutdownCtx); err != nil {
+		log.Warn("shutdown: workers did not stop in time", "err", err)
 	}
 	if mailer != nil {
 		if err := mailer.Wait(shutdownCtx); err != nil {
@@ -159,6 +179,36 @@ func bootstrapAdmin(ctx context.Context, svc *users.Service, b config.BootstrapA
 	return nil
 }
 
+// startJobs starts the egress proxy and the job workers. The returned
+// function stops both.
+func startJobs(ctx context.Context, st *store.Store, cfg config.Downloads, hub *events.Hub, log *slog.Logger) (*jobs.Service, func(), error) {
+	proxy, err := egress.New(cfg.AllowPrivateTargets, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg.AllowPrivateTargets {
+		log.Warn("ALLOW_PRIVATE_DOWNLOAD_TARGETS=true: downloads may reach this server and the local network")
+	}
+	locator := &ytdlp.StaticLocator{Path: cfg.YtdlpPath}
+	if bin, err := locator.Locate(ctx); err != nil {
+		log.Warn("yt-dlp not found: downloads will fail until it is installed", "err", err)
+	} else {
+		log.Info("yt-dlp found", "path", bin.Path, "version", bin.Version)
+	}
+	svc := jobs.New(st, cfg, hub, locator, proxy, log)
+	if err := svc.Start(ctx); err != nil {
+		proxy.Close()
+		return nil, nil, err
+	}
+	log.Info("job workers started", "workers", cfg.Workers, "device_download_dir", cfg.DeviceDir)
+	return svc, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		_ = svc.Stop(ctx) // a no-op after a normal shutdown
+		proxy.Close()
+	}, nil
+}
+
 // janitor runs hourly housekeeping: deleting expired sessions and dropping
 // idle rate-limiter state.
 func janitor(ctx context.Context, sessions *auth.Sessions, limits httpapi.Limits, log *slog.Logger) {
@@ -170,7 +220,7 @@ func janitor(ctx context.Context, sessions *auth.Sessions, limits httpapi.Limits
 		} else if n > 0 {
 			log.Info("expired sessions deleted", "count", n)
 		}
-		for _, l := range []*auth.Limiter{limits.Login, limits.Register, limits.PasswordReset, limits.EmailVerification, limits.PerAddress} {
+		for _, l := range []*auth.Limiter{limits.Login, limits.Register, limits.PasswordReset, limits.EmailVerification, limits.PerAddress, limits.Download} {
 			l.Prune()
 		}
 		limits.Accounts.Prune()

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/PeterKelemen2/VortexDL/internal/auth"
+	"github.com/PeterKelemen2/VortexDL/internal/events"
+	"github.com/PeterKelemen2/VortexDL/internal/jobs"
 	"github.com/PeterKelemen2/VortexDL/internal/mail"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
 )
@@ -36,6 +38,11 @@ type Deps struct {
 	Mailer *mail.Mailer
 	Auth   AuthSettings
 	Limits Limits
+
+	// Jobs and Hub serve the download endpoints and /events; both nil
+	// leaves them out.
+	Jobs *jobs.Service
+	Hub  *events.Hub
 }
 
 // AuthSettings are the account-related settings handlers need.
@@ -58,6 +65,8 @@ type Limits struct {
 	PerAddress *auth.Limiter
 	// Accounts slows down repeated wrong passwords per account.
 	Accounts *auth.Backoff
+	// Download limits new jobs per user.
+	Download *auth.Limiter
 }
 
 // apiPrefixes are the path trees owned by the API (see api/openapi.yaml).
@@ -119,6 +128,10 @@ func (h *handlers) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /auth/sessions/{session_id}", h.user(h.revokeSession))
 
 	mux.HandleFunc("POST /admin/users", h.admin(h.adminCreateUser))
+
+	if h.deps.Jobs != nil && h.deps.Hub != nil {
+		h.jobRoutes(mux)
+	}
 }
 
 type handlers struct {

@@ -172,3 +172,69 @@ func TestLegacyAuthNames(t *testing.T) {
 		t.Fatalf("SMTP_USE_TLS=false: %+v", c.SMTP)
 	}
 }
+
+func TestDownloadSettings(t *testing.T) {
+	c, err := Load(env(map[string]string{"DATABASE_PATH": "/data/app.db"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.Downloads
+	if d.DeviceDir != "/data/device-downloads" || d.CacheDir != "/data/cache/yt-dlp" || d.Retention != 24*time.Hour ||
+		d.Quota != 20<<30 || d.MinFreeBytes != 1<<30 || d.MaxFileSize != 10<<30 || d.Workers != 2 ||
+		d.PlaylistMaxItems != 100 || d.AllowPrivateTargets || d.YtdlpPath != "" || d.FilenameMode != FilenameDefault ||
+		c.RateLimits.Download != (Rate{20, time.Minute}) {
+		t.Fatalf("defaults: %+v", d)
+	}
+
+	c, err = Load(env(map[string]string{
+		"DEVICE_DOWNLOAD_DIR":            "/dl",
+		"DEVICE_DOWNLOAD_RETENTION":      "0",
+		"DEVICE_DOWNLOAD_QUOTA":          "0",
+		"MIN_FREE_BYTES":                 "500MB",
+		"DOWNLOAD_MAX_FILE_SIZE_BYTES":   "1073741824",
+		"JOB_WORKER_CONCURRENCY":         "4",
+		"ALLOW_PRIVATE_DOWNLOAD_TARGETS": "true",
+		"FILENAME_MODE":                  "Windows",
+		"DOWNLOAD_DIR":                   "/app/downloads",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = c.Downloads
+	if d.DeviceDir != "/dl" || d.Retention != 0 || d.Quota != 0 || d.MinFreeBytes != 500e6 || d.MaxFileSize != 1<<30 ||
+		d.Workers != 4 || !d.AllowPrivateTargets || d.FilenameMode != FilenameWindows {
+		t.Fatalf("parsed: %+v", d)
+	}
+	if !strings.Contains(strings.Join(c.Warnings, "\n"), "DOWNLOAD_DIR is no longer used") {
+		t.Fatalf("warnings: %v", c.Warnings)
+	}
+
+	for name, bad := range map[string]map[string]string{
+		"workers":   {"JOB_WORKER_CONCURRENCY": "64"},
+		"size":      {"DEVICE_DOWNLOAD_QUOTA": "lots"},
+		"max file":  {"DOWNLOAD_MAX_FILE_SIZE": "0"},
+		"retention": {"DEVICE_DOWNLOAD_RETENTION": "-1h"},
+		"filenames": {"FILENAME_MODE": "dos"},
+		"playlist":  {"PLAYLIST_MAX_ITEMS": "0"},
+	} {
+		if _, err := Load(env(bad)); err == nil {
+			t.Errorf("%s: %v accepted", name, bad)
+		}
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]int64{
+		"0": 0, "1024": 1024, "1K": 1 << 10, "1KiB": 1 << 10, "1kb": 1000, "20GiB": 20 << 30, "20 GB": 20e9,
+		"1.5G": 3 << 29, "2T": 2 << 40, "10b": 10,
+	} {
+		if got, err := ParseSize(in); err != nil || got != want {
+			t.Errorf("ParseSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "-1", "1PB", "GB", "1e3", "99999999999T"} {
+		if _, err := ParseSize(in); err == nil {
+			t.Errorf("ParseSize(%q) accepted", in)
+		}
+	}
+}
