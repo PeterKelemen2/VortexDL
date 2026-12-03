@@ -441,9 +441,9 @@ The paths stay close to the current ones, so the frontend changes stay small. Th
 | `POST /auth/login` returns a JWT and sets the refresh/csrf cookies | `POST /auth/login` (+ `POST /auth/login/mfa`) sets the session cookie | 2-step MFA, no JWT |
 | `POST /auth/refresh` | **removed** | cookie session |
 | `POST /auth/logout` | same | |
-| `GET /jobs/stream?token=` | `GET /jobs/events` (cookie) | no token in URL |
+| `GET /jobs/stream?token=` | `GET /events` (cookie) | no token in URL; also carries the yt-dlp admin events |
 | `POST /jobs/downloads` with `destination_type`, `remote_machine_id`, `remote_subfolder` | `POST /jobs/downloads` with `destination` (`device` or, for admins, a destination name) and `subfolder` | |
-| `GET /jobs/{id}/download` | `GET /jobs/{id}/files`, `GET /jobs/{id}/files/{n}`, `GET /jobs/{id}/archive` | multi-file, Range, zip |
+| `GET /jobs/{id}/download` | `GET /jobs/{id}/files/{n}`, `GET /jobs/{id}/archive` (the file list is part of `Job`) | multi-file, Range, zip |
 | — | `DELETE /jobs/{id}` | removes the job and its device files |
 | `/api-keys/*`, `X-API-Key` header on `/jobs/downloads` and `/auth/me` | **removed** | session cookie only |
 | `/admin/remote-machines/*`, `/remote-machines/*` | **removed** | |
@@ -458,7 +458,27 @@ The paths stay close to the current ones, so the frontend changes stay small. Th
 
 Errors use one shape: `{"error": {"code": "totp_required", "message": "..."}}`. The `detail` field disappears, which affects `api.js`.
 
-Write the contract down as `api/openapi.yaml` in phase 1. The redesigned frontend can then generate a typed client from it.
+**The contract is [`api/openapi.yaml`](../api/openapi.yaml)** (phase 0, done). The redesigned frontend can generate a typed client from it. Writing it settled these details beyond the table above:
+
+- **Request shape:**
+  - Download options are nested under `options`.
+  - `embed_metadata` and `embed_music_metadata` are merged, because they ran the same step.
+  - `write_thumbnail` is renamed `embed_thumbnail`.
+  - All `*_confirm` password fields are dropped. Comparing the two inputs is the frontend's job.
+- **Account:**
+  - Changing the password moves to its own `POST /auth/me/password`.
+  - `PATCH /auth/me` changes the username and email, and both need `current_password`.
+- **2FA:**
+  - `POST /auth/2fa/setup` needs the password.
+  - `POST /auth/2fa/enable` confirms the code, and only then are the backup codes shown.
+- **Admin confirmations:** `confirm_username` replaces `confirm_email`, because email is now optional. For `DELETE` it's a query parameter, because some proxies drop `DELETE` bodies.
+- **New admin endpoints:** set or generate a user's password, reset a user's 2FA, revoke a user's sessions. `GET /admin/roles` is gone, because the roles are a fixed enum.
+- **Avatars:**
+  - Crop coordinates are in pixels of the re-encoded master.
+  - Images are served from `/media/avatars/{id}/{variant}` to signed-in users only.
+  - Avatars can now be deleted.
+- **SSE:** no replay. The first event on each connection is `ready`, and the client reloads its state when it gets it. `Last-Event-ID` is ignored.
+- **Session list:** `DELETE /auth/sessions` signs out everywhere *except* the current session. `/auth/logout` ends the current one.
 
 ---
 
@@ -593,7 +613,7 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 
 | Phase | Scope | Exit criteria |
 |---|---|---|
-| **0. Contract** | Write `openapi.yaml`. Decide on cookie sessions (see §10). | Contract reviewed |
+| **0. Contract** ✅ | `api/openapi.yaml` written. Cookie sessions decided (§10). | Contract reviewed |
 | **1. Skeleton + CLI** | Config, store (pragmas, pools, goose baseline over the existing DB), `migrate`, `user *` commands, `healthcheck`, `serve` with `/health` and the SPA handler. | **The seed and reset commands work against a copy of the current production DB.** |
 | **2. Auth** | First-user setup, `POST /admin/users`, sessions (`COOKIE_SECURE=auto`), login + MFA, throttling, trusted proxies, CrossOriginProtection, sessions UI endpoints, email verify/reset, legacy password verifier. | Auth integration tests pass. The old frontend's login works after the `api.js` and auth-store change. |
 | **3. Jobs + device downloads** | DB queue, yt-dlp runner, egress guard, cancel, events hub, SSE, device download area, file and zip serving, retention, quota, free-space check, janitor. | Fake yt-dlp script tests. The SSRF test suite blocks every listed range. Expired files are removed. A user over quota is refused. |

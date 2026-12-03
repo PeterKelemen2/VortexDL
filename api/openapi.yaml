@@ -1,0 +1,2510 @@
+openapi: 3.1.0
+
+info:
+  title: VortexDL API
+  version: 2.0.0-draft
+  summary: HTTP API of the VortexDL Go backend.
+  description: |
+    Contract for the Go rewrite. See `docs/go-rewrite-plan.md` for the reasons behind each design choice.
+
+    ## Conventions
+    - **JSON** request and response bodies use `snake_case` field names.
+    - **Unknown fields are rejected.** A request body with a field that isn't in its schema returns `400 invalid_request`.
+    - **Times** are RFC 3339 strings in UTC, for example `2026-12-03T18:04:05Z`.
+    - **IDs** are positive integers.
+    - **Paging** uses `page` (starts at 1) and `page_size`. Every list response has the same envelope:
+      `items`, `total`, `page`, `page_size`.
+    - **Password confirmation** fields (`password_confirm`, `new_password_confirm`) are gone. Comparing the two inputs is the frontend's job.
+
+    ## Authentication
+    - The **only** credential is the session cookie that `POST /auth/login`, `POST /auth/login/mfa` and the first-user `POST /auth/register` set.
+    - Its name depends on the connection:
+      - `__Host-vdl_session` (with `Secure`) over HTTPS, either direct or through a trusted proxy;
+      - `vdl_session` over plain HTTP.
+    - The cookie is always `HttpOnly; SameSite=Lax; Path=/`.
+    - There are no bearer tokens and no API keys. `Authorization` and `X-API-Key` headers are ignored.
+    - **Role checks:** endpoints marked `x-required-role: admin` return `403 forbidden` to regular users.
+
+    ## Cross-origin protection
+    - The server rejects state-changing requests (anything but `GET`, `HEAD` and `OPTIONS`) that a browser marks as cross-origin, based on `Sec-Fetch-Site` and `Origin`. They get `403 cross_origin_request`.
+    - Same-origin requests from the SPA need no extra header. There is no CSRF token.
+
+    ## Errors
+    Every non-2xx response with a body uses this shape:
+    ```json
+    {"error": {"code": "invalid_credentials", "message": "Wrong username or password."}}
+    ```
+    - `code` is stable and meant for the frontend to switch on.
+    - `message` is human-readable and may change.
+    - Validation errors (`422 validation_failed`) also return `fields`, which maps each field name to a message.
+
+    Common codes:
+
+    | Status | Code | Meaning |
+    |---|---|---|
+    | 400 | `invalid_request` | Malformed JSON, unknown field, body too large |
+    | 401 | `unauthenticated` | No valid session |
+    | 403 | `forbidden` | Authenticated but not allowed (role) |
+    | 403 | `cross_origin_request` | Blocked by cross-origin protection |
+    | 404 | `not_found` | Resource missing or not visible to the caller |
+    | 409 | `conflict` | State conflict (specific codes per endpoint) |
+    | 422 | `validation_failed` | Field-level validation; see `fields` |
+    | 429 | `rate_limited` | Throttled; see the `Retry-After` header |
+    | 500 | `internal` | Unexpected server error (details only in server logs) |
+
+    ## Live events
+    `GET /events` is a Server-Sent Events stream. Its description lists every event type.
+
+servers:
+  - url: /
+    description: Same origin as the SPA
+
+tags:
+  - name: meta
+  - name: setup
+    description: First-run setup and public auth configuration
+  - name: auth
+    description: Login, logout, account flows
+  - name: account
+    description: The signed-in user's own profile, password, sessions and 2FA
+  - name: avatars
+  - name: jobs
+  - name: events
+  - name: destinations
+    description: Host folders (admin only)
+  - name: admin
+  - name: ytdlp
+    description: yt-dlp version manager (admin only)
+
+security:
+  - sessionCookie: []
+
+paths:
+  # ---------------------------------------------------------------- meta
+  /health:
+    get:
+      tags: [meta]
+      operationId: getHealth
+      summary: Liveness check used by `vortexdl healthcheck`
+      security: []
+      responses:
+        "200":
+          description: Server is up and the database is reachable
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: Database unreachable
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  # --------------------------------------------------------------- setup
+  /auth/setup:
+    get:
+      tags: [setup]
+      operationId: getSetupStatus
+      summary: What the login page should show
+      description: |
+        - While `needs_setup` is true, the frontend shows "Create admin account" instead of the login form.
+        - `registration_open` controls the "Sign up" link.
+        - `email_enabled` controls the "Forgot password" link and whether the email field is shown.
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SetupStatus" }
+
+  /auth/register:
+    post:
+      tags: [setup]
+      operationId: register
+      summary: Create the first admin, or self-register when registration is open
+      description: |
+        Behaviour depends on `REGISTRATION_MODE` and on whether any user exists.
+
+        | Users exist? | Mode | Result |
+        |---|---|---|
+        | no | any | Creates an **admin**. Email isn't verified. The new user is logged in (sets the cookie). |
+        | yes | `open` | Creates a regular user. If SMTP is configured, the user must verify the email before logging in. |
+        | yes | `first-user` / `disabled` | `403 registration_closed` |
+
+        The "no users yet" check and the insert run in one transaction, so concurrent setup requests can't create two admins. The endpoint is rate-limited per IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201":
+          description: User created
+          headers:
+            Set-Cookie:
+              description: Session cookie, sent only when `logged_in` is true
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegisterResponse" }
+        "403":
+          description: "`registration_closed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`username_taken` or `email_taken`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  # ---------------------------------------------------------------- auth
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Password step of login
+      description: |
+        - Without 2FA: returns `status: ok` and sets the session cookie.
+        - With 2FA: returns `status: mfa_required` and a `challenge_id` for `POST /auth/login/mfa`, and **doesn't** set a cookie. The challenge lasts 5 minutes and allows 5 attempts.
+
+        The device name for the sessions list is taken from the `User-Agent` header. The client doesn't send it.
+
+        Failed attempts slow down further attempts in two ways: per IP (token bucket) and per account (exponential back-off, capped at 15 min). Either one returns `429` with `Retry-After`. Accounts are never locked outright.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Logged in, or second factor required
+          headers:
+            Set-Cookie:
+              description: Session cookie, sent only when `status` is `ok`
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "401":
+          description: "`invalid_credentials` (same response whether the username or the password is wrong)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "`email_not_verified`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/login/mfa:
+    post:
+      tags: [auth]
+      operationId: loginMfa
+      summary: Second-factor step of login
+      description: |
+        `code` is either a 6-digit TOTP code or an unused backup code. A TOTP code can be used only once, because the server stores the last accepted time step. A backup code is marked used.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MfaRequest" }
+      responses:
+        "200":
+          description: Logged in
+          headers:
+            Set-Cookie:
+              description: Session cookie
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginOk" }
+        "401":
+          description: "`invalid_code`. The response says how many attempts remain."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "410":
+          description: "`challenge_expired` (expired, used up, or unknown). The client restarts the login."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the current session
+      description: Revokes the session, if there is one, and clears the cookie. Always succeeds.
+      security:
+        - {}
+        - sessionCookie: []
+      responses:
+        "204":
+          description: Logged out
+          headers:
+            Set-Cookie:
+              description: Expired session cookie
+              schema: { type: string }
+
+  /auth/verify-email/request:
+    post:
+      tags: [auth]
+      operationId: requestEmailVerification
+      summary: Send a new verification email
+      description: Returns `202` whether or not the address belongs to an account, so the response doesn't reveal which addresses are registered.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailRequest" }
+      responses:
+        "202": { description: Accepted }
+        "409": { $ref: "#/components/responses/EmailDisabled" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/verify-email:
+    post:
+      tags: [auth]
+      operationId: verifyEmail
+      summary: Confirm an email address with the token from the email
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TokenRequest" }
+      responses:
+        "204": { description: Verified }
+        "400":
+          description: "`invalid_token` (unknown, used, or expired)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/password-reset/request:
+    post:
+      tags: [auth]
+      operationId: requestPasswordReset
+      summary: Email a password-reset link
+      description: Returns `202` whether or not the address belongs to an account.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailRequest" }
+      responses:
+        "202": { description: Accepted }
+        "409": { $ref: "#/components/responses/EmailDisabled" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/password-reset:
+    post:
+      tags: [auth]
+      operationId: resetPassword
+      summary: Set a new password with a reset token
+      description: Revokes every session of that user.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordResetConfirm" }
+      responses:
+        "204": { description: Password changed }
+        "400":
+          description: "`invalid_token`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  # ------------------------------------------------------------- account
+  /auth/me:
+    get:
+      tags: [account]
+      operationId: getMe
+      summary: The signed-in user
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    patch:
+      tags: [account]
+      operationId: updateMe
+      summary: Change own username or email
+      description: |
+        Requires `current_password`.
+        - If SMTP is configured, changing the email marks it unverified and sends a verification email.
+        - `email: null` removes the address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMeRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`wrong_password`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`username_taken` or `email_taken`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /auth/me/password:
+    post:
+      tags: [account]
+      operationId: changePassword
+      summary: Change own password
+      description: Revokes every **other** session. The current session gets a new token, sent as a new cookie.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
+      responses:
+        "204":
+          description: Password changed
+          headers:
+            Set-Cookie:
+              description: Rotated session cookie
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`wrong_password`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/sessions:
+    get:
+      tags: [account]
+      operationId: listSessions
+      summary: Own active sessions
+      responses:
+        "200":
+          description: Active sessions, newest first. The current one has `current` set to true.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    delete:
+      tags: [account]
+      operationId: revokeOtherSessions
+      summary: Sign out everywhere else
+      description: Revokes all of the user's sessions except the current one. To end the current session, use `POST /auth/logout`.
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /auth/sessions/{session_id}:
+    parameters:
+      - $ref: "#/components/parameters/SessionId"
+    delete:
+      tags: [account]
+      operationId: revokeSession
+      summary: Revoke one of own sessions
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /auth/2fa:
+    get:
+      tags: [account]
+      operationId: getTwoFactorStatus
+      summary: Own 2FA state
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoFactorStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /auth/2fa/setup:
+    post:
+      tags: [account]
+      operationId: startTwoFactorSetup
+      summary: Start enrolment and get a new secret
+      description: |
+        Requires the password. Creates a **pending** secret that does nothing until `POST /auth/2fa/enable` confirms it. Calling this again replaces any pending secret.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordConfirmRequest" }
+      responses:
+        "200":
+          description: Pending secret
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoFactorSetup" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`wrong_password`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`totp_already_enabled`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /auth/2fa/enable:
+    post:
+      tags: [account]
+      operationId: enableTwoFactor
+      summary: Confirm the pending secret with a code and turn 2FA on
+      description: Returns the backup codes. **This is the only time they are shown.** The session gets a new token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CodeRequest" }
+      responses:
+        "200":
+          description: 2FA enabled
+          headers:
+            Set-Cookie:
+              description: Rotated session cookie
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupCodes" }
+        "400":
+          description: "`no_pending_setup` or `invalid_code`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/2fa/disable:
+    post:
+      tags: [account]
+      operationId: disableTwoFactor
+      summary: Turn 2FA off
+      description: Requires the password **and** a current TOTP code or a backup code. The session gets a new token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordAndCodeRequest" }
+      responses:
+        "204":
+          description: 2FA disabled
+          headers:
+            Set-Cookie:
+              description: Rotated session cookie
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`wrong_password` or `invalid_code`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`totp_not_enabled`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/2fa/backup-codes:
+    post:
+      tags: [account]
+      operationId: regenerateBackupCodes
+      summary: Replace all backup codes
+      description: Requires the password and a current TOTP code. All old backup codes stop working.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordAndCodeRequest" }
+      responses:
+        "200":
+          description: New codes, shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupCodes" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`wrong_password` or `invalid_code`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`totp_not_enabled`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  # ------------------------------------------------------------- avatars
+  /auth/me/avatars:
+    get:
+      tags: [avatars]
+      operationId: listAvatars
+      summary: Own uploaded profile images
+      responses:
+        "200":
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ProfileImage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    post:
+      tags: [avatars]
+      operationId: uploadAvatar
+      summary: Upload a new profile image
+      description: |
+        - Accepts JPEG, PNG or WebP. The server detects the type from the bytes, not from the `Content-Type` header.
+        - Rejected if larger than `PROFILE_IMAGE_MAX_SIZE_MB` (default 5 MB), or above 16 MP or 8000 px on a side. Dimensions are checked before the image is decoded.
+        - The server applies EXIF orientation, then re-encodes a normalised "master". All metadata is dropped and the original upload isn't kept.
+        - The new image isn't active until it has been cropped.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image:
+                  type: string
+                  contentMediaType: application/octet-stream
+      responses:
+        "201":
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfileImage" }
+        "400":
+          description: "`unsupported_image`, `image_too_large` or `image_dimensions_too_large`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /auth/me/avatars/{image_id}:
+    parameters:
+      - $ref: "#/components/parameters/ImageId"
+    delete:
+      tags: [avatars]
+      operationId: deleteAvatar
+      summary: Delete one of own profile images
+      description: If the image is active, the user ends up with no avatar.
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /auth/me/avatars/{image_id}/crop:
+    parameters:
+      - $ref: "#/components/parameters/ImageId"
+    put:
+      tags: [avatars]
+      operationId: cropAvatar
+      summary: Set the square crop and make the image active
+      description: Coordinates are in pixels of the master (`width` × `height` in `ProfileImage`). The server regenerates the avatar, thumbnail and preview sizes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CropRequest" }
+      responses:
+        "200":
+          description: Cropped and active
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfileImage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /auth/me/avatars/{image_id}/activate:
+    parameters:
+      - $ref: "#/components/parameters/ImageId"
+    post:
+      tags: [avatars]
+      operationId: activateAvatar
+      summary: Switch to a previously cropped image
+      responses:
+        "200":
+          description: Active
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfileImage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`not_cropped`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /media/avatars/{image_id}/{variant}:
+    parameters:
+      - $ref: "#/components/parameters/ImageId"
+      - name: variant
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/AvatarVariant" }
+    get:
+      tags: [avatars]
+      operationId: getAvatarImage
+      summary: Image bytes
+      description: |
+        - Any signed-in user can fetch another user's **active** image, for example for the admin user list.
+        - Inactive images can only be fetched by their owner.
+        - Responses use `Cache-Control: private` and `X-Content-Type-Options: nosniff`.
+      responses:
+        "200":
+          description: Image
+          content:
+            image/jpeg:
+              schema: { type: string, contentMediaType: image/jpeg }
+            image/png:
+              schema: { type: string, contentMediaType: image/png }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- jobs
+  /jobs/downloads:
+    post:
+      tags: [jobs]
+      operationId: createDownloadJob
+      summary: Queue a download
+      description: |
+        **Destination**
+        - `destination: device` (the default, and the only choice for regular users) keeps the files in the user's private area until the browser fetches them. They expire `DEVICE_DOWNLOAD_RETENTION` after the job finishes.
+        - Any other value must be a destination name from `GET /destinations`, which is **admin only**. The worker checks the role again before it moves the files.
+
+        **Rejections**
+        - `422` for an invalid URL or subfolder (`..`, absolute path, control characters, a name over 255 bytes).
+        - `403 destination_forbidden` when a non-admin names a host destination.
+        - `404 destination_not_found`.
+        - `409 quota_exceeded` while the user's waiting device files exceed `DEVICE_DOWNLOAD_QUOTA`.
+
+        A URL that resolves to a private or loopback address isn't rejected here. The download fails when it runs, with error code `private_address_blocked`, because only the egress proxy sees the resolved address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobCreate" }
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`destination_forbidden`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "`destination_not_found`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`quota_exceeded`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /jobs:
+    get:
+      tags: [jobs]
+      operationId: listJobs
+      summary: Own jobs, newest first
+      description: Admins also see only their own jobs here. Running jobs include their latest in-memory progress.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/JobStatus" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /jobs/{job_id}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [jobs]
+      operationId: getJob
+      summary: One of own jobs
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [jobs]
+      operationId: deleteJob
+      summary: Remove a finished, failed or canceled job
+      description: |
+        Deletes the job record and its **device** files. Files already moved to a host destination stay where they are. A queued or running job returns `409 job_active`; cancel it first.
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`job_active`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /jobs/{job_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    post:
+      tags: [jobs]
+      operationId: cancelJob
+      summary: Cancel a queued or running job
+      description: A running job's yt-dlp and ffmpeg processes are killed and its staging folder is removed. The status stays `canceled`.
+      responses:
+        "200":
+          description: Canceled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`job_finished` (already in a terminal state)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /jobs/{job_id}/retry:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    post:
+      tags: [jobs]
+      operationId: retryJob
+      summary: Queue a failed or canceled job again with the same options
+      description: The destination rules are checked again, so a user who has lost the admin role can't retry into a host folder.
+      responses:
+        "202":
+          description: Queued again
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`destination_forbidden`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`job_not_retryable` or `quota_exceeded`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /jobs/{job_id}/files/{index}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+      - name: index
+        in: path
+        required: true
+        description: "`index` from `Job.files`"
+        schema: { type: integer, minimum: 0 }
+    get:
+      tags: [jobs]
+      operationId: downloadJobFile
+      summary: Download one file of a finished job
+      description: |
+        - Supports `Range` requests, so downloads can resume.
+        - `Content-Disposition: attachment` carries the file name, RFC 6266/5987-encoded.
+        - Device files come from the user's private area.
+        - For an admin's host-destination job, the file is read from the destination.
+        - All reads are confined with `os.Root`, so a request can't reach a file outside that folder, even through a symlink.
+      responses:
+        "200":
+          description: Whole file
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+            Accept-Ranges:
+              schema: { type: string, const: bytes }
+          content:
+            application/octet-stream:
+              schema: { type: string, contentMediaType: application/octet-stream }
+        "206":
+          description: Partial content
+          content:
+            application/octet-stream:
+              schema: { type: string, contentMediaType: application/octet-stream }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`job_not_finished`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "410":
+          description: "`file_expired` (retention elapsed) or `file_missing` (deleted on disk)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "416": { description: Range not satisfiable }
+
+  /jobs/{job_id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [jobs]
+      operationId: downloadJobArchive
+      summary: Download all files of a finished job as one zip
+      description: The zip is streamed as it's built, so there is no `Content-Length` and no `Range` support. Media is stored uncompressed in the zip, because it's already compressed.
+      responses:
+        "200":
+          description: Zip stream
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            application/zip:
+              schema: { type: string, contentMediaType: application/zip }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`job_not_finished`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "410":
+          description: "`file_expired`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  # -------------------------------------------------------------- events
+  /events:
+    get:
+      tags: [events]
+      operationId: streamEvents
+      summary: Live updates (Server-Sent Events)
+      description: |
+        A same-origin `EventSource` sends the session cookie by itself. No token goes in the URL.
+
+        **Connection behaviour**
+        - The first event on every connection is `ready`. **On `ready`, the client reloads what it shows** (for example `GET /jobs`). The server doesn't replay missed events, and `Last-Event-ID` is ignored.
+        - A comment line (`: ping`) is sent every 20 s.
+        - The server closes the stream when the session ends, when the client falls too far behind, or on shutdown. The client then reconnects with back-off. `retry: 5000` is sent at the start.
+
+        **Event types.** `data` is JSON in each case.
+
+        | `event:` | Sent to | `data` schema |
+        |---|---|---|
+        | `ready` | everyone | `SseReady` |
+        | `job_update` | the job's owner | `Job` (progress events are sent at most every 500 ms per job) |
+        | `ytdlp_install` | admins | `YtdlpInstallProgress` |
+        | `ytdlp_update_available` | admins | `YtdlpUpdateAvailable` |
+        | `ytdlp_updated` | admins | `YtdlpUpdated` |
+        | `session_revoked` | the affected session | `{}`; the client goes to the login page |
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+              x-sse-events:
+                ready: { $ref: "#/components/schemas/SseReady" }
+                job_update: { $ref: "#/components/schemas/Job" }
+                ytdlp_install: { $ref: "#/components/schemas/YtdlpInstallProgress" }
+                ytdlp_update_available: { $ref: "#/components/schemas/YtdlpUpdateAvailable" }
+                ytdlp_updated: { $ref: "#/components/schemas/YtdlpUpdated" }
+                session_revoked: { type: object, additionalProperties: false }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  # -------------------------------------------------------- destinations
+  /destinations:
+    get:
+      tags: [destinations]
+      operationId: listDestinations
+      summary: Configured host folders
+      x-required-role: admin
+      responses:
+        "200":
+          description: Destinations, in the order `DESTINATIONS` lists them
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Destination" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /destinations/{name}/browse:
+    parameters:
+      - $ref: "#/components/parameters/DestinationName"
+    get:
+      tags: [destinations]
+      operationId: browseDestination
+      summary: List subfolders of a destination
+      description: Returns folders only, sorted case-insensitively and capped at `BROWSE_MAX_ENTRIES`. Hidden entries (names starting with `.`) are skipped, which includes the staging folder.
+      x-required-role: admin
+      parameters:
+        - name: path
+          in: query
+          required: false
+          description: Folder relative to the destination root. Empty means the root.
+          schema: { $ref: "#/components/schemas/Subfolder" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowseResult" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: "`destination_not_found` or `folder_not_found`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /destinations/{name}/folders:
+    parameters:
+      - $ref: "#/components/parameters/DestinationName"
+    post:
+      tags: [destinations]
+      operationId: createDestinationFolder
+      summary: Create a subfolder (with any missing parents)
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateFolderRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateFolderResponse" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`forbidden` or `folder_creation_disabled` (`ALLOW_CREATE_FOLDERS=false`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "`destination_not_found`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`folder_exists`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # --------------------------------------------------------------- admin
+  /admin/users:
+    get:
+      tags: [admin]
+      operationId: adminListUsers
+      summary: All users
+      x-required-role: admin
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: q
+          in: query
+          required: false
+          description: Case-insensitive substring match on username or email
+          schema: { type: string, maxLength: 255 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUserPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [admin]
+      operationId: adminCreateUser
+      summary: Add a user
+      description: |
+        Give either `password` or `generate_password: true`. A generated password is returned **once**, in `generated_password`. Accounts that an admin creates count as email-verified.
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminUserCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUserCreated" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`username_taken` or `email_taken`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /admin/users/{user_id}:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    get:
+      tags: [admin]
+      operationId: adminGetUser
+      summary: One user
+      x-required-role: admin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [admin]
+      operationId: adminUpdateUser
+      summary: Rename, change email or change role
+      description: |
+        - `confirm_username` must equal the user's **current** username. It replaces the old `confirm_email`, because email is now optional.
+        - A role change revokes all of the user's sessions.
+        - Demoting the last admin returns `409 last_admin`.
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminUserUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`last_admin`, `username_taken` or `email_taken`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "`validation_failed` or `confirmation_mismatch`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [admin]
+      operationId: adminDeleteUser
+      summary: Delete a user
+      description: |
+        Deletes the user with their sessions, jobs, profile images and device files. Files in host destinations stay.
+        - An admin can't delete themselves (`409 cannot_delete_self`).
+        - Deleting the last admin returns `409 last_admin`.
+
+        The confirmation is a query parameter, because some proxies drop the body of a `DELETE`.
+      x-required-role: admin
+      parameters:
+        - name: confirm_username
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/Username" }
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`last_admin` or `cannot_delete_self`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "`confirmation_mismatch`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /admin/users/{user_id}/password:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    post:
+      tags: [admin]
+      operationId: adminSetUserPassword
+      summary: Set or generate a user's password
+      description: Revokes all of the user's sessions. When the password is generated, it's returned once.
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSetPasswordRequest" }
+      responses:
+        "200":
+          description: Password set
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSetPasswordResponse" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: "`validation_failed` or `confirmation_mismatch`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /admin/users/{user_id}/reset-2fa:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    post:
+      tags: [admin]
+      operationId: adminResetUserTwoFactor
+      summary: Turn off a user's 2FA (lost authenticator)
+      description: Revokes all of the user's sessions.
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfirmUsernameRequest" }
+      responses:
+        "204": { description: 2FA removed }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: "`confirmation_mismatch`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /admin/users/{user_id}/sessions:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    delete:
+      tags: [admin]
+      operationId: adminRevokeUserSessions
+      summary: Sign a user out everywhere
+      x-required-role: admin
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/audit-logs:
+    get:
+      tags: [admin]
+      operationId: adminListAuditEvents
+      summary: Audit log, newest first
+      x-required-role: admin
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: action
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/AuditAction" }
+        - name: user_id
+          in: query
+          required: false
+          description: Events where this user is the actor or the target
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /admin/settings:
+    get:
+      tags: [admin]
+      operationId: adminGetSettings
+      summary: Effective configuration (read-only, no secrets)
+      x-required-role: admin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EffectiveSettings" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # --------------------------------------------------------------- ytdlp
+  /admin/ytdlp:
+    get:
+      tags: [ytdlp]
+      operationId: getYtdlpStatus
+      summary: yt-dlp state, for the update banner and the settings page
+      x-required-role: admin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/YtdlpStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /admin/ytdlp/releases:
+    get:
+      tags: [ytdlp]
+      operationId: listYtdlpReleases
+      summary: Available releases for the version picker
+      description: |
+        - Lists the latest 50 releases of the channel, newest first.
+        - The list is cached for up to 1 h. `cached_at` says when it was fetched.
+        - If GitHub can't be reached and there's no cache, returns `502 upstream_unavailable`.
+      x-required-role: admin
+      parameters:
+        - name: channel
+          in: query
+          required: false
+          description: Defaults to the configured channel
+          schema: { $ref: "#/components/schemas/YtdlpChannel" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/YtdlpReleaseList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/YtdlpUnmanaged" }
+        "502":
+          description: "`upstream_unavailable`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /admin/ytdlp/install:
+    post:
+      tags: [ytdlp]
+      operationId: installYtdlp
+      summary: Download, verify and optionally activate a version
+      description: |
+        Runs in the background. Progress arrives as `ytdlp_install` events on `GET /events`, and the current task is also in `YtdlpStatus.install`.
+        - The install fails if the SHA-256 checksum, the checksum-file signature or the `--version` smoke test doesn't match. A failed version is never activated.
+        - Only one install runs at a time (`409 install_in_progress`).
+        - Use this with `version: latest` to retry a failed first-run install.
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/YtdlpInstallRequest" }
+      responses:
+        "202":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/YtdlpInstallProgress" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: "`version_not_found` (not a release, or the release has no asset for this CPU)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`install_in_progress` or `ytdlp_unmanaged`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /admin/ytdlp/activate:
+    post:
+      tags: [ytdlp]
+      operationId: activateYtdlp
+      summary: Switch to an installed version
+      description: |
+        Takes effect for jobs that start after this call. Running jobs finish on the version they started with.
+        - Activating a version **older** than the latest known one **pins** it, so auto-install won't replace it.
+        - Activating the latest version removes the pin.
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/YtdlpVersionRequest" }
+      responses:
+        "200":
+          description: Activated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/YtdlpStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: "`version_not_installed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409": { $ref: "#/components/responses/YtdlpUnmanaged" }
+
+  /admin/ytdlp/check:
+    post:
+      tags: [ytdlp]
+      operationId: checkYtdlpUpdates
+      summary: Run the update check now
+      description: |
+        Runs the same check as the nightly job and returns the new status, with a 15 s timeout.
+        - In `install` mode, an available update starts installing in the background unless the version is pinned.
+      x-required-role: admin
+      responses:
+        "200":
+          description: Checked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/YtdlpStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/YtdlpUnmanaged" }
+        "502":
+          description: "`upstream_unavailable`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /admin/ytdlp/settings:
+    put:
+      tags: [ytdlp]
+      operationId: updateYtdlpSettings
+      summary: Auto-update mode and release channel
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/YtdlpSettings" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/YtdlpStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/YtdlpUnmanaged" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /admin/ytdlp/dismiss:
+    post:
+      tags: [ytdlp]
+      operationId: dismissYtdlpUpdate
+      summary: Hide the update banner for one version
+      description: The banner comes back when a newer version than the dismissed one is found. Each admin has their own dismissal.
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/YtdlpVersionRequest" }
+      responses:
+        "204": { description: Dismissed }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: vdl_session
+      description: |
+        Opaque session token. Over HTTPS the cookie is named `__Host-vdl_session`. OpenAPI can name only one cookie per scheme, so the HTTP name is used here.
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    ImageId:
+      name: image_id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    DestinationName:
+      name: name
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/DestinationName" }
+
+  headers:
+    RetryAfter:
+      description: Seconds until the request may be retried
+      schema: { type: integer, minimum: 1 }
+
+  responses:
+    Unauthenticated:
+      description: "`unauthenticated`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: "`forbidden` (needs admin) or `cross_origin_request`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: "`not_found`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationFailed:
+      description: "`validation_failed`, with per-field messages in `error.fields`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: "`rate_limited`"
+      headers:
+        Retry-After: { $ref: "#/components/headers/RetryAfter" }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    EmailDisabled:
+      description: "`email_disabled`: SMTP isn't configured, so email flows are off"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    YtdlpUnmanaged:
+      description: "`ytdlp_unmanaged`: `YTDLP_PATH` is set, so the version manager is off"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    # ---------------------------------------------------------- primitives
+    Username:
+      type: string
+      minLength: 3
+      maxLength: 64
+      pattern: "^[A-Za-z0-9_-]+$"
+    Password:
+      type: string
+      minLength: 12
+      maxLength: 128
+      description: |
+        At least 12 and at most 128 characters, and not on the embedded list of common passwords (`password_too_common`). There are no character-class rules.
+    Email:
+      type: string
+      format: email
+      maxLength: 255
+    Role:
+      type: string
+      enum: [admin, user]
+    Timestamp:
+      type: string
+      format: date-time
+    Subfolder:
+      type: string
+      maxLength: 1024
+      description: |
+        Path relative to a destination root, with `/` separators. It may not contain `..` segments, start with `/`, or contain control characters. Each segment is at most 255 bytes. Empty means the root.
+    DestinationName:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: "^[A-Za-z0-9 _-]+$"
+      description: Name from `DESTINATIONS`. `device` is reserved and can't be a destination name.
+    TotpOrBackupCode:
+      type: string
+      minLength: 6
+      maxLength: 32
+      description: A 6-digit TOTP code, or a backup code in the form `xxxx-xxxx-xxxx-xxxx`.
+
+    # --------------------------------------------------------------- shared
+    Error:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              examples: [invalid_credentials, validation_failed, rate_limited]
+            message:
+              type: string
+            fields:
+              type: object
+              description: Only for `validation_failed`. Maps a field name (dotted for nested fields) to a message.
+              additionalProperties: { type: string }
+            attempts_remaining:
+              type: integer
+              minimum: 0
+              description: Only for `invalid_code` on `POST /auth/login/mfa`.
+    PageMeta:
+      type: object
+      required: [total, page, page_size]
+      properties:
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1 }
+    Health:
+      type: object
+      required: [status, version]
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string, examples: ["2.0.0"] }
+
+    # ---------------------------------------------------------------- setup
+    SetupStatus:
+      type: object
+      required: [needs_setup, registration_open, email_enabled]
+      additionalProperties: false
+      properties:
+        needs_setup:
+          type: boolean
+          description: True while no user exists. The next registration creates the admin.
+        registration_open:
+          type: boolean
+          description: True when `needs_setup` is true, or when `REGISTRATION_MODE=open`.
+        email_enabled:
+          type: boolean
+          description: SMTP is configured, so email verification and password reset are available.
+    RegisterRequest:
+      type: object
+      required: [username, password]
+      additionalProperties: false
+      properties:
+        username: { $ref: "#/components/schemas/Username" }
+        password: { $ref: "#/components/schemas/Password" }
+        email:
+          description: Optional. Required only when `email_enabled` is true and the user isn't the first one.
+          oneOf:
+            - $ref: "#/components/schemas/Email"
+            - type: "null"
+    RegisterResponse:
+      type: object
+      required: [user, logged_in, verification_required]
+      additionalProperties: false
+      properties:
+        user: { $ref: "#/components/schemas/Me" }
+        logged_in:
+          type: boolean
+          description: True for the first user. A session cookie was set.
+        verification_required:
+          type: boolean
+          description: True when the user must click the verification link before logging in.
+
+    # ----------------------------------------------------------------- auth
+    LoginRequest:
+      type: object
+      required: [username, password]
+      additionalProperties: false
+      properties:
+        username: { type: string, minLength: 1, maxLength: 255 }
+        password: { type: string, minLength: 1, maxLength: 128 }
+    LoginResponse:
+      oneOf:
+        - $ref: "#/components/schemas/LoginOk"
+        - $ref: "#/components/schemas/LoginMfaRequired"
+      discriminator:
+        propertyName: status
+        mapping:
+          ok: "#/components/schemas/LoginOk"
+          mfa_required: "#/components/schemas/LoginMfaRequired"
+    LoginOk:
+      type: object
+      required: [status, user]
+      additionalProperties: false
+      properties:
+        status: { type: string, const: ok }
+        user: { $ref: "#/components/schemas/Me" }
+    LoginMfaRequired:
+      type: object
+      required: [status, challenge_id, expires_at]
+      additionalProperties: false
+      properties:
+        status: { type: string, const: mfa_required }
+        challenge_id:
+          type: string
+          description: Opaque, single-use, bound to the user.
+        expires_at: { $ref: "#/components/schemas/Timestamp" }
+    MfaRequest:
+      type: object
+      required: [challenge_id, code]
+      additionalProperties: false
+      properties:
+        challenge_id: { type: string, minLength: 1, maxLength: 128 }
+        code: { $ref: "#/components/schemas/TotpOrBackupCode" }
+    EmailRequest:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email: { $ref: "#/components/schemas/Email" }
+    TokenRequest:
+      type: object
+      required: [token]
+      additionalProperties: false
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512 }
+    PasswordResetConfirm:
+      type: object
+      required: [token, new_password]
+      additionalProperties: false
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512 }
+        new_password: { $ref: "#/components/schemas/Password" }
+
+    # -------------------------------------------------------------- account
+    Me:
+      type: object
+      required: [id, username, email, email_verified, role, totp_enabled, profile_image, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: integer }
+        username: { $ref: "#/components/schemas/Username" }
+        email:
+          oneOf:
+            - $ref: "#/components/schemas/Email"
+            - type: "null"
+        email_verified: { type: boolean }
+        role: { $ref: "#/components/schemas/Role" }
+        totp_enabled: { type: boolean }
+        profile_image:
+          oneOf:
+            - $ref: "#/components/schemas/ProfileImage"
+            - type: "null"
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+    UpdateMeRequest:
+      type: object
+      required: [current_password]
+      minProperties: 2
+      additionalProperties: false
+      properties:
+        current_password: { type: string, minLength: 1, maxLength: 128 }
+        username: { $ref: "#/components/schemas/Username" }
+        email:
+          oneOf:
+            - $ref: "#/components/schemas/Email"
+            - type: "null"
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      additionalProperties: false
+      properties:
+        current_password: { type: string, minLength: 1, maxLength: 128 }
+        new_password: { $ref: "#/components/schemas/Password" }
+    Session:
+      type: object
+      required: [id, device_name, device_os, user_agent, ip_address, created_at, last_seen_at, expires_at, current]
+      additionalProperties: false
+      properties:
+        id: { type: integer }
+        device_name:
+          type: [string, "null"]
+          description: Derived from `User-Agent`, for example `Android 15 Pixel 9` or `Windows 10/11`.
+        device_os:
+          type: string
+          enum: [android, ios, macos, windows, linux, other]
+        user_agent: { type: [string, "null"], maxLength: 512 }
+        ip_address:
+          type: [string, "null"]
+          description: Client IP at login, resolved through `TRUSTED_PROXIES`.
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        last_seen_at:
+          $ref: "#/components/schemas/Timestamp"
+          description: Accurate to about 5 minutes.
+        expires_at:
+          $ref: "#/components/schemas/Timestamp"
+          description: The earlier of the idle timeout and the absolute lifetime.
+        current: { type: boolean }
+    TwoFactorStatus:
+      type: object
+      required: [enabled, backup_codes_remaining]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        backup_codes_remaining: { type: integer, minimum: 0 }
+    PasswordConfirmRequest:
+      type: object
+      required: [password]
+      additionalProperties: false
+      properties:
+        password: { type: string, minLength: 1, maxLength: 128 }
+    TwoFactorSetup:
+      type: object
+      required: [secret, otpauth_uri, qr_code]
+      additionalProperties: false
+      properties:
+        secret:
+          type: string
+          description: Base32, for typing into an authenticator by hand.
+        otpauth_uri: { type: string }
+        qr_code:
+          type: string
+          description: "`data:image/png;base64,…`"
+    CodeRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          pattern: "^[0-9]{6}$"
+    PasswordAndCodeRequest:
+      type: object
+      required: [password, code]
+      additionalProperties: false
+      properties:
+        password: { type: string, minLength: 1, maxLength: 128 }
+        code: { $ref: "#/components/schemas/TotpOrBackupCode" }
+    BackupCodes:
+      type: object
+      required: [backup_codes]
+      additionalProperties: false
+      properties:
+        backup_codes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items: { type: string }
+
+    # -------------------------------------------------------------- avatars
+    AvatarVariant:
+      type: string
+      enum: [avatar, thumbnail, preview, master]
+      description: "`avatar` 120 px, `thumbnail` 200 px, `preview` 420 px (all square crops), `master` the full re-encoded image used for cropping."
+    ProfileImage:
+      type: object
+      required: [id, width, height, crop, is_active, urls, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: integer }
+        width:
+          type: integer
+          description: Master width, after EXIF orientation.
+        height: { type: integer }
+        crop:
+          oneOf:
+            - $ref: "#/components/schemas/CropRequest"
+            - type: "null"
+        is_active: { type: boolean }
+        urls:
+          type: object
+          required: [master]
+          additionalProperties: false
+          description: "`avatar`, `thumbnail` and `preview` appear only after a crop."
+          properties:
+            avatar: { type: string }
+            thumbnail: { type: string }
+            preview: { type: string }
+            master: { type: string }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+    CropRequest:
+      type: object
+      required: [x, y, size]
+      additionalProperties: false
+      description: A square region, in master pixels. It must fit inside the master.
+      properties:
+        x: { type: integer, minimum: 0 }
+        y: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 32 }
+
+    # ----------------------------------------------------------------- jobs
+    Quality:
+      type: string
+      enum: [best, 1080p, 720p, 480p, 360p, audio_only]
+    AudioFormat:
+      type: string
+      enum: [mp3, aac, flac, opus, wav]
+      description: Used only when `quality` is `audio_only`.
+    Container:
+      type: string
+      enum: [auto, mp4, mkv, webm]
+      description: Ignored when `quality` is `audio_only`.
+    JobStatus:
+      type: string
+      enum: [queued, running, finished, failed, canceled]
+    JobStage:
+      type: string
+      enum: [queued, waiting_for_ytdlp, downloading, postprocessing, moving, done]
+      description: |
+        Finer-grained than `status`, for the UI:
+        - `waiting_for_ytdlp`: queued while the first-run yt-dlp install is still running;
+        - `postprocessing`: ffmpeg is merging or converting;
+        - `moving`: files are moving into a host destination.
+    DownloadOptions:
+      type: object
+      additionalProperties: false
+      properties:
+        quality: { $ref: "#/components/schemas/Quality", default: best }
+        audio_format: { $ref: "#/components/schemas/AudioFormat", default: mp3 }
+        container: { $ref: "#/components/schemas/Container", default: auto }
+        embed_subtitles: { type: boolean, default: false }
+        embed_metadata:
+          type: boolean
+          default: false
+          description: Embeds tags and chapters. Replaces both `embed_metadata` and `embed_music_metadata` from the old API, which ran the same step.
+        embed_thumbnail: { type: boolean, default: false }
+        allow_playlist:
+          type: boolean
+          default: false
+          description: The number of entries is capped by `PLAYLIST_MAX_ITEMS`. Host-destination playlists get their own subfolder.
+    JobCreate:
+      type: object
+      required: [url]
+      additionalProperties: false
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+          pattern: "^[Hh][Tt][Tt][Pp][Ss]?://"
+        options: { $ref: "#/components/schemas/DownloadOptions" }
+        destination:
+          type: string
+          default: device
+          description: "`device`, or (admins only) a `DestinationName`."
+        subfolder:
+          $ref: "#/components/schemas/Subfolder"
+          description: Only with a host destination. It's created if missing.
+    JobFile:
+      type: object
+      required: [index, name, size_bytes, available]
+      additionalProperties: false
+      properties:
+        index: { type: integer, minimum: 0 }
+        name:
+          type: string
+          description: File name only, never a server path.
+        size_bytes: { type: integer, minimum: 0 }
+        media_type: { type: [string, "null"], examples: [video/mp4, audio/mpeg] }
+        relative_path:
+          type: [string, "null"]
+          description: For host destinations, the path relative to the destination root, for example `Music/Album/01 - Song.mp3`. Null for device jobs.
+        available:
+          type: boolean
+          description: False once a device file has expired or been deleted.
+    JobProgress:
+      type: object
+      required: [percent]
+      additionalProperties: false
+      properties:
+        percent: { type: integer, minimum: 0, maximum: 100 }
+        downloaded_bytes: { type: [integer, "null"] }
+        total_bytes:
+          type: [integer, "null"]
+          description: Null when the site doesn't report a size.
+        speed_bps: { type: [number, "null"] }
+        eta_seconds: { type: [integer, "null"] }
+        playlist_index:
+          type: [integer, "null"]
+          description: 1-based entry currently downloading.
+        playlist_count: { type: [integer, "null"] }
+    JobError:
+      type: object
+      required: [code, message]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          examples:
+            - download_failed
+            - unsupported_url
+            - private_address_blocked
+            - file_too_large
+            - insufficient_space
+            - destination_forbidden
+            - destination_unavailable
+            - ytdlp_unavailable
+        message: { type: string }
+    Job:
+      type: object
+      required: [id, status, stage, url, options, destination, subfolder, progress, title, uploader, duration_seconds, source_url, files, files_expire_at, error, ytdlp_version, created_at, started_at, finished_at]
+      additionalProperties: false
+      properties:
+        id: { type: integer }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        stage: { $ref: "#/components/schemas/JobStage" }
+        url: { type: string }
+        options: { $ref: "#/components/schemas/DownloadOptions" }
+        destination: { type: string }
+        subfolder: { type: [string, "null"] }
+        progress: { $ref: "#/components/schemas/JobProgress" }
+        title: { type: [string, "null"] }
+        uploader: { type: [string, "null"] }
+        duration_seconds: { type: [number, "null"] }
+        source_url:
+          type: [string, "null"]
+          description: Canonical page URL that yt-dlp reported.
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/JobFile" }
+        files_expire_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+          description: Device jobs only. When the device files will be deleted.
+        error:
+          oneOf:
+            - $ref: "#/components/schemas/JobError"
+            - type: "null"
+        ytdlp_version:
+          type: [string, "null"]
+          description: yt-dlp version the job ran with.
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        started_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        finished_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+    JobPage:
+      allOf:
+        - $ref: "#/components/schemas/PageMeta"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: "#/components/schemas/Job" }
+
+    # ----------------------------------------------------------- events
+    SseReady:
+      type: object
+      required: [server_version]
+      additionalProperties: false
+      properties:
+        server_version:
+          type: string
+          description: The client may reload the page when this differs from the version it was built against.
+
+    # ----------------------------------------------------- destinations
+    Destination:
+      type: object
+      required: [name, path, writable, free_bytes, total_bytes]
+      additionalProperties: false
+      properties:
+        name: { $ref: "#/components/schemas/DestinationName" }
+        path:
+          type: string
+          description: Mount path inside the container, for example `/media/videos`. Shown to admins only.
+        writable:
+          type: boolean
+          description: Re-checked on each request. False if the mount went away or permissions changed.
+        free_bytes: { type: integer, minimum: 0 }
+        total_bytes: { type: integer, minimum: 0 }
+    BrowseResult:
+      type: object
+      required: [destination, path, folders, truncated]
+      additionalProperties: false
+      properties:
+        destination: { $ref: "#/components/schemas/DestinationName" }
+        path:
+          type: string
+          description: Normalised relative path. `""` is the root.
+        folders:
+          type: array
+          items:
+            type: object
+            required: [name, modified_at]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              modified_at:
+                oneOf:
+                  - $ref: "#/components/schemas/Timestamp"
+                  - type: "null"
+        truncated:
+          type: boolean
+          description: True when `BROWSE_MAX_ENTRIES` cut the list short.
+    CreateFolderRequest:
+      type: object
+      required: [path]
+      additionalProperties: false
+      properties:
+        path:
+          $ref: "#/components/schemas/Subfolder"
+          minLength: 1
+    CreateFolderResponse:
+      type: object
+      required: [destination, path]
+      additionalProperties: false
+      properties:
+        destination: { $ref: "#/components/schemas/DestinationName" }
+        path: { type: string }
+
+    # ------------------------------------------------------------ admin
+    AdminUser:
+      type: object
+      required: [id, username, email, email_verified, role, totp_enabled, avatar_url, active_sessions, last_seen_at, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: integer }
+        username: { $ref: "#/components/schemas/Username" }
+        email:
+          oneOf:
+            - $ref: "#/components/schemas/Email"
+            - type: "null"
+        email_verified: { type: boolean }
+        role: { $ref: "#/components/schemas/Role" }
+        totp_enabled: { type: boolean }
+        avatar_url:
+          type: [string, "null"]
+          description: The `avatar` variant of the active image.
+        active_sessions: { type: integer, minimum: 0 }
+        last_seen_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+    AdminUserPage:
+      allOf:
+        - $ref: "#/components/schemas/PageMeta"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: "#/components/schemas/AdminUser" }
+    AdminUserCreate:
+      type: object
+      required: [username, role]
+      additionalProperties: false
+      properties:
+        username: { $ref: "#/components/schemas/Username" }
+        email:
+          oneOf:
+            - $ref: "#/components/schemas/Email"
+            - type: "null"
+        role: { $ref: "#/components/schemas/Role" }
+        password: { $ref: "#/components/schemas/Password" }
+        generate_password:
+          type: boolean
+          default: false
+          description: "Exactly one of `password` or `generate_password: true` is required."
+    AdminUserCreated:
+      type: object
+      required: [user]
+      additionalProperties: false
+      properties:
+        user: { $ref: "#/components/schemas/AdminUser" }
+        generated_password:
+          type: string
+          description: Present only when `generate_password` was true. Shown once.
+    AdminUserUpdate:
+      type: object
+      required: [confirm_username]
+      minProperties: 2
+      additionalProperties: false
+      properties:
+        confirm_username: { $ref: "#/components/schemas/Username" }
+        username: { $ref: "#/components/schemas/Username" }
+        email:
+          oneOf:
+            - $ref: "#/components/schemas/Email"
+            - type: "null"
+        role: { $ref: "#/components/schemas/Role" }
+    ConfirmUsernameRequest:
+      type: object
+      required: [confirm_username]
+      additionalProperties: false
+      properties:
+        confirm_username: { $ref: "#/components/schemas/Username" }
+    AdminSetPasswordRequest:
+      type: object
+      required: [confirm_username]
+      additionalProperties: false
+      description: "Exactly one of `new_password` or `generate: true`."
+      properties:
+        confirm_username: { $ref: "#/components/schemas/Username" }
+        new_password: { $ref: "#/components/schemas/Password" }
+        generate: { type: boolean, default: false }
+    AdminSetPasswordResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        generated_password:
+          type: string
+          description: Present only when `generate` was true. Shown once.
+    AuditAction:
+      type: string
+      enum:
+        - user.login
+        - user.login_failed
+        - user.logout
+        - user.register
+        - user.password_changed
+        - user.password_reset
+        - user.email_changed
+        - user.email_verified
+        - user.2fa_enabled
+        - user.2fa_disabled
+        - user.backup_codes_regenerated
+        - user.sessions_revoked
+        - admin.user_created
+        - admin.user_updated
+        - admin.user_role_changed
+        - admin.user_password_set
+        - admin.user_2fa_reset
+        - admin.user_sessions_revoked
+        - admin.user_deleted
+        - destination.folder_created
+        - job.completed_to_destination
+        - ytdlp.checked
+        - ytdlp.installed
+        - ytdlp.install_failed
+        - ytdlp.activated
+        - ytdlp.settings_changed
+    AuditEvent:
+      type: object
+      required: [id, action, actor_type, actor_id, actor_username, target_type, target_id, details, ip_address, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: integer }
+        action: { $ref: "#/components/schemas/AuditAction" }
+        actor_type:
+          type: string
+          enum: [user, cli, scheduler, system]
+        actor_id: { type: [integer, "null"] }
+        actor_username:
+          type: [string, "null"]
+          description: Username at the time of the event. It's kept after the user is deleted.
+        target_type:
+          type: [string, "null"]
+          enum: [user, job, destination, ytdlp, null]
+        target_id:
+          type: [string, "null"]
+          description: The target's ID, a destination name or a version.
+        details:
+          type: object
+          description: 'Action-specific fields, for example `{"from": "user", "to": "admin"}`. Never contains secrets.'
+          additionalProperties: true
+        ip_address: { type: [string, "null"] }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+    AuditPage:
+      allOf:
+        - $ref: "#/components/schemas/PageMeta"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: "#/components/schemas/AuditEvent" }
+    EffectiveSettings:
+      type: object
+      additionalProperties: false
+      required: [version, registration_mode, email_enabled, cookie_secure, trusted_proxies, destinations, allow_create_folders, device_download_retention_seconds, device_download_quota_bytes, min_free_bytes, allow_private_download_targets, job_worker_concurrency, playlist_max_items, ytdlp_managed]
+      properties:
+        version: { type: string }
+        registration_mode: { type: string, enum: [first-user, open, disabled] }
+        email_enabled: { type: boolean }
+        cookie_secure: { type: string, enum: [auto, "true", "false"] }
+        trusted_proxies:
+          type: array
+          items: { type: string, description: CIDR }
+        destinations:
+          type: array
+          items: { $ref: "#/components/schemas/DestinationName" }
+        allow_create_folders: { type: boolean }
+        device_download_retention_seconds: { type: integer, minimum: 0 }
+        device_download_quota_bytes:
+          type: integer
+          minimum: 0
+          description: 0 means no limit.
+        min_free_bytes: { type: integer, minimum: 0 }
+        allow_private_download_targets: { type: boolean }
+        job_worker_concurrency: { type: integer, minimum: 1 }
+        playlist_max_items: { type: integer, minimum: 1 }
+        ytdlp_managed:
+          type: boolean
+          description: False when `YTDLP_PATH` is set.
+
+    # ------------------------------------------------------------ ytdlp
+    YtdlpChannel:
+      type: string
+      enum: [stable, nightly]
+    YtdlpVersion:
+      type: string
+      pattern: "^[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}(\\.[0-9]+)?$"
+      examples: ["2026.11.20", "2026.11.20.232843"]
+    AutoUpdateMode:
+      type: string
+      enum: [notify, install, "off"]
+      description: |
+        - `notify`: show the banner only.
+        - `install`: install and activate new versions automatically, unless the current version is pinned.
+        - `off`: no scheduled checks.
+    YtdlpRelease:
+      type: object
+      required: [version, channel, published_at, title, notes_url, installed, active]
+      additionalProperties: false
+      properties:
+        version: { $ref: "#/components/schemas/YtdlpVersion" }
+        channel: { $ref: "#/components/schemas/YtdlpChannel" }
+        published_at: { $ref: "#/components/schemas/Timestamp" }
+        title:
+          type: string
+          description: GitHub release title. Display it as plain text.
+        notes_url:
+          type: string
+          description: Link to the GitHub release page. Release notes are linked, never rendered.
+        installed: { type: boolean }
+        active: { type: boolean }
+    YtdlpReleaseList:
+      type: object
+      required: [channel, cached_at, items]
+      additionalProperties: false
+      properties:
+        channel: { $ref: "#/components/schemas/YtdlpChannel" }
+        cached_at: { $ref: "#/components/schemas/Timestamp" }
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/YtdlpRelease" }
+    YtdlpInstallState:
+      type: string
+      enum: [downloading, verifying, testing, done, failed]
+    YtdlpInstallProgress:
+      type: object
+      required: [version, state, downloaded_bytes, total_bytes, activate, started_at, error]
+      additionalProperties: false
+      properties:
+        version: { $ref: "#/components/schemas/YtdlpVersion" }
+        state: { $ref: "#/components/schemas/YtdlpInstallState" }
+        downloaded_bytes: { type: integer, minimum: 0 }
+        total_bytes: { type: [integer, "null"] }
+        activate: { type: boolean }
+        started_at: { $ref: "#/components/schemas/Timestamp" }
+        error:
+          oneOf:
+            - $ref: "#/components/schemas/YtdlpError"
+            - type: "null"
+    YtdlpError:
+      type: object
+      required: [code, message]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          examples:
+            - upstream_unavailable
+            - checksum_mismatch
+            - signature_invalid
+            - asset_too_large
+            - smoke_test_failed
+            - exec_not_permitted
+            - no_asset_for_arch
+        message:
+          type: string
+          description: For `exec_not_permitted`, the message names the folder and suggests `YTDLP_DIR`.
+    YtdlpUpdateAvailable:
+      type: object
+      required: [from_version, to_version, releases_between]
+      additionalProperties: false
+      description: "The banner text: `yt-dlp update available: {from_version} → {to_version}`."
+      properties:
+        from_version: { $ref: "#/components/schemas/YtdlpVersion" }
+        to_version: { $ref: "#/components/schemas/YtdlpVersion" }
+        releases_between:
+          type: array
+          description: Releases after `from_version` up to and including `to_version`, newest first.
+          items: { $ref: "#/components/schemas/YtdlpRelease" }
+    YtdlpUpdated:
+      type: object
+      required: [from_version, to_version, actor_type]
+      additionalProperties: false
+      properties:
+        from_version:
+          oneOf:
+            - $ref: "#/components/schemas/YtdlpVersion"
+            - type: "null"
+          description: Null on the first-run install.
+        to_version: { $ref: "#/components/schemas/YtdlpVersion" }
+        actor_type:
+          type: string
+          enum: [user, scheduler, cli]
+    YtdlpStatus:
+      type: object
+      required: [managed, state, active_version, previous_version, installed_versions, latest_version, update_available, pinned, channel, auto_update, dismissed_version, last_checked_at, next_check_at, install, error]
+      additionalProperties: false
+      properties:
+        managed:
+          type: boolean
+          description: False when `YTDLP_PATH` is set. Then only `active_version` and `state` mean anything.
+        state:
+          type: string
+          enum: [ready, installing, not_installed, error]
+          description: "`not_installed` or `installing` on first run. Jobs wait until the state is `ready`."
+        active_version:
+          oneOf:
+            - $ref: "#/components/schemas/YtdlpVersion"
+            - type: "null"
+        previous_version:
+          oneOf:
+            - $ref: "#/components/schemas/YtdlpVersion"
+            - type: "null"
+          description: Kept on disk for one-click rollback.
+        installed_versions:
+          type: array
+          items: { $ref: "#/components/schemas/YtdlpVersion" }
+        latest_version:
+          oneOf:
+            - $ref: "#/components/schemas/YtdlpVersion"
+            - type: "null"
+          description: Newest release seen in the configured channel, as of `last_checked_at`.
+        update_available:
+          type: boolean
+          description: "`latest_version` > `active_version`."
+        update:
+          description: Present when `update_available` is true. The banner's version change (old → new) and the releases in between.
+          oneOf:
+            - $ref: "#/components/schemas/YtdlpUpdateAvailable"
+            - type: "null"
+        pinned: { type: boolean }
+        channel: { $ref: "#/components/schemas/YtdlpChannel" }
+        auto_update: { $ref: "#/components/schemas/AutoUpdateMode" }
+        dismissed_version:
+          oneOf:
+            - $ref: "#/components/schemas/YtdlpVersion"
+            - type: "null"
+          description: The calling admin's dismissal. Hide the banner while it equals `latest_version`.
+        last_checked_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        next_check_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+          description: Next scheduled check (midnight in `TZ`, plus the random delay). Null when `auto_update` is `off`.
+        install:
+          oneOf:
+            - $ref: "#/components/schemas/YtdlpInstallProgress"
+            - type: "null"
+          description: The current or most recent install task.
+        error:
+          oneOf:
+            - $ref: "#/components/schemas/YtdlpError"
+            - type: "null"
+          description: Set when `state` is `error`, for example a first-run install that failed on a `noexec` volume.
+    YtdlpInstallRequest:
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version:
+          description: A version, or `latest` for the newest release in the channel.
+          oneOf:
+            - $ref: "#/components/schemas/YtdlpVersion"
+            - type: string
+              const: latest
+        channel:
+          $ref: "#/components/schemas/YtdlpChannel"
+          description: Defaults to the configured channel.
+        activate: { type: boolean, default: true }
+    YtdlpVersionRequest:
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version: { $ref: "#/components/schemas/YtdlpVersion" }
+    YtdlpSettings:
+      type: object
+      required: [auto_update, channel]
+      additionalProperties: false
+      properties:
+        auto_update: { $ref: "#/components/schemas/AutoUpdateMode" }
+        channel: { $ref: "#/components/schemas/YtdlpChannel" }
