@@ -1,0 +1,581 @@
+# VortexDL: Go backend rewrite plan
+
+Status: decisions agreed (see §10) · 2026-12-03 · based on `main` @ `e732b69`
+
+---
+
+## 1. What the application does today
+
+VortexDL is a self-hosted, multi-user web front end for **yt-dlp**. Users paste a URL, choose format options, and the server downloads the media in the background. Each finished file can go to one of three places: the user's browser (stored on the server for later download), a remote machine over SFTP, or both.
+
+### 1.1 Runtime shape
+
+```
+┌──────────────────────── one container (supervisord) ─────────────────────────┐
+│ nginx :80 ── static Vue SPA                                                  │
+│    └── /auth /admin /jobs /api-keys /remote-machines /uploads /health ──┐   │
+│ uvicorn :8000 (FastAPI, async SQLAlchemy + aiosqlite)  ◄────────────────┘   │
+│    ├── in-process asyncio job queue (N workers) ── yt-dlp (Python lib, thread)│
+│    ├── in-process SSE bus (per-user asyncio.Queue)                            │
+│    └── asyncssh connection pool ── SFTP upload / browse                       │
+│ alembic migrations run on every start                                         │
+└──────────────────────────────────────────────────────────────────────────────┘
+volumes: /app/data (SQLite) · /app/downloads/<user_id>/ · /app/uploads/profile_images/<user_id>/
+```
+
+### 1.2 Feature map
+
+| Area | What it does | Key code |
+|---|---|---|
+| **Downloads** | Queues a yt-dlp job with these options: quality (best/1080/720/480/360/audio-only), audio codec, container, embed subs/metadata/thumbnail, playlist on/off. A Bearer token or an `X-API-Key` header can submit a job. | `services/download_service.py`, `services/job_service.py` |
+| **Job lifecycle** | States are queued → running → finished/failed/canceled. You can list jobs (paged, with a status filter), get one job, cancel, retry, and download the file. Jobs left in progress at shutdown go back on the queue when the app starts. | `core/job_queue.py` |
+| **Live progress** | An SSE stream at `/jobs/stream?token=<JWT>` sends `job_update` events. The frontend can auto-download a job when it finishes. | `core/sse_bus.py`, `routes/jobs.py` |
+| **Remote delivery** | Admins set up SSH targets (password or key file). Users must be assigned to a target. Files go over SFTP into a confined subfolder. Users can browse the remote folders (read-only). Host keys are pinned on first use (TOFU). | `services/remote_machine_service.py`, `core/ssh_pool.py` |
+| **Auth** | Register and log in. The JWT access token lasts 15 min and is kept in memory. The refresh token lasts 14 days in an HttpOnly cookie with path `/auth`. A double-submit CSRF cookie protects requests. A session list lets users revoke one session or all of them. | `services/auth_service.py`, `core/dependencies.py` |
+| **2FA** | TOTP enrolment shows a QR code. There are 10 backup codes (bcrypt-hashed). Turning 2FA off needs the password. | `services/totp_service.py`, `twofactor_service.py` |
+| **Account flows** | Email verification (can be made mandatory) and password reset. Only hashed tokens are stored, and the responses don't reveal whether an account exists. SMTP falls back to console logging when it isn't configured. | `services/account_service.py`, `email_service.py` |
+| **API keys** | Users create named keys (`ytk_…`) with an optional expiry. The DB stores a SHA-256 hash. Keys only work on `POST /jobs/downloads` and `GET /auth/me`. | `services/api_key_service.py` |
+| **Profile images** | Upload JPG/PNG/WEBP up to 5 MB. Crops are made on the client. The server makes avatar, thumbnail and preview sizes. The originals and all sizes are served publicly from `/uploads`. | `services/user_image_service.py` |
+| **Admin** | User list, rename, role change, forced password change (confirmed by email), user delete, audit log viewer, remote machine CRUD, assignments. | `routes/admin.py`, `routes/remote_machines.py` |
+| **Bootstrap** | Env vars `INITIAL_ADMIN_*` create the first admin when the app starts. | `auth_service.bootstrap_initial_admin` |
+| **Rate limits** | slowapi limits per IP on login, register, refresh, reset, verify and download. | `core/rate_limit.py` |
+
+Data model: 10 tables (`users`, `roles`, `refresh_tokens`, `user_images`, `jobs`, `api_keys`, `audit_logs`, `remote_machines`, `user_remote_machines`, `alembic_version`). The latest migration is `0014`.
+
+---
+
+## 2. Problems in the current backend
+
+I confirmed each item below in the code. These problems are the reasons for the redesign choices in §3.
+
+> **Scope changes:**
+> - The rewrite drops **remote machines** (SSH/SFTP delivery). Downloads go into folders on the host, mounted into the container (§3.6). Because of that, S2, S10 and P6 no longer apply. They stay in the tables below to record why the feature's code goes away.
+> - The rewrite also drops **API keys**. The browser session is the only way to sign in (§3.4).
+
+### 2.1 Security
+
+| # | Issue | Where | Impact |
+|---|---|---|---|
+| S1 | **SSRF via download URL.** The only check is that the URL starts with `http(s)://`. yt-dlp's generic extractor then fetches any host, including `127.0.0.1:8000`, the LAN and cloud metadata (`169.254.169.254`), and it follows redirects. | `schemas/job.py` | Any registered user can probe or read internal services. |
+| S2 | **Remote host key not pinned on the job path.** `_connect` checks a fingerprint only if one is already stored. Only the admin "Test" button saves one. A machine that nobody has tested accepts **any** host key, every time. | `ssh_pool.py`, `remote_machine_service.py:190` | Man-in-the-middle attack on SFTP delivery, which also exposes the SSH password. |
+| S3 | **Access JWT in the SSE query string.** | `routes/jobs.py`, `api.js:246` | Tokens end up in proxy and access logs. |
+| S4 | **Open registration with no off switch.** | `routes/auth.py` | Anyone who can reach the instance can use its bandwidth and disk. |
+| S5 | **The refresh token is reused for 14 days.** It rotates only in the last 24 h, so the server can't detect a stolen token being reused. There is no absolute session lifetime. | `auth_service.py:450` | A stolen cookie stays valid for up to 14 days without anyone noticing. |
+| S6 | **2FA weaknesses.** TOTP secrets are stored as plaintext. A code can be replayed within its window. The 2FA endpoints have no rate limit. Turning 2FA off needs only the password. | `totp_service.py`, `routes/auth.py` | |
+| S7 | **Backup codes use bcrypt.** One wrong code at login runs up to 10 bcrypt checks, about 2–3 s of CPU on the event loop. | `totp_service.consume_backup_code` | An attacker can make the server burn CPU cheaply. |
+| S8 | **Client IP behind an extra reverse proxy.** nginx appends to `X-Forwarded-For`, and uvicorn trusts only `127.0.0.1`. If Traefik or Caddy sits in front (the README suggests TLS upstream), every client gets the proxy's IP. | `docker/nginx.conf` | All users share one rate-limit bucket (5 logins/min for everyone), and the audit IPs are wrong. |
+| S9 | **Profile originals are served publicly with EXIF intact** (GPS location and similar). Uploaded bytes are stored as-is. | `user_image_service.py` | Privacy leak. |
+| S10 | **The SSH secret key is derived from `JWT_SECRET`** with a plain SHA-256. Rotating the JWT secret silently breaks every stored SSH password. | `ssh_crypto.py` | |
+| S11 | **Audit gaps.** The code records only 5 of the 12 defined actions. Admin user edits and deletes, role changes, password changes and resets, logout and every remote-machine change leave no record. | `audit_service.py` | |
+| S12 | **The last admin can be demoted** (including self-demotion). | `user_service.update_user_by_admin` | Lockout, with no recovery tool except editing the DB. |
+| S13 | **No CSP and no security headers on the SPA.** The FastAPI middleware covers only API responses. | `docker/nginx.conf` | |
+| S14 | **Job results expose absolute server paths** (`result.filepath`) to the client. | `download_service.py` | Minor information leak. |
+
+### 2.2 Correctness bugs
+
+| # | Bug | Where |
+|---|---|---|
+| B1 | **Canceling a running job doesn't work.** yt-dlp keeps running, and when it finishes `_process` overwrites `canceled` with `finished` or `failed`. | `job_queue.py` `_process` |
+| B2 | **SQLite foreign keys are not enforced.** No `PRAGMA foreign_keys=ON` is set, so `ON DELETE CASCADE` / `SET NULL` never run. Deleting a user leaves orphaned jobs, keys, sessions and files. | `core/db.py` |
+| B3 | **Playlists.** Only the first entry is tracked. The other files are orphaned on disk and can't be downloaded. For remote-only playlists, only the first file is uploaded. | `download_service._run_yt_dlp` |
+| B4 | **Two jobs with the same title for the same user collide.** `no_overwrites` lets the second job resolve to the first job's file, and `_unique_path` runs too late to help. | `download_service.py` |
+| B5 | **Downloads are never cleaned up.** There are no per-user quotas, no retention policy and no free-space check. | — |
+
+### 2.3 Performance
+
+| # | Issue | Where |
+|---|---|---|
+| P1 | **Blocking CPU work on the event loop.** bcrypt runs on every login, password check and backup-code check. Pillow resizes run inside async handlers. The whole API stalls while they run. | `security.py`, `user_image_service.py` |
+| P2 | **Every progress tick is a DB commit and an SSE emit.** The yt-dlp hook fires many times per second, and each tick schedules a coroutine (unbounded) that opens a session and commits. | `job_queue._set_progress` |
+| P3 | **SQLite isn't tuned.** There's no WAL mode and no `busy_timeout`. Concurrent writes (progress plus requests) get `database is locked`. | `core/db.py` |
+| P4 | **Each authenticated request runs 3–4 queries:** user, role, every profile image, and the session row. | `dependencies.get_current_user` |
+| P5 | **`refresh_tokens.token_hash` has no index**, and the table is never pruned. Every refresh is a full scan of a table that only grows. | migration `0001` |
+| P6 | **SFTP browse is N+1.** Each directory entry takes `stat` plus `isdir`, 2 round trips. | `browse_machine` |
+| P7 | **SSE handlers poll every 2 s** per connection, and the image list re-checks the variant files on every call. | `routes/jobs.py` |
+| P8 | **Heavy container.** It runs Python, nginx, supervisord and a yt-dlp that is pinned in `requirements.txt`. Updating yt-dlp, which sites break often, needs a full rebuild of the Python layer. | `Dockerfile` |
+
+---
+
+## 3. Target architecture (Go)
+
+### 3.1 Principles
+
+1. **One static binary.** It serves the API and the embedded SPA, and it is also the admin CLI. There is no nginx and no supervisord.
+2. **Use the standard library first.** `net/http` (method+path `ServeMux`), `log/slog`, `crypto/*`, `os.Root` for path confinement, and `http.CrossOriginProtection` for CSRF.
+3. **Never block the request path.** CPU-heavy work (hashing, image resizing) runs with bounded concurrency. Downloads run in a separate process that can be killed.
+4. **Secure defaults for a home server.** The app is built for a LAN, not the public internet. It still assumes other devices on that network aren't trusted. Only the first user can sign up without an admin, SSRF protection is on, and only admins can write to the host filesystem.
+5. **The SQLite DB is the source of truth for jobs.** Memory holds only transient progress.
+6. **Lightweight.** One process, SQLite, no external services. Postgres, Redis and similar are out of scope.
+
+### 3.2 Library choices
+
+| Concern | Choice | Why |
+|---|---|---|
+| HTTP | `net/http` stdlib (Go ≥1.25) | Method and path patterns, `CrossOriginProtection`. No framework needed. |
+| DB driver | `modernc.org/sqlite` | Pure Go and CGO-free, so the binary builds simply. |
+| Queries | `sqlc` | Type-safe generated code from plain SQL. No ORM, and no surprise lazy loads. |
+| Migrations | `pressly/goose` (embedded) | Runs from the binary (`vortexdl migrate`). |
+| Passwords | `golang.org/x/crypto/argon2` (argon2id) + legacy bcrypt verifier | Existing users can still log in (see §6). |
+| TOTP | `pquerna/otp` | |
+| Secrets at rest | AES-256-GCM (stdlib) with a key ID prefix | Used for TOTP secrets. Supports key rotation. |
+| Release signature check | `ProtonMail/go-crypto/openpgp` | Checks the yt-dlp `SHA2-256SUMS.sig` against yt-dlp's signing key, which is embedded in the binary. |
+| Filesystem confinement | `os.Root` (stdlib) | Every read and write in a destination folder is confined to that folder, including through symlinks. |
+| Images | stdlib `image/*` + `x/image/webp` (decode) + `x/image/draw` | `image.DecodeConfig` checks dimensions **before** decoding. |
+| Email | `wneessen/go-mail` + `html/template` | Auto-escaped templates. |
+| Rate limiting | `x/time/rate`, keyed buckets with TTL eviction | |
+| CLI | `spf13/cobra` (or stdlib `flag` subcommands) | |
+| Password prompt | `golang.org/x/term` | No-echo prompt in `docker exec -it`. |
+
+### 3.3 Package layout
+
+```
+cmd/vortexdl/            main.go: serve | migrate | user … | healthcheck | version
+internal/config/         env parsing, *_FILE secret support, fail-fast validation
+internal/store/          sqlite open (separate writer/reader pools), pragmas, goose migrations, sqlc output
+internal/auth/           passwords, sessions, totp, mfa challenge, middleware, throttling
+internal/jobs/           queue (DB-claimed), worker pool, cancellation, staging janitor
+internal/jobs/events/    per-user pub/sub hub for SSE
+internal/ytdlp/          subprocess runner, arg builder, progress parser
+internal/ytdlp/manager/  release listing, download + signature check, install/activate/rollback, nightly scheduler
+internal/egress/         SSRF-guarding forward proxy for yt-dlp
+internal/library/        destination folders: config, browse, mkdir, staging + final move, free-space checks
+internal/media/          avatar pipeline (validate → decode → orient → crop → re-encode)
+internal/mail/           templates + sender (console fallback)
+internal/audit/          typed audit events
+internal/httpapi/        routes, handlers, JSON/error helpers, security headers, SPA handler
+web/                     //go:embed dist (built SPA)
+```
+
+### 3.4 Authentication redesign
+
+**Decided: cookie sessions replace JWT + refresh.** The current app checks the session row in the DB on every request anyway (`sid` lookup). So the JWT gives no statelessness benefit, and it is what causes the refresh dance, the token in the SSE URL, and the CSRF token plumbing.
+
+**Browser clients: opaque session cookie**
+- 32 random bytes. The DB stores `SHA-256(token)`, indexed.
+- Cookie: `HttpOnly; SameSite=Lax; Path=/`.
+- Home servers are often reached over plain HTTP (`http://192.168.1.10:8080`), and browsers don't send a `Secure` cookie over plain HTTP. So the default is `COOKIE_SECURE=auto`:
+  - When the request came over TLS, or a trusted proxy sent `X-Forwarded-Proto: https`, the cookie is `__Host-vdl_session` with `Secure`, and HSTS is sent.
+  - Otherwise the cookie is `vdl_session` without `Secure`.
+  - `true` and `false` force one behaviour.
+- Idle timeout 7 days (sliding) and absolute lifetime 30 days, both configurable. `last_seen_at` is written at most once every 5 minutes, so reads don't cause writes.
+- A new token is issued on login and on 2FA changes. Every session is revoked on password change or reset, role change and admin action.
+- **CSRF:** `http.CrossOriginProtection` (based on `Sec-Fetch-Site`/`Origin`) wraps the mux, together with `SameSite=Lax`. The `csrf_token` cookie and header go away.
+- **SSE:** a same-origin `EventSource` sends the cookie automatically. No token in the URL (fixes S3).
+
+**No API keys (decided).** The session cookie is the **only** credential. No endpoint accepts `Authorization` or `X-API-Key` headers, so there is a single authentication path to secure and test. Scripted use goes through the CLI on the server instead (§4). If automation is ever needed, scoped keys can come back as a separate feature.
+
+**Login with 2FA, in two steps**
+1. `POST /auth/login {username, password}` returns `200 {session}`, or `200 {mfa_required: true, challenge_id}` when the account has 2FA. The challenge is stored server-side, is bound to the user, lasts 5 minutes and allows 5 attempts.
+2. `POST /auth/login/mfa {challenge_id, code}` returns the session.
+- The TOTP replay guard stores `totp_last_step` and rejects any step ≤ last.
+- Backup codes go in their own table as SHA-256 hashes with `used_at`. They have 64 bits of entropy, so a slow hash isn't needed (fixes S7).
+- Turning 2FA off or regenerating backup codes needs a **current TOTP code** and the password.
+- TOTP secrets are encrypted at rest with AES-GCM.
+
+**Throttling**
+- Per-IP token bucket on the unauthenticated endpoints.
+- **Per-account** failure counter with exponential back-off (1 s, 2 s, … capped at 15 min). There is no hard lockout, so an attacker can't lock the admin out.
+- Client IP comes from `TRUSTED_PROXIES` (a CIDR list). `X-Forwarded-For` is read right to left and trusted hops are skipped (fixes S8).
+
+**Password policy:** following NIST 800-63B, a minimum of 12 characters, a maximum of 128, and a check against an embedded list of the 100k most common passwords. Character-class rules are dropped. Hashing is argon2id (m=64 MiB, t=3, p=2, tuned to about 100 ms) behind a semaphore of `GOMAXPROCS` slots, so a burst of logins can't exhaust memory.
+
+**Registration (decided): the first user signs up openly, after that admins add people.** Set with `REGISTRATION_MODE=first-user|open|disabled`, default `first-user`.
+- `GET /auth/setup` returns `{needs_setup: true}` while there are no users. The frontend then shows a "Create admin account" page instead of the login page.
+- `POST /auth/register` while there are no users creates an **admin**, with no email verification, and logs that user in. The "no users exist" check and the insert are one `BEGIN IMMEDIATE` transaction, so two people opening the setup page at the same time can't both become admin.
+- Once a user exists, `register` returns `403 registration_closed`. Admins add accounts from Settings with `POST /admin/users` (an endpoint the current app is missing), or with `vortexdl user create`.
+- `open` lets anyone register as a regular user. It's for a household that prefers self-signup.
+- **Setup window:** until the first account exists, anyone on the LAN who opens the page can become admin. If the instance can be reached before you finish setup, seed the admin with `INITIAL_ADMIN_*` or the CLI instead. The setup page then never appears.
+- Email is optional on a home server. When SMTP isn't configured, email verification is skipped and "forgot password" is hidden. Admins reset passwords from Settings or with `vortexdl user set-password`.
+
+### 3.5 Jobs and downloads
+
+**Queue:** the `jobs` table is the queue. There is no in-memory queue that state can drift away from.
+- Claiming a job is an atomic `UPDATE jobs SET status='running', started_at=?, worker=? WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY id LIMIT 1) RETURNING *`.
+- Workers sleep on a channel that `enqueue` signals, with a 30 s fallback poll.
+- On startup, `running` jobs go back to `queued`, as now.
+- Every job runs under a `context.Context`. **Cancel** calls that context's `cancel()`, which kills the yt-dlp **process group** (yt-dlp plus ffmpeg). The final write is `UPDATE … WHERE id=? AND status='running'`, so a canceled job stays canceled (fixes B1).
+
+**yt-dlp as a subprocess**, not a library:
+- The binary is the active version from the yt-dlp version manager (§3.10), resolved when each job starts. `YTDLP_PATH` overrides it. yt-dlp updates are independent of app releases (fixes P8).
+- Arguments are built **only** from enumerated options. Users can't pass arbitrary flags. The URL goes after `--`.
+- Hardening flags: `--ignore-config --no-plugin-dirs --no-exec`, `--paths <per-job staging dir>`, `--max-filesize`, `--max-downloads` (playlist cap), `--socket-timeout`, `--downloader native` (keeps HLS/DASH fetches inside yt-dlp's HTTP stack so they go through the proxy), `--proxy http://127.0.0.1:<egress>`.
+- Progress comes from `--newline --progress-template` as JSON lines on stdout. Final metadata comes from `--print after_move:<json template>`. Confirm the exact interaction of these flags in a spike. If they don't work together, scan the per-job directory after exit instead.
+- yt-dlp writes into a **per-job staging directory**. Two jobs can't collide (fixes B4), and every file is tracked, including playlist entries (fixes B3). When the job finishes, the files go to one of two targets:
+  - **Device** (every user): the files stay in the user's private download area until the browser fetches them. See "Device downloads" below.
+  - **Host folder** (admins only): the files move into the destination the admin chose (§3.6).
+- Process niceness and an optional `RLIMIT_AS` keep a heavy ffmpeg merge from starving the API.
+
+**SSRF guard (`internal/egress`):** an in-process HTTP CONNECT proxy on loopback that only yt-dlp uses, with a per-run random credential. Its `net.Dialer.Control` checks the **resolved IP at dial time**, so DNS rebinding can't get past it. It rejects loopback, RFC1918, link-local (including `169.254.169.254`), CGNAT `100.64/10`, ULA `fc00::/7`, multicast and unspecified addresses, and IPv4-mapped forms of all of these. Redirects are covered because every hop dials through the proxy. `ALLOW_PRIVATE_DOWNLOAD_TARGETS=false` by default (fixes S1).
+- Defence in depth: the compose example can also put the container on a network without LAN routes.
+
+**Progress, cheap path:** progress lives in memory as `map[jobID]progress` plus the events hub. It is published at most every 500 ms and only when the value changes by ≥1%. The DB is written **only on state transitions** (fixes P2 and P3). `GET /jobs` merges the in-memory progress into running rows.
+
+**SSE:** an events hub with one buffered channel per subscriber. Each event is encoded once per user. If a subscriber's buffer fills, the hub drops that subscriber and the client reconnects with `Last-Event-ID`. A 20 s heartbeat comes from a `time.Ticker` (no polling). `http.ResponseController` handles flushes.
+
+**Device downloads (the only target for regular users).** The server can't write to a phone or laptop directly, so the file waits on the server until the browser fetches it:
+- Files are kept in `DEVICE_DOWNLOAD_DIR/<user>/<job>/` (default `/app/data/device-downloads`). This is a private area, separate from the host folders, and only that user can read it.
+- The existing auto-download option fetches the file as soon as the job finishes. Otherwise the user clicks the download button in the job list.
+- `GET /jobs/{id}/files` lists a job's files and `GET /jobs/{id}/files/{n}` serves one. A playlist can also be fetched as a single zip, streamed on the fly with `GET /jobs/{id}/archive`, so the user doesn't have to click each file.
+  - The handler opens files through `os.Root`, so a request can't reach anything outside the user's folder, even through a symlink.
+  - `http.ServeContent` gives Range and resume support, and `mime.FormatMediaType` builds the RFC 6266/5987 `Content-Disposition`.
+- **These files are temporary.** They are deleted `DEVICE_DOWNLOAD_RETENTION` after the job finishes (default `24h`), and immediately when the user deletes the job. The job list shows when each file expires.
+- `DEVICE_DOWNLOAD_QUOTA` (default 20 GiB per user, `0` = no limit) caps how much one user can leave waiting. A new job is refused while the user is over the limit.
+- Admins can also pick "device", or fetch a copy of a file they saved to a host folder. That copy is served from the destination through `os.Root`.
+- Job results store relative paths only, never absolute server paths (fixes S14).
+
+**Disk management (fixes B5):**
+- **Host folders are your library. Nothing in them is ever deleted automatically**, and deleting a user doesn't touch them.
+- **Device downloads** expire as described above. Deleting a user deletes their device downloads.
+- Before a job starts, a `statfs` check on the target makes sure free space ≥ `MIN_FREE_BYTES`. If not, the job fails with a clear message.
+- On startup, and every hour, the janitor deletes expired device downloads and staging directories left behind by crashed or canceled jobs.
+
+### 3.6 Host destination folders (admins only; replaces remote machines)
+
+**Access (decided): only admins can write to the host filesystem.**
+- Every `/destinations` endpoint requires the admin role.
+- A job with `destination` other than `device` is accepted only when the submitter is an admin at that moment.
+- The worker checks the role again before it moves the files. If the user lost the admin role while the job was queued, the job fails instead of writing to the library.
+- For regular users the API never reveals the destination names or paths, and the UI hides the destination picker.
+
+Files go straight into folders on the host that runs the container. You mount one or more host folders, and for each download the admin picks one of them plus an optional subfolder. The SSH pool, the SFTP code, the remote-machine tables and the encrypted SSH credentials all go away.
+
+**Configuration.** Each destination is a folder mounted into the container. The env var gives each one a name:
+
+```yaml
+# compose.yml
+environment:
+  DESTINATIONS: "Videos=/media/videos,Music=/media/music"   # default: "Downloads=/downloads"
+volumes:
+  - /srv/media/videos:/media/videos
+  - /srv/media/music:/media/music
+```
+
+The destinations live in config, not in the DB. A folder only exists inside the container if it's mounted, so the compose file is the one place to define it. On startup the app checks that each root exists and is writable, and it refuses to start if one isn't.
+
+**Choosing a folder.**
+- `GET /destinations` lists the names.
+- `GET /destinations/{name}/browse?path=` lists subfolders, through `os.Root` with one `ReadDir`, capped at `BROWSE_MAX_ENTRIES`.
+- `POST /destinations/{name}/folders {path}` creates a subfolder. This is optional, and admins can turn it off with `ALLOW_CREATE_FOLDERS`.
+- A job carries `destination` (`device` or a destination name) and `subfolder`. The server validates the subfolder when the job is submitted and again when the files move. The UI remembers each admin's last choice.
+- Subfolder names are checked: no `..`, no absolute paths, no control characters, at most 255 bytes per name. `os.Root` is still the real boundary, because it also stops symlink escapes. A fuzz test covers the path function.
+
+**Writing files safely.**
+1. The staging directory is `<destination>/.vortexdl-staging/<job>/`. It's on the same filesystem as the destination, so the final move is an atomic `rename`: a half-written file never shows up in your library, and a media server such as Jellyfin or Plex never scans a partial file.
+2. When yt-dlp finishes, each file moves to `<destination>/<subfolder>/<name>`. If a file with that name already exists, the new one becomes `name (1).ext`. **Existing files are never overwritten.**
+3. The output template is `%(title)s.%(ext)s`. Playlists get their own subfolder, `%(playlist_title)s/%(playlist_index)03d - %(title)s.%(ext)s`. `FILENAME_MODE=windows` adds `--windows-filenames` for folders shared over SMB.
+4. Cancel or failure deletes the job's staging directory and leaves the destination untouched.
+
+**File ownership.** Files are created by the container's user, so they need the same owner as the rest of your library on the host. Run the container as your host user (`user: "1000:1000"` in compose, or the uid that owns the media folders). `UMASK` (default `002`) controls the file permissions. The image has no fixed uid that would block this.
+
+### 3.7 Profile images
+
+The pipeline is:
+1. `http.MaxBytesReader` caps the upload size.
+2. Sniff the type with `http.DetectContentType` and check it against an allowlist.
+3. `image.DecodeConfig` rejects images over 16 MP or 8000 px **before** a full decode.
+4. Decode, then apply EXIF orientation. The frontend crops the oriented image, so the server must orient it first.
+5. Crop.
+6. Re-encode every size and a normalised "master" as JPEG/PNG. Re-encoding **removes all metadata** (fixes S9).
+7. The original upload is never stored or served.
+
+Further rules:
+- Resizing runs behind a small semaphore (fixes P1).
+- Images are served from a dedicated handler with `X-Content-Type-Options: nosniff` and `Cache-Control: private, max-age=…`. They are served only to logged-in users, not from public static files.
+
+### 3.8 Admin, audit, everything else
+
+- **Last-admin protection:** inside a transaction, the code refuses to demote or delete the last active admin (fixes S12).
+- **Audit is typed**, `audit.Record(ctx, tx, audit.UserRoleChanged{…})`, and runs **in the same transaction** as the change, so an action can't succeed without its record. All 10 current actions that still apply are covered (the two API-key actions go away with the feature), plus folder creation, session revocation and CLI actions (actor `cli`) (fixes S11). Each finished job is also recorded with the destination and the relative paths it wrote.
+- **Security headers on every response, the SPA included:**
+  - a strict CSP: `default-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`
+  - HSTS when the cookies are Secure
+  - `Referrer-Policy: no-referrer`
+  - `Permissions-Policy`
+- **SPA handler:** hashed `/assets/*` get `immutable` caching, every other path returns `index.html` with `no-cache`, and assets are pre-compressed with gzip/brotli at build time.
+- **Request hygiene:** `MaxBytesReader` on every JSON body. JSON decoding uses `DisallowUnknownFields`. Server timeouts are set: `ReadHeaderTimeout`, `IdleTimeout`, and no `WriteTimeout` on SSE or file routes, which have their own per-route deadlines through `ResponseController`.
+- **Structured logs** (`slog` JSON) with a request ID. Secrets and tokens never reach the logs. The reverse-DNS lookup at login is dropped, because it is slow and the attacker controls the PTR record.
+- **Graceful shutdown:**
+  1. Stop accepting new connections.
+  2. Close the SSE hub.
+  3. Cancel the workers. Their jobs return to `queued`, and their staging directories are removed.
+  4. Close the DB.
+
+### 3.9 SQLite setup
+
+- **Writer pool:** `MaxOpenConns=1`, `_txlock=immediate`.
+- **Reader pool:** `MaxOpenConns=4`.
+- Pragmas on each connection: `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON` (fixes B2), `synchronous=NORMAL`.
+- Indexes are added on `sessions.token_hash` and `jobs(user_id, created_at DESC)`. The janitor deletes expired sessions and challenges every hour (fixes P5).
+- The auth middleware runs **one** query, sessions joined with users. Profile images load only on `/auth/me` (fixes P4).
+- A small `settings` key/value table holds settings that admins change from the UI (for example the yt-dlp options in §3.10). Env vars stay for deployment-level config.
+
+### 3.10 yt-dlp version manager
+
+The image does **not** contain yt-dlp. The app downloads it on first run, keeps it up to date, and lets an admin pick any released version. Nobody has to install it, mount it or set a path.
+
+**Where it comes from**
+- The source is GitHub releases: `yt-dlp/yt-dlp` for the **stable** channel (default), and optionally `yt-dlp/yt-dlp-nightly-builds` for **nightly**.
+- The app picks the standalone build that matches the CPU, so no Python is needed:
+
+  | CPU | Asset |
+  |---|---|
+  | amd64 | `yt-dlp_linux` |
+  | arm64 | `yt-dlp_linux_aarch64` |
+  | armv7 | `yt-dlp_linux_armv7l` |
+
+  `YTDLP_ASSET` overrides the choice.
+- Versions are dates (`2026.11.20`, nightly adds a revision suffix). The parser accepts only `^\d{4}\.\d{2}\.\d{2}(\.\d+)?$` and compares the parts as numbers. Anything else from the API is ignored, so a strange tag can never end up in a file path.
+
+**Verification before anything runs.** A downloaded binary runs with the app's permissions, so it is treated as untrusted until checked:
+1. It is downloaded over HTTPS, from `github.com` and its asset CDN only, with a size cap (`YTDLP_MAX_BYTES`, default 200 MB).
+2. Its SHA-256 must match the release's `SHA2-256SUMS` file.
+3. `SHA2-256SUMS.sig` must verify against **yt-dlp's release signing key, which is embedded in the Go binary** (`ProtonMail/go-crypto/openpgp`). Steps 2 and 3 together mean a tampered asset or a swapped checksum file is rejected.
+4. `chmod 0755`, then a smoke test: `yt-dlp --version` must print the expected version within 10 s.
+5. Only then is it moved into place.
+
+**Storage and switching**
+- Binaries live in `/app/data/yt-dlp/<version>/yt-dlp`, on the data volume, so they survive container re-creation. `YTDLP_DIR` can point elsewhere.
+- The active version is stored in `settings`. Switching is one DB update. Each job resolves the binary path when it starts, so:
+  - a running job finishes with the version it started on;
+  - the next job uses the new one;
+  - no restart is needed.
+- The app keeps the **active and previous** versions (a one-click rollback). Older versions are deleted once no running job uses them.
+- Each job records the yt-dlp version it ran with. When a site breaks, the failed job shows which version failed.
+- If the data volume is mounted `noexec`, which happens on some NAS setups, the smoke test fails with `EACCES`. The setup banner then says exactly that and suggests setting `YTDLP_DIR` to a folder that allows running programs.
+
+**First run**
+- If no version is installed, the app starts normally and installs the latest stable version in the background.
+- Download jobs submitted meanwhile stay `queued`. The UI shows "Setting up yt-dlp 2026.11.20 — 12 / 34 MB" to admins, and "Waiting for setup" on the queued jobs. The workers start taking jobs once a verified version is active.
+- If it can't download (offline, GitHub unreachable), it retries with back-off (1 min up to 1 h). Admins see the error and a **Retry** button.
+- **Offline installs:** setting `YTDLP_PATH=/path/to/yt-dlp` turns the manager off completely and uses that binary as it is.
+
+**Nightly update check**
+- The check runs every night at midnight in the container's time zone (`TZ`), with a random 0–15 min delay so installs don't all hit GitHub in the same second. `YTDLP_CHECK_TIME` changes the time.
+- It also runs at startup if the last check is more than 24 h old, for a server that was off at midnight.
+- It fetches the releases list once. With no token, GitHub allows 60 requests per hour per IP; `GITHUB_TOKEN` raises that.
+- It stores `latest_version`, `last_checked_at` and the release list in `settings`. The release list is cached for 1 h for the version picker.
+
+**Update notice (admins only)**
+- When `latest > active`, admins see a banner: **"yt-dlp update available: 2026.10.10 → 2026.11.20"**.
+- The banner also shows how many releases are in between, each with its title and release date, and links to the GitHub release notes. The notes are linked, not rendered, because they are external content.
+- Buttons: **Update now**, **Show all versions**, and **Dismiss for this version** (the banner comes back when a newer one appears).
+- The same notice is pushed live over SSE (`ytdlp_update_available`), so an open tab shows it without a reload.
+- Regular users don't see it, because they can't act on it.
+
+**Auto-update** (admin setting, stored in `settings`)
+
+| Mode | Behaviour |
+|---|---|
+| `notify` (default) | Banner only. |
+| `install` | The nightly check downloads, verifies and activates the new version straight away. Running jobs finish on the old one. Admins see "yt-dlp updated 2026.10.10 → 2026.11.20" and can roll back with one click. |
+| `off` | No checks at all. |
+
+- **Pinning:** if an admin manually picks a version that is *older* than the latest (a rollback, or a newer release broke a site), the version is **pinned**. Auto-install leaves a pinned version alone and only shows the banner. Choosing "Use latest" removes the pin.
+- If an auto-installed version fails the smoke test, it is never activated. The admin gets an error banner, and the current version stays.
+
+**Version picker**
+- Settings → yt-dlp lists the releases of the chosen channel (latest 50, newest first). Each row shows the version, release date and a release-notes link, plus *installed*, *active* and *pinned* badges.
+- Installing one shows live progress over SSE (`ytdlp_install` events: downloading → verifying → testing → done or failed).
+
+**Audit and safety**
+- Admins only.
+- Each check, install, activate, rollback and auto-update writes an audit row, recording the from and to versions and whether a person or the scheduler did it.
+- Install runs as a single background task. A second request while one is running returns `409`.
+
+---
+
+## 4. Password seeding and user-admin CLI (runs in Docker)
+
+The same binary is the CLI. It opens the same SQLite file, and WAL mode plus `busy_timeout` make it safe to run **while the server is running**. Changes apply at once, because the server reads session state from the DB on every request.
+
+```
+vortexdl user create        --username NAME --email EMAIL [--role admin|user]
+                            [--password-stdin | --generate]      # default: interactive prompt
+vortexdl user set-password  --username NAME [--password-stdin | --generate]
+                            [--keep-sessions]                     # default: revoke all sessions
+vortexdl user set-role      --username NAME --role admin|user
+vortexdl user reset-2fa     --username NAME                       # recovery for lost authenticator
+vortexdl user revoke-sessions --username NAME
+vortexdl user list          [--json]
+vortexdl ytdlp status                                             # active / installed / latest / auto-update mode
+vortexdl ytdlp list         [--channel stable|nightly]
+vortexdl ytdlp install      [VERSION|latest] [--activate]
+vortexdl ytdlp use          VERSION                               # activate an installed version (pins it if older than latest)
+vortexdl ytdlp check                                              # run the update check now
+vortexdl migrate            [--status]
+vortexdl healthcheck                                              # used by Docker HEALTHCHECK (no curl in image)
+```
+
+The password is **never a flag value**, because flag values show up in `ps` and shell history. There are three ways to pass it:
+
+```sh
+# Interactive (no echo):
+docker exec -it vortex-dl vortexdl user set-password --username admin
+
+# Scripted:
+printf '%s' "$NEW_PW" | docker exec -i vortex-dl vortexdl user set-password --username admin --password-stdin
+
+# Generate a strong one, printed once to stdout:
+docker compose exec vortex-dl vortexdl user create --username admin --email a@example.com --role admin --generate
+```
+
+Details:
+- `create` is **idempotent when used with `--if-not-exists`**, so a compose `post_start` hook or an init script can run it on every start.
+- First-run seeding without exec, for compatibility with the current env vars: `INITIAL_ADMIN_USERNAME`, `INITIAL_ADMIN_EMAIL`, and `INITIAL_ADMIN_PASSWORD_FILE`. The `_FILE` form works with Docker/compose secrets. A plain `INITIAL_ADMIN_PASSWORD` still works, but it logs a deprecation warning.
+- The CLI runs the same password-policy check as the API. `--force` bypasses it, with an audit entry.
+- Every CLI action writes an audit row with actor `cli`.
+- `set-role` follows the last-admin rule, and `--force` overrides it for recovery.
+- Exit codes: 0 means OK, 2 means user not found, 3 means policy rejected, 4 means DB busy or locked after the timeout.
+
+---
+
+## 5. API surface (new)
+
+The paths stay close to the current ones, so the frontend changes stay small. The changes are listed below.
+
+| Current | New | Change |
+|---|---|---|
+| — | `GET /auth/setup` → `{needs_setup}` | first-user setup page |
+| `POST /auth/register` (always open) | same; opens only for the first user unless `REGISTRATION_MODE=open` | first user becomes admin |
+| — | `POST /admin/users` | admins add accounts |
+| `POST /auth/login` returns a JWT and sets the refresh/csrf cookies | `POST /auth/login` (+ `POST /auth/login/mfa`) sets the session cookie | 2-step MFA, no JWT |
+| `POST /auth/refresh` | **removed** | cookie session |
+| `POST /auth/logout` | same | |
+| `GET /jobs/stream?token=` | `GET /jobs/events` (cookie) | no token in URL |
+| `POST /jobs/downloads` with `destination_type`, `remote_machine_id`, `remote_subfolder` | `POST /jobs/downloads` with `destination` (`device` or, for admins, a destination name) and `subfolder` | |
+| `GET /jobs/{id}/download` | `GET /jobs/{id}/files`, `GET /jobs/{id}/files/{n}`, `GET /jobs/{id}/archive` | multi-file, Range, zip |
+| — | `DELETE /jobs/{id}` | removes the job and its device files |
+| `/api-keys/*`, `X-API-Key` header on `/jobs/downloads` and `/auth/me` | **removed** | session cookie only |
+| `/admin/remote-machines/*`, `/remote-machines/*` | **removed** | |
+| — | `GET /destinations`, `GET /destinations/{name}/browse`, `POST /destinations/{name}/folders` | folder picker, **admin only** |
+| `X-CSRF-Token` header | **removed** | `CrossOriginProtection` |
+| — | `GET /admin/settings` (read-only effective config) | ops visibility |
+| — | `GET /admin/ytdlp`: active, installed, latest, `update_available`, `last_checked_at`, mode, pinned | update banner + settings |
+| — | `GET /admin/ytdlp/releases?channel=` | version picker |
+| — | `POST /admin/ytdlp/install {version, activate}`, `POST /admin/ytdlp/activate {version}`, `POST /admin/ytdlp/check` | install, switch, roll back |
+| — | `PUT /admin/ytdlp/settings {auto_update, channel}`, `POST /admin/ytdlp/dismiss {version}` | auto-update + notice |
+| — | SSE events `ytdlp_install`, `ytdlp_update_available`, `ytdlp_updated` (sent to admins only) | live banner and progress |
+
+Errors use one shape: `{"error": {"code": "totp_required", "message": "..."}}`. The `detail` field disappears, which affects `api.js`.
+
+Write the contract down as `api/openapi.yaml` in phase 1. The redesigned frontend can then generate a typed client from it.
+
+---
+
+## 6. Migrating existing installs
+
+1. **Schema:** the first goose migration, `00001_baseline.sql`, matches alembic `0014`. If it finds an `alembic_version` table at `0014`, it marks the baseline as applied and runs only the new migrations. A fresh install runs everything.
+2. **Passwords:** a legacy verifier checks `bcrypt(base64(sha256(pw)))` hashes. After a successful login, the hash is upgraded to argon2id. Users notice nothing.
+3. **Sessions:** all existing refresh tokens are dropped, so everyone logs in once.
+4. **TOTP:** `vortexdl migrate legacy-secrets` encrypts the existing plaintext TOTP secrets with the new `VORTEX_ENCRYPTION_KEY`. Existing bcrypt backup codes are moved into the new table and verified with the legacy verifier until the user regenerates them.
+5. **Remote machines and API keys:** the `remote_machines`, `user_remote_machines` and `api_keys` tables are no longer used, and a later release drops them. Existing API keys stop working at cutover. Old jobs that were delivered remotely stay in the history as read-only entries.
+6. **Old download files:** files under the old `downloads/<user_id>/` volume are left where they are. If you want them in the library, `vortexdl migrate legacy-downloads --to Videos [--dry-run]` moves them into a destination, with the same no-overwrite rule as new downloads.
+7. **Uploads:** existing profile originals are re-encoded to strip metadata. Variants are regenerated.
+
+**Rollback:** back up `/app/data` before the first Go start. The Go migrations add tables and columns but don't drop the Python-era ones until a later release.
+
+---
+
+## 7. Container
+
+```dockerfile
+FROM node:22-alpine AS web        # npm ci && npm run build → /web/dist
+FROM golang:1.2x AS build         # COPY --from=web dist → web/dist ; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(cat VERSION)"
+FROM debian:stable-slim           # ffmpeg + tini + ca-certificates; yt-dlp is NOT bundled (installed at runtime, §3.10); no python, no nginx, no curl
+USER 10001                        # default only; override with compose `user:` to match the media folders' owner
+EXPOSE 8080
+ENTRYPOINT ["tini","--","/usr/local/bin/vortexdl"]
+CMD ["serve"]
+HEALTHCHECK CMD ["/usr/local/bin/vortexdl","healthcheck"]
+```
+
+- **ffmpeg stays in the image.** yt-dlp needs it for:
+  - merging separate video and audio streams, which is how sites serve anything above about 720p;
+  - audio-only conversion (mp3, flac, …);
+  - mp4/mkv/webm containers;
+  - embedding subtitles, metadata and thumbnails.
+
+  Unlike yt-dlp, it rarely needs urgent updates, so the weekly image rebuild is enough.
+- Migrations run at the start of `serve` (`MIGRATE_ON_START=true` by default) and through `vortexdl migrate`.
+- **tini** reaps the ffmpeg grandchildren that the yt-dlp processes orphan.
+- The container can run with `read_only: true` plus a tmpfs `/tmp`, the data volume and the destination mounts.
+- Example compose:
+  ```yaml
+  services:
+    vortex-dl:
+      image: ghcr.io/peterkelemen2/vortex-dl:latest
+      user: "1000:1000"                      # owner of /srv/media on the host
+      environment:
+        DESTINATIONS: "Videos=/media/videos,Music=/media/music"
+        INITIAL_ADMIN_USERNAME: admin
+        INITIAL_ADMIN_EMAIL: admin@example.com
+        INITIAL_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      volumes:
+        - ./data:/app/data                   # SQLite, profile images, temporary device downloads
+        - /srv/media/videos:/media/videos
+        - /srv/media/music:/media/music
+      secrets: [admin_password]
+      ports: ["8080:8080"]
+  secrets:
+    admin_password:
+      file: ./admin_password.txt
+  ```
+- The listening port is 8080, not 80, so the container needs no privileged-port tricks.
+- CI:
+  - `go test -race`, `staticcheck`, `govulncheck`, `gosec`.
+  - A **weekly scheduled rebuild** picks up ffmpeg and base-image security updates. yt-dlp updates itself at runtime.
+  - A cosign signature and an SBOM come from `docker/build-push-action`.
+
+---
+
+## 8. Phased delivery
+
+| Phase | Scope | Exit criteria |
+|---|---|---|
+| **0. Contract** | Write `openapi.yaml`. Decide on cookie sessions (see §10). | Contract reviewed |
+| **1. Skeleton + CLI** | Config, store (pragmas, pools, goose baseline over the existing DB), `migrate`, `user *` commands, `healthcheck`, `serve` with `/health` and the SPA handler. | **The seed and reset commands work against a copy of the current production DB.** |
+| **2. Auth** | First-user setup, `POST /admin/users`, sessions (`COOKIE_SECURE=auto`), login + MFA, throttling, trusted proxies, CrossOriginProtection, sessions UI endpoints, email verify/reset, legacy password verifier. | Auth integration tests pass. The old frontend's login works after the `api.js` and auth-store change. |
+| **3. Jobs + device downloads** | DB queue, yt-dlp runner, egress guard, cancel, events hub, SSE, device download area, file and zip serving, retention, quota, free-space check, janitor. | Fake yt-dlp script tests. The SSRF test suite blocks every listed range. Expired files are removed. A user over quota is refused. |
+| **4. Host destinations** | Destination config and startup checks, admin-only browse and mkdir, staging and atomic move, no-overwrite naming, playlist subfolders, role re-check before the move. | Fuzz tests on subfolder paths. A symlink pointing outside the root is refused. A cancel leaves the library untouched. A regular user gets 403, and a user demoted while the job waits gets a failed job. |
+| **4b. yt-dlp manager** | Release listing (stable/nightly), asset selection, download + SHA-256 + signature check + smoke test, install/activate/rollback/pin, first-run setup with queued jobs held, nightly check, auto-update modes, admin banner + SSE events, `vortexdl ytdlp …` commands. | Against a fake GitHub server (`httptest`): a bad checksum, a bad signature, a binary that fails the smoke test and an oversized asset are each rejected and never activated. First run with no network keeps jobs queued and retries. A pinned version isn't auto-updated. |
+| **5. Profile + admin + audit** | Image pipeline, admin endpoints, last-admin rule, typed audit. | Every mutating endpoint has an audit assertion. |
+| **6. Cutover** | Legacy-secrets migration, new Dockerfile, minimal frontend adaptation (`api.js`, `stores/auth.js`, `stores/jobs.js` SSE + file endpoints, error shape; `DestinationSelector` + `RemoteFolderBrowser` repointed at `/destinations`; `RemoteMachinesSettings` and `ApiKeysSettings` removed), README. | Upgrade test: the old volume goes in, the Go image starts, and existing users log in. |
+| **7. Frontend redesign** | Separate track. Generate the TS client from OpenAPI. | — |
+
+**Test strategy:**
+- `httptest` for handlers. A real SQLite temp file for each test package.
+- Go fuzz tests for the path confinement, the progress-line parser and the XFF parser.
+- A fake `yt-dlp` shell script, selected with `YTDLP_PATH`, prints progress JSON, writes files and can sleep or fail, so cancel and failure paths are deterministic.
+- The release source URL is configurable (`YTDLP_RELEASES_URL`), so the manager tests run against an `httptest` server with a test signing key. The scheduler takes an injected clock, so the midnight trigger is tested without waiting.
+- `-race` in CI.
+
+---
+
+## 9. Expected gains
+
+| | Today | Go |
+|---|---|---|
+| Image size | Python + nginx + supervisor + ffmpeg + yt-dlp | static binary + ffmpeg (yt-dlp downloaded at first run; expect a noticeably smaller image, measure in phase 6) |
+| Idle memory | uvicorn + nginx + Python yt-dlp import | single Go process, yt-dlp only while jobs run |
+| Queries per authed request | 3–4 | 1 |
+| DB writes per download | 1 per progress tick (many/s) | about 3 (claim, finish, plus a cancel if any) |
+| Login under load | bcrypt blocks the event loop | argon2 behind a semaphore, other requests carry on |
+| Cancel | cosmetic, and overwritten later | kills the process group, and the state sticks |
+| yt-dlp update | rebuild the Python layer and redeploy | checked every night, one click or automatic, signature-verified, instant rollback, no restart |
+
+---
+
+## 10. Decisions
+
+| # | Topic | Decision | Where |
+|---|---|---|---|
+| 1 | Auth | Cookie sessions replace JWT + refresh. The frontend's auth layer changes in phase 6. | §3.4 |
+| 2 | Registration | Open for the first user, who becomes admin. After that, admins add users (`REGISTRATION_MODE=first-user`). Built for a home LAN, not the public web. | §3.4 |
+| 3 | Where files go | Only admins write to host folders. Regular users download to their device only, through a temporary server-side area. | §3.5, §3.6 |
+| 4 | Database | SQLite only, single instance, no external services. | §3.9 |
+| 5 | Remote delivery | SSH/SFTP is removed. | §3.6 |
+| 6 | yt-dlp | Not bundled. Downloaded and verified on first run. Nightly check at midnight, admin banner with the version change (old → new), version picker with rollback and pinning, auto-update modes `notify` (default), `install` and `off`. | §3.10 |
+| 7 | API keys | Removed. The browser session is the only credential, and server-side scripting goes through the CLI. | §3.4 |
+| 8 | ffmpeg | Bundled in the image, not managed at runtime. | §7 |
+
+Defaults that are set but easy to change: device downloads are kept 24 h, each user may leave 20 GiB waiting, and `COOKIE_SECURE=auto`.
