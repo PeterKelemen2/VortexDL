@@ -216,3 +216,83 @@ func TestBootstrapAdmin(t *testing.T) {
 		t.Fatalf("bootstrap audit actor: %v", got)
 	}
 }
+
+func TestTokens(t *testing.T) {
+	ctx := context.Background()
+	st, svc := setup(t)
+	u, err := svc.Create(ctx, audit.CLI, users.CreateParams{Username: "bob", Role: "user", Password: goodPassword, Email: "bob@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	token, _, err := svc.IssuePasswordReset(ctx, "BOB@example.com", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	_ = st.R.QueryRow(`SELECT password_reset_token FROM users WHERE id = ?`, u.ID).Scan(&stored)
+	if stored == token || len(stored) != 64 {
+		t.Fatalf("stored token %q; want the hex SHA-256 only", stored)
+	}
+	if err := svc.VerifyEmail(ctx, audit.System, token); !errors.Is(err, users.ErrInvalidToken) {
+		t.Fatalf("reset token used for verification: %v", err)
+	}
+	// A newer token replaces the older one.
+	token2, _, _ := svc.IssuePasswordReset(ctx, "bob@example.com", time.Hour)
+	if err := svc.ResetPassword(ctx, audit.System, token, "another-good-password"); !errors.Is(err, users.ErrInvalidToken) {
+		t.Fatalf("superseded token: %v", err)
+	}
+	if err := svc.ResetPassword(ctx, audit.System, token2, "another-good-password"); err != nil {
+		t.Fatal(err)
+	}
+
+	expired, _, _ := svc.IssuePasswordReset(ctx, "bob@example.com", -time.Minute)
+	if err := svc.ResetPassword(ctx, audit.System, expired, "a-third-good-password"); !errors.Is(err, users.ErrInvalidToken) {
+		t.Fatalf("expired token: %v", err)
+	}
+	if _, _, err := svc.IssuePasswordReset(ctx, "nobody@example.com", time.Hour); !errors.Is(err, users.ErrNotFound) {
+		t.Fatalf("unknown address: %v", err)
+	}
+	if err := svc.ResetPassword(ctx, audit.System, "", "a-third-good-password"); !errors.Is(err, users.ErrInvalidToken) {
+		t.Fatalf("empty token: %v", err)
+	}
+}
+
+func TestAuthenticate(t *testing.T) {
+	ctx := context.Background()
+	st, svc := setup(t)
+	create(t, svc, "alice", "user")
+	if _, err := svc.Authenticate(ctx, audit.System, "alice", goodPassword); err != nil {
+		t.Fatal(err)
+	}
+	// Usernames match exactly, as in the Python backend.
+	for _, c := range [][2]string{{"alice", "wrong-password-xx"}, {"Alice", goodPassword}, {"ghost", goodPassword}, {"", ""}} {
+		if _, err := svc.Authenticate(ctx, audit.System, c[0], c[1]); !errors.Is(err, users.ErrInvalidCredentials) {
+			t.Errorf("%q: %v, want ErrInvalidCredentials", c[0], err)
+		}
+	}
+	var n int
+	_ = st.R.QueryRow(`SELECT count(*) FROM audit_logs WHERE action = 'user.login_failed'`).Scan(&n)
+	if n != 4 {
+		t.Fatalf("%d failure rows, want 4", n)
+	}
+}
+
+func TestRegister(t *testing.T) {
+	ctx := context.Background()
+	_, svc := setup(t)
+	u, first, err := svc.Register(ctx, audit.System, users.RegisterParams{Username: "root", Password: goodPassword})
+	if err != nil || !first || u.Role != "admin" || !u.EmailVerified {
+		t.Fatalf("first: %+v %v %v", u, first, err)
+	}
+	if _, _, err := svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Password: goodPassword}); !errors.Is(err, users.ErrRegistrationClosed) {
+		t.Fatalf("closed: %v", err)
+	}
+	if _, _, err := svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Password: goodPassword, Open: true, EmailEnabled: true}); !errors.Is(err, users.ErrEmailRequired) {
+		t.Fatalf("email required: %v", err)
+	}
+	u, first, err = svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Email: "b@x.io", Password: goodPassword, Open: true, EmailEnabled: true})
+	if err != nil || first || u.Role != "user" || u.EmailVerified {
+		t.Fatalf("open: %+v %v %v", u, first, err)
+	}
+}

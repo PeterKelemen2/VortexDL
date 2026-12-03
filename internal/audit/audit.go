@@ -18,6 +18,17 @@ const (
 	UserRoleChanged     = "admin.user_role_changed"
 	UserPasswordSet     = "admin.user_password_set"
 	UserSessionsRevoked = "admin.user_sessions_revoked"
+
+	Login              = "user.login"
+	LoginFailed        = "user.login_failed"
+	Logout             = "user.logout"
+	Register           = "user.register"
+	PasswordChanged    = "user.password_changed"
+	PasswordReset      = "user.password_reset"
+	UsernameChanged    = "user.username_changed"
+	EmailChanged       = "user.email_changed"
+	EmailVerified      = "user.email_verified"
+	OwnSessionsRevoked = "user.sessions_revoked"
 )
 
 // Actor types.

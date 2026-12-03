@@ -120,7 +120,7 @@ I confirmed each item below in the code. These problems are the reasons for the 
 | Release signature check | `ProtonMail/go-crypto/openpgp` | Checks the yt-dlp `SHA2-256SUMS.sig` against yt-dlp's signing key, which is embedded in the binary. |
 | Filesystem confinement | `os.Root` (stdlib) | Every read and write in a destination folder is confined to that folder, including through symlinks. |
 | Images | stdlib `image/*` + `x/image/webp` (decode) + `x/image/draw` | `image.DecodeConfig` checks dimensions **before** decoding. |
-| Email | `wneessen/go-mail` + `html/template` | Auto-escaped templates. |
+| Email | stdlib `net/smtp` + `html/template` | STARTTLS (required, no plain-text fallback), implicit TLS, or none for a local relay. Sent in the background, at most 4 at a time. Auto-escaped templates. One less dependency than `go-mail`, which this small mail volume doesn't need. |
 | Rate limiting | `x/time/rate`, keyed buckets with TTL eviction | |
 | CLI | stdlib `flag`, one `FlagSet` per subcommand | About ten commands don't need a framework. |
 | Password prompt | `golang.org/x/term` | No-echo prompt in `docker exec -it`. |
@@ -180,6 +180,8 @@ web/                     //go:embed dist (built SPA)
 - `POST /auth/register` while there are no users creates an **admin**, with no email verification, and logs that user in. The "no users exist" check and the insert are one `BEGIN IMMEDIATE` transaction, so two people opening the setup page at the same time can't both become admin.
 - Once a user exists, `register` returns `403 registration_closed`. Admins add accounts from Settings with `POST /admin/users` (an endpoint the current app is missing), or with `vortexdl user create`.
 - `open` lets anyone register as a regular user. It's for a household that prefers self-signup.
+- `disabled` also closes the setup page: the first admin must come from `INITIAL_ADMIN_*` or `vortexdl user create`.
+- Admin-created and CLI-created accounts start with a verified email. Self-registered ones (mode `open`) don't. They can log in at once unless `REQUIRE_EMAIL_VERIFICATION=true` and SMTP is configured.
 - **Setup window:** until the first account exists, anyone on the LAN who opens the page can become admin. If the instance can be reached before you finish setup, seed the admin with `INITIAL_ADMIN_*` or the CLI instead. The setup page then never appears.
 - Email is optional on a home server. When SMTP isn't configured, email verification is skipped and "forgot password" is hidden. Admins reset passwords from Settings or with `vortexdl user set-password`.
 
@@ -621,7 +623,7 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 |---|---|---|
 | **0. Contract** ✅ | `api/openapi.yaml` written. Cookie sessions decided (§10). | Contract reviewed |
 | **1. Skeleton + CLI** ✅ | Config, store (pragmas, pools, goose baseline over the existing DB), `migrate`, `user *` commands, `healthcheck`, `serve` with `/health` and the SPA handler. | **The seed and reset commands work against a copy of the current production DB.** Covered by `TestLegacyDatabaseSeedAndReset` on a generated legacy-shaped DB. Still to do once: run it against a copy of the real DB (see `docs/phase1-legacy-check.md`). |
-| **2. Auth** | First-user setup, `POST /admin/users`, sessions (`COOKIE_SECURE=auto`), login, throttling, trusted proxies, CrossOriginProtection, sessions UI endpoints, email verify/reset, legacy password verifier. | Auth integration tests pass. The old frontend's login works after the `api.js` and auth-store change. |
+| **2. Auth** ✅ | First-user setup, `POST /admin/users`, sessions (`COOKIE_SECURE=auto`), login, throttling, trusted proxies, CrossOriginProtection, sessions UI endpoints, email verify/reset, legacy password verifier. | Auth integration tests pass (`internal/httpapi/auth_test.go`, real handler stack + cookie jar). The old frontend's login change moved to phase 6, where `api.js` and `stores/auth.js` are adapted anyway. |
 | **3. Jobs + device downloads** | DB queue, yt-dlp runner, egress guard, cancel, events hub, SSE, device download area, file and zip serving, retention, quota, free-space check, janitor. | Fake yt-dlp script tests. The SSRF test suite blocks every listed range. Expired files are removed. A user over quota is refused. |
 | **4. Host destinations** | Destination config and startup checks, admin-only browse and mkdir, staging and atomic move, no-overwrite naming, playlist subfolders, role re-check before the move. | Fuzz tests on subfolder paths. A symlink pointing outside the root is refused. A cancel leaves the library untouched. A regular user gets 403, and a user demoted while the job waits gets a failed job. |
 | **4b. yt-dlp manager** | Release listing (stable/nightly), asset selection, download + SHA-256 + signature check + smoke test, install/activate/rollback/pin, first-run setup with queued jobs held, nightly check, auto-update modes, admin banner + SSE events, `vortexdl ytdlp …` commands. | Against a fake GitHub server (`httptest`): a bad checksum, a bad signature, a binary that fails the smoke test and an oversized asset are each rejected and never activated. First run with no network keeps jobs queued and retries. A pinned version isn't auto-updated. |

@@ -3,6 +3,9 @@
 // Any variable can instead be read from a file by setting NAME_FILE to its
 // path (the Docker secrets convention). Setting both NAME and NAME_FILE is an
 // error. One trailing newline is stripped from file contents.
+//
+// Where the Python backend had a setting with the same meaning, its variable
+// name is kept, so an existing .env keeps working.
 package config
 
 import (
@@ -10,11 +13,15 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
-// Config holds the phase 1 settings. Later phases add their own fields.
+// Config holds all settings.
 type Config struct {
 	// DatabasePath is the SQLite file.
 	DatabasePath string
@@ -26,9 +33,38 @@ type Config struct {
 	// MigrateOnStart applies pending migrations when `serve` starts.
 	MigrateOnStart bool
 	Bootstrap      BootstrapAdmin
+
+	// PublicURL is the address users open in the browser, for links in
+	// emails. Required when SMTP is configured.
+	PublicURL string
+
+	// RegistrationMode is first-user, open or disabled.
+	RegistrationMode string
+	// CookieSecure is auto, true or false.
+	CookieSecure string
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For and
+	// X-Forwarded-Proto headers are believed.
+	TrustedProxies     []netip.Prefix
+	SessionIdleTimeout time.Duration
+	SessionMaxLifetime time.Duration
+
+	SMTP                     SMTP
+	RequireEmailVerification bool
+	EmailVerificationTTL     time.Duration
+	PasswordResetTTL         time.Duration
+
+	RateLimits RateLimits
+
 	// Warnings are non-fatal problems to log once the logger exists.
 	Warnings []string
 }
+
+// Registration modes.
+const (
+	RegistrationFirstUser = "first-user"
+	RegistrationOpen      = "open"
+	RegistrationDisabled  = "disabled"
+)
 
 // BootstrapAdmin is the optional initial admin account from INITIAL_ADMIN_*.
 type BootstrapAdmin struct {
@@ -53,6 +89,44 @@ func (b BootstrapAdmin) Validate() error {
 	return nil
 }
 
+// SMTP security modes.
+const (
+	SMTPStartTLS = "starttls"
+	SMTPTLS      = "tls"
+	SMTPNone     = "none"
+)
+
+// SMTP configures outgoing email. Email features are off when Host is empty.
+type SMTP struct {
+	Host     string
+	Port     int
+	Username string
+	Password string
+	// Security is starttls, tls (implicit TLS, usually port 465) or none.
+	Security string
+	From     string
+	FromName string
+	Timeout  time.Duration
+}
+
+// Enabled reports whether email can be sent.
+func (s SMTP) Enabled() bool { return s.Host != "" }
+
+// Rate is "Count requests per Per".
+type Rate struct {
+	Count int
+	Per   time.Duration
+}
+
+// RateLimits are the per-IP limits on unauthenticated endpoints.
+type RateLimits struct {
+	Enabled           bool
+	Login             Rate
+	Register          Rate
+	PasswordReset     Rate
+	EmailVerification Rate
+}
+
 // DefaultDatabasePath matches the Python backend's default, so an existing
 // data volume is picked up without extra settings.
 const DefaultDatabasePath = "/app/data/app.db"
@@ -74,7 +148,7 @@ func Load(getenv func(string) string) (Config, error) {
 				r.fail(err)
 			} else {
 				c.DatabasePath = p
-				c.Warnings = append(c.Warnings, "SQLALCHEMY_DATABASE_URI is deprecated; set DATABASE_PATH="+p+" instead")
+				c.warn("SQLALCHEMY_DATABASE_URI is deprecated; set DATABASE_PATH=" + p + " instead")
 			}
 		}
 	}
@@ -98,15 +172,140 @@ func Load(getenv func(string) string) (Config, error) {
 		Password: r.str("INITIAL_ADMIN_PASSWORD", ""),
 	}
 	if getenv("INITIAL_ADMIN_PASSWORD") != "" {
-		c.Warnings = append(c.Warnings,
-			"INITIAL_ADMIN_PASSWORD is deprecated because environment variables are easy to leak; use INITIAL_ADMIN_PASSWORD_FILE")
+		c.warn("INITIAL_ADMIN_PASSWORD is deprecated because environment variables are easy to leak; use INITIAL_ADMIN_PASSWORD_FILE")
 	}
 	if getenv("ADMIN_BOOTSTRAP_FORCE_ELEVATE_EXISTING") != "" {
-		c.Warnings = append(c.Warnings,
-			"ADMIN_BOOTSTRAP_FORCE_ELEVATE_EXISTING is no longer supported; promote a user with `vortexdl user set-role`")
+		c.warn("ADMIN_BOOTSTRAP_FORCE_ELEVATE_EXISTING is no longer supported; promote a user with `vortexdl user set-role`")
+	}
+
+	c.loadAuth(&r)
+	c.loadEmail(&r)
+	c.loadRateLimits(&r)
+
+	for _, name := range []string{"JWT_SECRET", "JWT_ISSUER", "JWT_AUDIENCE", "JWT_ALGORITHM", "COOKIE_SAMESITE", "CORS_ORIGINS", "RATE_LIMIT_REFRESH"} {
+		if getenv(name) != "" {
+			c.warn(name + " is no longer used and can be removed")
+		}
 	}
 
 	return c, errors.Join(r.errs...)
+}
+
+func (c *Config) warn(msg string) { c.Warnings = append(c.Warnings, msg) }
+
+func (c *Config) loadAuth(r *reader) {
+	c.RegistrationMode = strings.ToLower(r.str("REGISTRATION_MODE", RegistrationFirstUser))
+	switch c.RegistrationMode {
+	case RegistrationFirstUser, RegistrationOpen, RegistrationDisabled:
+	default:
+		r.fail(fmt.Errorf("REGISTRATION_MODE must be first-user, open or disabled, got %q", c.RegistrationMode))
+	}
+
+	c.CookieSecure = strings.ToLower(r.str("COOKIE_SECURE", ""))
+	if c.CookieSecure == "" {
+		// SECURE_COOKIES was the Python backend's name, with "off" as default.
+		switch legacy := strings.ToLower(r.str("SECURE_COOKIES", "")); legacy {
+		case "":
+			c.CookieSecure = "auto"
+		case "1", "true", "yes":
+			c.CookieSecure = "true"
+		default:
+			c.CookieSecure = "auto"
+		}
+	}
+	if c.CookieSecure != "auto" && c.CookieSecure != "true" && c.CookieSecure != "false" {
+		r.fail(fmt.Errorf("COOKIE_SECURE must be auto, true or false, got %q", c.CookieSecure))
+	}
+
+	for _, part := range strings.Split(r.str("TRUSTED_PROXIES", ""), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		p, err := parsePrefix(part)
+		if err != nil {
+			r.fail(fmt.Errorf("TRUSTED_PROXIES: %w", err))
+			continue
+		}
+		c.TrustedProxies = append(c.TrustedProxies, p)
+	}
+
+	c.SessionIdleTimeout = r.duration("SESSION_IDLE_TIMEOUT", 7*24*time.Hour)
+	c.SessionMaxLifetime = r.duration("SESSION_MAX_LIFETIME", 30*24*time.Hour)
+	if c.SessionIdleTimeout < time.Minute || c.SessionMaxLifetime < c.SessionIdleTimeout {
+		r.fail(errors.New("SESSION_IDLE_TIMEOUT must be at least 1m and at most SESSION_MAX_LIFETIME"))
+	}
+}
+
+func (c *Config) loadEmail(r *reader) {
+	s := SMTP{
+		Host:     r.str("SMTP_HOST", ""),
+		Username: r.str("SMTP_USERNAME", ""),
+		Password: r.str("SMTP_PASSWORD", ""),
+		Security: strings.ToLower(r.str("SMTP_SECURITY", "")),
+		From:     r.str("EMAIL_FROM", ""),
+		FromName: r.str("EMAIL_FROM_NAME", "VortexDL"),
+	}
+	if s.Security == "" {
+		// Python-era flags: SMTP_USE_SSL (implicit TLS) and SMTP_USE_TLS (STARTTLS, default on).
+		switch {
+		case r.boolean("SMTP_USE_SSL", false):
+			s.Security = SMTPTLS
+		case !r.boolean("SMTP_USE_TLS", true):
+			s.Security = SMTPNone
+		default:
+			s.Security = SMTPStartTLS
+		}
+	}
+	defaultPort := 587
+	if s.Security == SMTPTLS {
+		defaultPort = 465
+	}
+	s.Port = r.integer("SMTP_PORT", defaultPort)
+	s.Timeout = r.secondsOrDuration("SMTP_TIMEOUT", 10*time.Second)
+	c.SMTP = s
+
+	c.RequireEmailVerification = r.boolean("REQUIRE_EMAIL_VERIFICATION", false)
+	c.EmailVerificationTTL = time.Duration(r.integer("EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS", 24)) * time.Hour
+	c.PasswordResetTTL = time.Duration(r.integer("PASSWORD_RESET_TOKEN_EXPIRE_MINUTES", 30)) * time.Minute
+
+	c.PublicURL = strings.TrimRight(r.str("PUBLIC_URL", ""), "/")
+	if c.PublicURL == "" {
+		if legacy := strings.TrimRight(r.str("FRONTEND_URL", ""), "/"); legacy != "" {
+			c.PublicURL = legacy
+			c.warn("FRONTEND_URL is deprecated; set PUBLIC_URL=" + legacy + " instead")
+		}
+	}
+
+	if !s.Enabled() {
+		return
+	}
+	switch s.Security {
+	case SMTPStartTLS, SMTPTLS, SMTPNone:
+	default:
+		r.fail(fmt.Errorf("SMTP_SECURITY must be starttls, tls or none, got %q", s.Security))
+	}
+	if s.From == "" {
+		r.fail(errors.New("EMAIL_FROM is required when SMTP_HOST is set"))
+	}
+	if c.PublicURL == "" {
+		r.fail(errors.New("PUBLIC_URL is required when SMTP_HOST is set, for the links in emails (for example http://192.168.1.10:8080)"))
+	} else if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		r.fail(fmt.Errorf("PUBLIC_URL must be an http(s) URL without query or fragment, got %q", c.PublicURL))
+	}
+	if s.Security == SMTPNone && s.Username != "" {
+		c.warn("SMTP_SECURITY=none with SMTP_USERNAME: the SMTP password will only be sent to localhost")
+	}
+}
+
+func (c *Config) loadRateLimits(r *reader) {
+	c.RateLimits = RateLimits{
+		Enabled:           r.boolean("RATE_LIMIT_ENABLED", true),
+		Login:             r.rate("RATE_LIMIT_LOGIN", Rate{5, time.Minute}),
+		Register:          r.rate("RATE_LIMIT_REGISTER", Rate{5, time.Minute}),
+		PasswordReset:     r.rate("RATE_LIMIT_PASSWORD_RESET", Rate{5, time.Hour}),
+		EmailVerification: r.rate("RATE_LIMIT_EMAIL_VERIFICATION", Rate{5, time.Hour}),
+	}
 }
 
 type reader struct {
@@ -153,6 +352,99 @@ func (r *reader) boolean(name string, def bool) bool {
 	}
 	r.fail(fmt.Errorf("%s must be true or false, got %q", name, v))
 	return def
+}
+
+func (r *reader) integer(name string, def int) int {
+	v := strings.TrimSpace(r.str(name, ""))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		r.fail(fmt.Errorf("%s must be a positive whole number, got %q", name, v))
+		return def
+	}
+	return n
+}
+
+func (r *reader) duration(name string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(r.str(name, ""))
+	if v == "" {
+		return def
+	}
+	d, err := ParseDuration(v)
+	if err != nil || d <= 0 {
+		r.fail(fmt.Errorf("%s: %q is not a positive duration (examples: 30m, 12h, 7d)", name, v))
+		return def
+	}
+	return d
+}
+
+// secondsOrDuration accepts a plain number of seconds (the Python format) or a duration.
+func (r *reader) secondsOrDuration(name string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(r.str(name, ""))
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	return r.duration(name, def)
+}
+
+func (r *reader) rate(name string, def Rate) Rate {
+	v := strings.TrimSpace(r.str(name, ""))
+	if v == "" {
+		return def
+	}
+	rt, err := ParseRate(v)
+	if err != nil {
+		r.fail(fmt.Errorf("%s: %w", name, err))
+		return def
+	}
+	return rt
+}
+
+// ParseDuration is time.ParseDuration plus a "d" (24 h) unit, as in "7d".
+func ParseDuration(s string) (time.Duration, error) {
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil {
+			return 0, fmt.Errorf("invalid duration %q", s)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	return time.ParseDuration(s)
+}
+
+// ParseRate parses "count/period" with period second, minute, hour or day
+// (the Python backend's format, for example "5/minute").
+func ParseRate(s string) (Rate, error) {
+	count, period, ok := strings.Cut(s, "/")
+	n, err := strconv.Atoi(strings.TrimSpace(count))
+	if !ok || err != nil || n <= 0 {
+		return Rate{}, fmt.Errorf("%q is not a rate like 5/minute", s)
+	}
+	per := map[string]time.Duration{
+		"second": time.Second, "minute": time.Minute, "hour": time.Hour, "day": 24 * time.Hour,
+	}[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(period)), "s")]
+	if per == 0 {
+		return Rate{}, fmt.Errorf("%q: the period must be second, minute, hour or day", s)
+	}
+	return Rate{Count: n, Per: per}, nil
+}
+
+func parsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return netip.Prefix{}, fmt.Errorf("%q is not an IP or CIDR range", s)
+		}
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("%q is not an IP or CIDR range", s)
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }
 
 // pathFromSQLAlchemyURI accepts the Python backend's SQLite URLs, for example

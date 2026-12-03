@@ -60,6 +60,9 @@ type Service struct {
 	now func() time.Time
 }
 
+// Store returns the underlying store, for read-only lookups by handlers.
+func (s *Service) Store() *store.Store { return s.st }
+
 // NewService returns a Service backed by st.
 func NewService(st *store.Store) *Service {
 	return &Service{st: st, now: time.Now}

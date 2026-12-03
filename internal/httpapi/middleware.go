@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"runtime/debug"
 	"time"
+
+	"github.com/PeterKelemen2/VortexDL/internal/auth"
 )
 
 // contentSecurityPolicy only allows same-origin resources. Vue sets styles
@@ -16,9 +18,16 @@ import (
 const contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; connect-src 'self'; " +
 	"object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
-func securityHeaders(next http.Handler) http.Handler {
+// securityHeaders sets the headers every response gets. HSTS is only sent
+// over HTTPS (direct, or reported by a trusted proxy), and never with
+// COOKIE_SECURE=false. It has no includeSubDomains: on a home network other
+// services on sibling names may still be plain HTTP.
+func securityHeaders(cookieSecure string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		if cookieSecure != "false" && auth.ClientInfoFrom(r.Context()).Secure {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")

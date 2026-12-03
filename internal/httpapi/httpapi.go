@@ -1,5 +1,5 @@
 // Package httpapi is the HTTP layer: routing, middleware, JSON errors, and
-// serving the embedded frontend.
+// serving the embedded frontend. api/openapi.yaml is the contract.
 package httpapi
 
 import (
@@ -9,6 +9,10 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/PeterKelemen2/VortexDL/internal/auth"
+	"github.com/PeterKelemen2/VortexDL/internal/mail"
+	"github.com/PeterKelemen2/VortexDL/internal/users"
 )
 
 // Pinger checks that the database answers.
@@ -16,13 +20,44 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// Deps are the handler's dependencies.
+// Deps are the handler's dependencies. Users and Sessions may be nil (only
+// /health and the frontend are served then), which keeps small tests small.
 type Deps struct {
 	DB      Pinger
 	Log     *slog.Logger
 	Version string
 	// Static is the built frontend (web.Dist()).
 	Static fs.FS
+
+	Users    *users.Service
+	Sessions *auth.Sessions
+	Proxies  auth.ProxyResolver
+	// Mailer is nil when SMTP isn't configured; email features are then off.
+	Mailer *mail.Mailer
+	Auth   AuthSettings
+	Limits Limits
+}
+
+// AuthSettings are the account-related settings handlers need.
+type AuthSettings struct {
+	AppName                  string
+	RegistrationMode         string
+	PublicURL                string
+	RequireEmailVerification bool
+	EmailVerificationTTL     time.Duration
+	PasswordResetTTL         time.Duration
+	// CookieSecure is auto, true or false; it also decides HSTS.
+	CookieSecure string
+}
+
+// Limits throttle unauthenticated endpoints and password guessing.
+type Limits struct {
+	Login, Register, PasswordReset, EmailVerification *auth.Limiter
+	// PerAddress allows one email per address per period, so the forms
+	// can't be used to flood someone's inbox.
+	PerAddress *auth.Limiter
+	// Accounts slows down repeated wrong passwords per account.
+	Accounts *auth.Backoff
 }
 
 // apiPrefixes are the path trees owned by the API (see api/openapi.yaml).
@@ -37,6 +72,10 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("/health", methodNotAllowed("GET, HEAD"))
 
+	if d.Users != nil && d.Sessions != nil {
+		h.routes(mux)
+	}
+
 	for _, p := range apiPrefixes {
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "No such endpoint.")
@@ -49,16 +88,64 @@ func New(d Deps) http.Handler {
 		writeError(w, http.StatusForbidden, "cross_origin_request", "Cross-origin request blocked.")
 	}))
 
+	// Outermost first: log, recover, resolve the client, headers, CSRF, session.
 	var root http.Handler = mux
+	if d.Sessions != nil {
+		root = d.Sessions.Middleware(root)
+	}
 	root = cop.Handler(root)
-	root = securityHeaders(root)
+	root = securityHeaders(d.Auth.CookieSecure, root)
+	root = d.Proxies.Middleware(root)
 	root = recoverPanics(d.Log, root)
 	root = logRequests(d.Log, root)
 	return root
 }
 
+func (h *handlers) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /auth/setup", h.setupStatus)
+	mux.HandleFunc("POST /auth/register", h.register)
+	mux.HandleFunc("POST /auth/login", h.login)
+	mux.HandleFunc("POST /auth/logout", h.logout)
+	mux.HandleFunc("POST /auth/verify-email/request", h.requestEmailVerification)
+	mux.HandleFunc("POST /auth/verify-email", h.verifyEmail)
+	mux.HandleFunc("POST /auth/password-reset/request", h.requestPasswordReset)
+	mux.HandleFunc("POST /auth/password-reset", h.resetPassword)
+
+	mux.HandleFunc("GET /auth/me", h.user(h.getMe))
+	mux.HandleFunc("PATCH /auth/me", h.user(h.updateMe))
+	mux.HandleFunc("POST /auth/me/password", h.user(h.changePassword))
+	mux.HandleFunc("GET /auth/sessions", h.user(h.listSessions))
+	mux.HandleFunc("DELETE /auth/sessions", h.user(h.revokeOtherSessions))
+	mux.HandleFunc("DELETE /auth/sessions/{session_id}", h.user(h.revokeSession))
+
+	mux.HandleFunc("POST /admin/users", h.admin(h.adminCreateUser))
+}
+
 type handlers struct {
 	deps Deps
+}
+
+// user wraps a handler that needs a signed-in user.
+func (h *handlers) user(fn func(http.ResponseWriter, *http.Request, *auth.Principal)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := auth.PrincipalFrom(r.Context())
+		if p == nil {
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "Sign in first.")
+			return
+		}
+		fn(w, r, p)
+	}
+}
+
+// admin wraps a handler that needs a signed-in admin.
+func (h *handlers) admin(fn func(http.ResponseWriter, *http.Request, *auth.Principal)) http.HandlerFunc {
+	return h.user(func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+		if !p.IsAdmin() {
+			writeError(w, http.StatusForbidden, "forbidden", "Only admins can do this.")
+			return
+		}
+		fn(w, r, p)
+	})
 }
 
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +177,7 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }

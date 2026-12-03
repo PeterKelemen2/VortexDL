@@ -127,9 +127,12 @@ paths:
 
         | Users exist? | Mode | Result |
         |---|---|---|
-        | no | any | Creates an **admin**. Email isn't verified. The new user is logged in (sets the cookie). |
-        | yes | `open` | Creates a regular user. If SMTP is configured, the user must verify the email before logging in. |
+        | no | `first-user` / `open` | Creates an **admin** whose email (if given) counts as verified. The new user is logged in (sets the cookie). |
+        | no | `disabled` | `403 registration_closed`. Create the first admin with `vortexdl user create` or `INITIAL_ADMIN_*` instead. |
+        | yes | `open` | Creates a regular user with an unverified email. If SMTP is configured, `email` is required and a verification link is sent. |
         | yes | `first-user` / `disabled` | `403 registration_closed` |
+
+        The new user is logged in unless `verification_required` is true. That is the case only when `REQUIRE_EMAIL_VERIFICATION=true`, SMTP is configured and the email isn't verified yet.
 
         The "no users yet" check and the insert run in one transaction, so concurrent setup requests can't create two admins. The endpoint is rate-limited per IP.
       security: []
@@ -195,7 +198,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: "`email_not_verified`"
+          description: "`email_not_verified`: only when `REQUIRE_EMAIL_VERIFICATION=true` and SMTP is configured"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1448,7 +1451,7 @@ components:
           description: True while no user exists. The next registration creates the admin.
         registration_open:
           type: boolean
-          description: True when `needs_setup` is true, or when `REGISTRATION_MODE=open`.
+          description: True when `REGISTRATION_MODE=open`, or when `needs_setup` is true and the mode isn't `disabled`.
         email_enabled:
           type: boolean
           description: SMTP is configured, so email verification and password reset are available.
@@ -1472,10 +1475,10 @@ components:
         user: { $ref: "#/components/schemas/Me" }
         logged_in:
           type: boolean
-          description: True for the first user. A session cookie was set.
+          description: A session cookie was set. False only when `verification_required` is true.
         verification_required:
           type: boolean
-          description: True when the user must click the verification link before logging in.
+          description: True when the user must click the verification link before logging in (`REQUIRE_EMAIL_VERIFICATION=true` with SMTP configured).
 
     # ----------------------------------------------------------------- auth
     LoginRequest:
@@ -1938,6 +1941,7 @@ components:
         - user.register
         - user.password_changed
         - user.password_reset
+        - user.username_changed
         - user.email_changed
         - user.email_verified
         - user.sessions_revoked

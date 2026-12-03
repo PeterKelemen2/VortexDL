@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/PeterKelemen2/VortexDL/internal/auth"
 	"github.com/PeterKelemen2/VortexDL/internal/config"
 	"github.com/PeterKelemen2/VortexDL/internal/httpapi"
+	"github.com/PeterKelemen2/VortexDL/internal/mail"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
 	"github.com/PeterKelemen2/VortexDL/internal/version"
@@ -47,11 +49,37 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return errors.New("the database has pending migrations and MIGRATE_ON_START=false; run `vortexdl migrate` first")
 	}
 
+	svc := users.NewService(st)
 	if cfg.Bootstrap.Enabled() {
-		if err := bootstrapAdmin(ctx, users.NewService(st), cfg.Bootstrap, log); err != nil {
+		if err := bootstrapAdmin(ctx, svc, cfg.Bootstrap, log); err != nil {
 			return err
 		}
 	}
+
+	sessions := auth.NewSessions(st, cfg.SessionIdleTimeout, cfg.SessionMaxLifetime, cfg.CookieSecure, log)
+	rl := cfg.RateLimits
+	limits := httpapi.Limits{
+		Login:             auth.NewLimiter(rl.Login.Count, rl.Login.Per, rl.Enabled),
+		Register:          auth.NewLimiter(rl.Register.Count, rl.Register.Per, rl.Enabled),
+		PasswordReset:     auth.NewLimiter(rl.PasswordReset.Count, rl.PasswordReset.Per, rl.Enabled),
+		EmailVerification: auth.NewLimiter(rl.EmailVerification.Count, rl.EmailVerification.Per, rl.Enabled),
+		PerAddress:        auth.NewLimiter(1, 2*time.Minute, rl.Enabled),
+		Accounts:          auth.NewBackoff(),
+	}
+	var mailer *mail.Mailer
+	if cfg.SMTP.Enabled() {
+		mailer = mail.NewMailer(mail.NewSMTPSender(cfg.SMTP), log)
+		log.Info("email enabled", "smtp_host", cfg.SMTP.Host, "security", cfg.SMTP.Security)
+	} else {
+		log.Info("email disabled (SMTP_HOST not set): no verification or password-reset emails")
+	}
+	if len(cfg.TrustedProxies) == 0 {
+		log.Info("no TRUSTED_PROXIES: client IPs are the connection peers and X-Forwarded-* headers are ignored")
+	}
+
+	janitorCtx, stopJanitor := context.WithCancel(context.Background())
+	defer stopJanitor()
+	go janitor(janitorCtx, sessions, limits, log)
 
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
@@ -59,10 +87,24 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	srv := &http.Server{
 		Handler: httpapi.New(httpapi.Deps{
-			DB:      st,
-			Log:     log,
-			Version: version.Version,
-			Static:  web.Dist(),
+			DB:       st,
+			Log:      log,
+			Version:  version.Version,
+			Static:   web.Dist(),
+			Users:    svc,
+			Sessions: sessions,
+			Proxies:  auth.ProxyResolver{Trusted: cfg.TrustedProxies},
+			Mailer:   mailer,
+			Limits:   limits,
+			Auth: httpapi.AuthSettings{
+				AppName:                  "VortexDL",
+				RegistrationMode:         cfg.RegistrationMode,
+				PublicURL:                cfg.PublicURL,
+				RequireEmailVerification: cfg.RequireEmailVerification,
+				EmailVerificationTTL:     cfg.EmailVerificationTTL,
+				PasswordResetTTL:         cfg.PasswordResetTTL,
+				CookieSecure:             cfg.CookieSecure,
+			},
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
@@ -91,6 +133,11 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	if mailer != nil {
+		if err := mailer.Wait(shutdownCtx); err != nil {
+			log.Warn("shutdown: some emails may not have been sent", "err", err)
+		}
+	}
 	log.Info("stopped")
 	return nil
 }
@@ -110,4 +157,33 @@ func bootstrapAdmin(ctx context.Context, svc *users.Service, b config.BootstrapA
 			"username", b.Username)
 	}
 	return nil
+}
+
+// janitor runs hourly housekeeping: deleting expired sessions and dropping
+// idle rate-limiter state.
+func janitor(ctx context.Context, sessions *auth.Sessions, limits httpapi.Limits, log *slog.Logger) {
+	run := func() {
+		if n, err := sessions.Cleanup(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Warn("session cleanup failed", "err", err)
+			}
+		} else if n > 0 {
+			log.Info("expired sessions deleted", "count", n)
+		}
+		for _, l := range []*auth.Limiter{limits.Login, limits.Register, limits.PasswordReset, limits.EmailVerification, limits.PerAddress} {
+			l.Prune()
+		}
+		limits.Accounts.Prune()
+	}
+	run()
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
+		}
+	}
 }
