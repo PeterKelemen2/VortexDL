@@ -14,7 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PeterKelemen2/VortexDL/internal/audit"
 	"github.com/PeterKelemen2/VortexDL/internal/config"
+	"github.com/PeterKelemen2/VortexDL/internal/library"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
 )
@@ -164,47 +166,85 @@ func (s *Service) run(ctx context.Context, j store.Job, log *slog.Logger) {
 	bg := context.WithoutCancel(ctx)
 	now := store.NewTime(s.now())
 	switch {
-	case errors.Is(context.Cause(jctx), errUserCanceled):
-		log.Info("job canceled")
-		s.removeStaging(j.ID)
-	case ctx.Err() != nil:
-		s.removeStaging(j.ID)
-		if err := store.RequeueJob(bg, s.st.W, j.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-			log.Error("requeue job at shutdown", "err", err)
-		}
-		log.Info("job interrupted by shutdown; queued again")
-		return
-	case err != nil:
-		var je *jobError
-		if !errors.As(err, &je) {
-			log.Error("job failed unexpectedly", "err", err)
-			je = fail("download_failed", "The download failed because of a server error.")
-		}
-		s.removeStaging(j.ID)
-		if err := store.FailJob(bg, s.st.W, j.ID, je.code, je.msg, je.result, now); err != nil && !errors.Is(err, store.ErrNotFound) {
-			log.Error("record job failure", "err", err)
-		}
-		log.Warn("job failed", "code", je.code, "message", je.msg)
-	default:
-		var expire sql.Null[store.Time]
-		if s.cfg.Retention > 0 {
-			expire = sql.Null[store.Time]{V: store.NewTime(now.Add(s.cfg.Retention)), Valid: true}
-		}
-		err := s.st.WriteTx(bg, func(tx *sql.Tx) error {
-			return store.FinishJob(bg, tx, j.ID, store.JobOutcome{Result: res, Files: files, FilesExpireAt: expire, Now: now})
-		})
-		if err != nil {
-			// Canceled at the last moment, or a database error: either way
-			// the files must not stay behind without a job that owns them.
-			s.removeDeviceFiles(j.UserID, j.ID)
+	case err == nil:
+		// Recorded even during shutdown: the files are already in place.
+		if err := s.finish(bg, j, files, res, now); err != nil {
+			// Canceled at the last moment, or a database error. Device
+			// files must not stay behind without a job that owns them;
+			// files in a host destination are never deleted.
+			if j.Destination == store.DestinationDevice {
+				s.removeDeviceFiles(j.UserID, j.ID)
+			}
 			if !errors.Is(err, store.ErrNotFound) {
 				log.Error("record finished job", "err", err)
 			}
 			break
 		}
 		log.Info("job finished", "files", len(files), "duration_ms", s.now().Sub(started).Milliseconds())
+	case errors.Is(context.Cause(jctx), errUserCanceled), errors.Is(err, errUserCanceled):
+		log.Info("job canceled")
+		s.removeStaging(j)
+	case ctx.Err() != nil:
+		s.removeStaging(j)
+		if err := store.RequeueJob(bg, s.st.W, j.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			log.Error("requeue job at shutdown", "err", err)
+		}
+		log.Info("job interrupted by shutdown; queued again")
+		return
+	default:
+		var je *jobError
+		if !errors.As(err, &je) {
+			log.Error("job failed unexpectedly", "err", err)
+			je = fail("download_failed", "The download failed because of a server error.")
+		}
+		s.removeStaging(j)
+		if err := store.FailJob(bg, s.st.W, j.ID, je.code, je.msg, je.result, now); err != nil && !errors.Is(err, store.ErrNotFound) {
+			log.Error("record job failure", "err", err)
+		}
+		log.Warn("job failed", "code", je.code, "message", je.msg)
 	}
 	s.publish(j.ID)
+}
+
+// finish records a finished job. A host-destination job also gets an audit
+// row with the files it wrote, in the same transaction.
+func (s *Service) finish(ctx context.Context, j store.Job, files []store.JobFile, res string, now store.Time) error {
+	var expire sql.Null[store.Time]
+	if j.Destination == store.DestinationDevice && s.cfg.Retention > 0 {
+		expire = sql.Null[store.Time]{V: store.NewTime(now.Add(s.cfg.Retention)), Valid: true}
+	}
+	return s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := store.FinishJob(ctx, tx, j.ID, store.JobOutcome{Result: res, Files: files, FilesExpireAt: expire, Now: now}); err != nil {
+			return err
+		}
+		if j.Destination == store.DestinationDevice {
+			return nil
+		}
+		u, err := store.GetUserByID(ctx, tx, j.UserID)
+		if err != nil {
+			return err
+		}
+		paths := make([]string, len(files))
+		for i, f := range files {
+			paths[i] = f.Path
+		}
+		return audit.Record(ctx, tx, audit.Actor{Type: audit.ActorUser, UserID: u.ID, Username: u.Username},
+			audit.Event{Action: audit.JobCompletedToDestination, TargetType: "job", TargetID: j.ID, Details: map[string]any{
+				"destination": j.Destination, "subfolder": j.Subfolder.String, "files": paths,
+			}}, now.Time)
+	})
+}
+
+// checkAdmin fails a host-destination job whose owner is no longer an admin.
+func (s *Service) checkAdmin(ctx context.Context, userID int64) error {
+	u, err := store.GetUserByID(ctx, s.st.R, userID)
+	if err != nil {
+		return err
+	}
+	if u.Role != store.RoleAdmin {
+		return fail("destination_forbidden", "You're no longer an admin, so the files can't be saved to a host folder.")
+	}
+	return nil
 }
 
 // publish sends the job's current state to its owner.
@@ -253,10 +293,22 @@ func (s *Service) execute(ctx context.Context, a *activeJob) ([]store.JobFile, s
 	if err != nil || p.URL == "" {
 		return nil, "", fail("invalid_job", "The job's URL or options can't be read.")
 	}
-	if j.Destination != store.DestinationDevice {
-		return nil, "", fail("destination_unavailable", "Saving to host folders isn't available yet.")
-	}
-	if free, ok := freeBytes(s.cfg.DeviceDir); ok && free < uint64(max(s.cfg.MinFreeBytes, 0)) {
+	host := j.Destination != store.DestinationDevice
+	if host {
+		if err := s.checkAdmin(ctx, j.UserID); err != nil {
+			return nil, "", err
+		}
+		if _, ok := s.lib.Get(j.Destination); !ok {
+			return nil, "", fail("destination_unavailable", fmt.Sprintf("The destination %q no longer exists.", j.Destination))
+		}
+		if err := s.lib.Available(j.Destination); err != nil {
+			s.log.Warn("destination unavailable", "destination", j.Destination, "err", err)
+			return nil, "", fail("destination_unavailable", fmt.Sprintf("The destination %q can't be written to right now.", j.Destination))
+		}
+		if free, ok := s.lib.FreeBytes(j.Destination); ok && free < uint64(max(s.cfg.MinFreeBytes, 0)) {
+			return nil, "", fail("insufficient_space", fmt.Sprintf("The destination %q is low on disk space, so the download didn't start.", j.Destination))
+		}
+	} else if free, ok := freeBytes(s.cfg.DeviceDir); ok && free < uint64(max(s.cfg.MinFreeBytes, 0)) {
 		return nil, "", fail("insufficient_space", "The server is low on disk space, so the download didn't start.")
 	}
 	bin, err := s.locator.Locate(ctx)
@@ -271,7 +323,10 @@ func (s *Service) execute(ctx context.Context, a *activeJob) ([]store.JobFile, s
 	a.job.YtdlpVersion = sql.NullString{String: bin.Version, Valid: true}
 	a.mu.Unlock()
 
-	staging := s.stagingDir(j.ID)
+	staging, err := s.stagingFor(j)
+	if err != nil {
+		return nil, "", err
+	}
 	infoFile := staging + ".jsonl"
 	_ = os.RemoveAll(staging)
 	_ = os.Remove(infoFile)
@@ -331,6 +386,9 @@ func (s *Service) execute(ctx context.Context, a *activeJob) ([]store.JobFile, s
 		return nil, "", fail("download_failed", "yt-dlp finished without saving a file.")
 	}
 
+	if host {
+		return s.moveToDestination(ctx, a, p, res.Infos, found, resultJSON)
+	}
 	a.mu.Lock()
 	a.live.stage = StageMoving
 	a.mu.Unlock()
@@ -344,6 +402,53 @@ func (s *Service) execute(ctx context.Context, a *activeJob) ([]store.JobFile, s
 	}
 	_ = os.Remove(infoFile)
 	return found, resultJSON, nil
+}
+
+// moveToDestination moves a host job's files into its destination. From
+// here on the job can't be canceled (the database refuses), so a cancel
+// never leaves half a playlist in the library.
+func (s *Service) moveToDestination(ctx context.Context, a *activeJob, p payload, infos []ytdlp.Info, found []store.JobFile, resultJSON string) ([]store.JobFile, string, error) {
+	j := a.job
+	// The role is checked again: the user may have been demoted while the
+	// job waited or ran.
+	if err := s.checkAdmin(ctx, j.UserID); err != nil {
+		return nil, "", err
+	}
+	if ctx.Err() != nil {
+		return nil, "", context.Cause(ctx)
+	}
+	if err := store.MarkJobMoving(context.WithoutCancel(ctx), s.st.W, j.ID); errors.Is(err, store.ErrNotFound) {
+		return nil, "", errUserCanceled
+	} else if err != nil {
+		return nil, "", err
+	}
+	a.mu.Lock()
+	a.live.stage = StageMoving
+	a.mu.Unlock()
+	s.publish(j.ID)
+
+	folder := ""
+	if p.Options.AllowPlaylist && len(found) > 1 && len(infos) > 0 && infos[0].PlaylistTitle != "" {
+		folder = infos[0].PlaylistTitle // playlists get their own folder
+	}
+	rel := make([]string, len(found))
+	for i, f := range found {
+		rel[i] = f.Path
+	}
+	paths, err := s.lib.Move(library.MoveRequest{
+		Destination: j.Destination, JobID: j.ID, Subfolder: j.Subfolder.String, Folder: folder, Files: rel,
+	})
+	if err != nil {
+		s.log.Warn("move into destination failed", "job_id", j.ID, "destination", j.Destination, "err", err)
+		return nil, "", fail("destination_unavailable", fmt.Sprintf("The files couldn't be moved into %q. Nothing was changed there.", j.Destination))
+	}
+	files := make([]store.JobFile, len(found))
+	for i, f := range found {
+		f.Path = paths[i]
+		files[i] = f
+	}
+	s.removeStaging(j) // now empty, plus the metadata file
+	return files, resultJSON, nil
 }
 
 // buildResult turns yt-dlp's metadata into the result JSON.

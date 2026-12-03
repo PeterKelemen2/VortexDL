@@ -544,7 +544,9 @@ paths:
       description: |
         **Destination**
         - `destination: device` (the default, and the only choice for regular users) keeps the files in the user's private area until the browser fetches them. They expire `DEVICE_DOWNLOAD_RETENTION` after the job finishes.
-        - Any other value must be a destination name from `GET /destinations`, which is **admin only**. The worker checks the role again before it moves the files.
+        - Any other value must be a destination name from `GET /destinations`, which is **admin only**. The worker checks the role when the job starts and again before it moves the files; a user who lost the admin role gets a failed job (`destination_forbidden`) and the library is untouched.
+        - Files go to `<subfolder>/<name>`. A playlist (more than one file) gets its own folder, `<subfolder>/<playlist title>/`. An existing file is **never overwritten**: the new one is saved as `name (1).ext`, `name (2).ext`, … The final paths are in `Job.files[].relative_path`.
+        - The `subfolder` is created if missing. Its existing part must be folders inside the destination: a path through a file or a symlink leading outside returns `422`.
 
         **Rejections**
         - `422` for an invalid URL or option value, or a subfolder that is invalid (`..`, absolute path, control characters, a name over 255 bytes) or given with `destination: device`. Field names in `fields` are `url`, `subfolder` and `options.<name>`.
@@ -644,7 +646,10 @@ paths:
       tags: [jobs]
       operationId: cancelJob
       summary: Cancel a queued or running job
-      description: A running job's yt-dlp and ffmpeg processes are killed and its staging folder is removed. The status stays `canceled`.
+      description: |
+        A running job's yt-dlp and ffmpeg processes are killed and its staging folder is removed. The status stays `canceled`.
+
+        Once a host-destination job starts moving its files into the library (`stage: moving`), it can't be canceled: `409 job_finishing`. So a cancel never leaves part of a playlist in the library.
       responses:
         "200":
           description: Canceled
@@ -654,7 +659,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: "`job_finished` (already in a terminal state)"
+          description: "`job_finished` (already in a terminal state) or `job_finishing` (moving files into the destination)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -704,7 +709,7 @@ paths:
         - `Content-Disposition: attachment` carries the file name, RFC 6266/5987-encoded.
         - `Content-Type` is the file's audio, video or image type, otherwise `application/octet-stream`. The response also carries `Content-Security-Policy: sandbox`, so a file is never rendered as part of the app.
         - Device files come from the user's private area.
-        - For an admin's host-destination job, the file is read from the destination.
+        - For an admin's host-destination job, the file is read from the destination. Only a current admin may fetch it: after losing the role, the job's owner gets `403 destination_forbidden`.
         - All reads are confined with `os.Root`, so a request can't reach a file outside that folder, even through a symlink.
       responses:
         "200":
@@ -723,6 +728,11 @@ paths:
             application/octet-stream:
               schema: { type: string, contentMediaType: application/octet-stream }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`destination_forbidden`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: "`job_not_finished`"
@@ -831,7 +841,12 @@ paths:
       tags: [destinations]
       operationId: browseDestination
       summary: List subfolders of a destination
-      description: Returns folders only, sorted case-insensitively and capped at `BROWSE_MAX_ENTRIES`. Hidden entries (names starting with `.`) are skipped, which includes the staging folder.
+      description: |
+        Returns folders only, sorted case-insensitively and capped at `BROWSE_MAX_ENTRIES`. Hidden entries (names starting with `.`) are skipped, which includes the staging folder.
+
+        All access goes through an `os.Root` on the destination:
+        - a relative symlink to a folder inside the destination is listed and can be browsed;
+        - a symlink leading outside, and **any absolute symlink** (even one pointing inside), is not listed, and browsing it returns `folder_not_found`.
       x-required-role: admin
       parameters:
         - name: path
@@ -853,6 +868,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DestinationUnavailable" }
 
   /destinations/{name}/folders:
     parameters:
@@ -861,6 +877,7 @@ paths:
       tags: [destinations]
       operationId: createDestinationFolder
       summary: Create a subfolder (with any missing parents)
+      description: Writes an audit row (`destination.folder_created`). A path through a file or a symlink leading outside the destination returns `422`.
       x-required-role: admin
       requestBody:
         required: true
@@ -885,11 +902,12 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: "`folder_exists`"
+          description: "`folder_exists` (a folder or a file has that name)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DestinationUnavailable" }
 
   # --------------------------------------------------------------- admin
   /admin/users:
@@ -1362,6 +1380,11 @@ components:
       description: "`rate_limited`"
       headers:
         Retry-After: { $ref: "#/components/headers/RetryAfter" }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    DestinationUnavailable:
+      description: "`destination_unavailable`: the destination can't be read or written (for example, not mounted)"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

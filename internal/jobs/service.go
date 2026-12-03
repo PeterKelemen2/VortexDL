@@ -19,6 +19,7 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/config"
 	"github.com/PeterKelemen2/VortexDL/internal/egress"
 	"github.com/PeterKelemen2/VortexDL/internal/events"
+	"github.com/PeterKelemen2/VortexDL/internal/library"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
 )
@@ -35,6 +36,8 @@ var (
 	ErrJobNotFinished       = errors.New("job has not finished")
 	ErrFileExpired          = errors.New("file expired")
 	ErrFileMissing          = errors.New("file missing")
+	ErrJobMoving            = errors.New("job is moving its files into the destination")
+	ErrFolderCreation       = errors.New("folder creation is disabled")
 )
 
 // ValidationError lists invalid request fields.
@@ -67,6 +70,7 @@ type Service struct {
 	hub     *events.Hub
 	locator ytdlp.Locator
 	proxy   *egress.Proxy
+	lib     *library.Library
 	now     func() time.Time
 
 	wake chan struct{}
@@ -78,10 +82,11 @@ type Service struct {
 	wg       sync.WaitGroup
 }
 
-// New returns a service; call Start to run the workers.
-func New(st *store.Store, cfg config.Downloads, hub *events.Hub, locator ytdlp.Locator, proxy *egress.Proxy, log *slog.Logger) *Service {
+// New returns a service; call Start to run the workers. lib holds the host
+// destinations; nil means there are none.
+func New(st *store.Store, cfg config.Downloads, hub *events.Hub, locator ytdlp.Locator, proxy *egress.Proxy, lib *library.Library, log *slog.Logger) *Service {
 	return &Service{
-		st: st, log: log, cfg: cfg, hub: hub, locator: locator, proxy: proxy, now: time.Now,
+		st: st, log: log, cfg: cfg, hub: hub, locator: locator, proxy: proxy, lib: lib, now: time.Now,
 		wake:   make(chan struct{}, max(cfg.Workers, 1)),
 		active: map[int64]*activeJob{},
 	}
@@ -107,22 +112,39 @@ func ValidateURL(raw string) (string, string) {
 	return raw, ""
 }
 
-// checkDestination applies the destination rules. Host destinations arrive
-// in phase 4; until then only device exists.
-func (s *Service) checkDestination(req Requester, dest, subfolder string) (string, error) {
+// checkDestination applies the destination rules and returns the
+// destination and the cleaned subfolder. Only admins may name a host
+// destination; for anyone else the answer doesn't reveal whether it exists.
+func (s *Service) checkDestination(req Requester, dest, subfolder string) (string, string, error) {
 	if dest == "" {
 		dest = store.DestinationDevice
 	}
 	if dest == store.DestinationDevice {
 		if subfolder != "" {
-			return "", &ValidationError{Fields: map[string]string{"subfolder": "A subfolder can only be given with a host destination."}}
+			return "", "", &ValidationError{Fields: map[string]string{"subfolder": "A subfolder can only be given with a host destination."}}
 		}
-		return dest, nil
+		return dest, "", nil
 	}
 	if !req.Admin {
-		return "", ErrDestinationForbidden
+		return "", "", ErrDestinationForbidden
 	}
-	return "", ErrDestinationNotFound
+	if _, ok := s.lib.Get(dest); !ok {
+		return "", "", ErrDestinationNotFound
+	}
+	clean, err := library.CleanSubfolder(subfolder, s.cfg.FilenameMode == config.FilenameWindows)
+	if err == nil {
+		err = s.lib.CheckSubfolder(dest, clean)
+	}
+	var pe *library.PathError
+	if errors.As(err, &pe) {
+		return "", "", &ValidationError{Fields: map[string]string{"subfolder": pe.Reason}}
+	}
+	if err != nil {
+		// Unavailable right now: the job fails with a clear message when it
+		// runs, which is more useful than refusing it.
+		s.log.Warn("check subfolder", "destination", dest, "err", err)
+	}
+	return dest, clean, nil
 }
 
 func (s *Service) checkQuota(ctx context.Context, q store.Querier, userID int64, dest string) error {
@@ -153,7 +175,7 @@ func (s *Service) Create(ctx context.Context, req Requester, r CreateRequest) (V
 	if len(fields) > 0 {
 		return View{}, &ValidationError{Fields: fields}
 	}
-	dest, err := s.checkDestination(req, r.Destination, r.Subfolder)
+	dest, sub, err := s.checkDestination(req, r.Destination, r.Subfolder)
 	if err != nil {
 		return View{}, err
 	}
@@ -168,7 +190,7 @@ func (s *Service) Create(ctx context.Context, req Requester, r CreateRequest) (V
 			return err
 		}
 		id, err := store.InsertJob(ctx, tx, store.NewJob{
-			UserID: req.UserID, Payload: string(pl), Destination: dest, Subfolder: r.Subfolder,
+			UserID: req.UserID, Payload: string(pl), Destination: dest, Subfolder: sub,
 			Now: store.NewTime(s.now()),
 		})
 		if err != nil {
@@ -269,6 +291,8 @@ func (s *Service) Cancel(ctx context.Context, userID, id int64) (View, error) {
 	switch {
 	case errors.Is(err, store.ErrJobTerminal):
 		return View{}, ErrJobFinished
+	case errors.Is(err, store.ErrJobMoving):
+		return View{}, ErrJobMoving
 	case err != nil:
 		return View{}, notFound(err)
 	}
@@ -299,7 +323,7 @@ func (s *Service) Retry(ctx context.Context, req Requester, id int64) (View, err
 		if cur.Status != store.JobFailed && cur.Status != store.JobCanceled {
 			return ErrNotRetryable
 		}
-		if _, err := s.checkDestination(req, cur.Destination, cur.Subfolder.String); err != nil {
+		if _, _, err := s.checkDestination(req, cur.Destination, cur.Subfolder.String); err != nil {
 			return err
 		}
 		if err := s.checkQuota(ctx, tx, req.UserID, cur.Destination); err != nil {

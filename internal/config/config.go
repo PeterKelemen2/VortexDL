@@ -166,7 +166,28 @@ type Downloads struct {
 	CacheDir string
 	// FilenameMode is default or windows (--windows-filenames).
 	FilenameMode string
+
+	// Destinations are the host folders admins can save to, in DESTINATIONS
+	// order. DestinationsSet is false when DESTINATIONS wasn't set and the
+	// default (Downloads=/downloads) applies.
+	Destinations    []Destination
+	DestinationsSet bool
+	// BrowseMaxEntries caps the folders one browse request lists.
+	BrowseMaxEntries int
+	// AllowCreateFolders lets admins create subfolders from the UI.
+	AllowCreateFolders bool
+	// Umask is applied to the process (files written into destinations).
+	Umask int
 }
+
+// Destination is a named host folder.
+type Destination struct {
+	Name string
+	Path string
+}
+
+// DefaultDestinations is used when DESTINATIONS isn't set.
+var DefaultDestinations = []Destination{{Name: "Downloads", Path: "/downloads"}}
 
 // DefaultDatabasePath matches the Python backend's default, so an existing
 // data volume is picked up without extra settings.
@@ -391,6 +412,28 @@ func (c *Config) loadDownloads(r *reader) {
 	if d.FilenameMode != FilenameDefault && d.FilenameMode != FilenameWindows {
 		r.fail(fmt.Errorf("FILENAME_MODE must be default or windows, got %q", d.FilenameMode))
 	}
+	d.BrowseMaxEntries = r.integer("BROWSE_MAX_ENTRIES", 1000)
+	if d.BrowseMaxEntries > 100000 {
+		r.fail(fmt.Errorf("BROWSE_MAX_ENTRIES must be at most 100000, got %d", d.BrowseMaxEntries))
+	}
+	d.AllowCreateFolders = r.boolean("ALLOW_CREATE_FOLDERS", true)
+	if v := strings.TrimSpace(r.str("UMASK", "002")); v != "" {
+		m, err := strconv.ParseUint(v, 8, 32)
+		if err != nil || m > 0o777 {
+			r.fail(fmt.Errorf("UMASK must be an octal mode such as 002 or 022, got %q", v))
+		}
+		d.Umask = int(m)
+	}
+	if v := r.str("DESTINATIONS", ""); v != "" {
+		dests, err := ParseDestinations(v)
+		if err != nil {
+			r.fail(fmt.Errorf("DESTINATIONS: %w", err))
+		}
+		d.Destinations, d.DestinationsSet = dests, true
+	} else {
+		d.Destinations = DefaultDestinations
+	}
+
 	if r.getenv("DOWNLOAD_DIR") != "" {
 		c.warn("DOWNLOAD_DIR is no longer used: files from the Python version stay where they are, and new device downloads go to DEVICE_DOWNLOAD_DIR (" + d.DeviceDir + ")")
 	}
@@ -467,6 +510,70 @@ func (r *reader) duration(name string, def time.Duration) time.Duration {
 		return def
 	}
 	return d
+}
+
+// ParseDestinations parses "Name=/path,Name2=/path2". Names may contain
+// letters, digits, spaces, '_' and '-' (at most 64 characters) and must be
+// unique ignoring case; "device" is reserved. Paths must be absolute and
+// distinct, and one may not contain another.
+func ParseDestinations(s string) ([]Destination, error) {
+	var out []Destination
+	seen := map[string]bool{}
+	for _, item := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == '\n' }) {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		name, path, ok := strings.Cut(item, "=")
+		name, path = strings.TrimSpace(name), strings.TrimSpace(path)
+		if !ok || name == "" || path == "" {
+			return nil, fmt.Errorf("%q is not Name=/path", item)
+		}
+		if err := ValidateDestinationName(name); err != nil {
+			return nil, err
+		}
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("the path of %q must be absolute, got %q", name, path)
+		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			return nil, fmt.Errorf("destination name %q is used twice", name)
+		}
+		seen[key] = true
+		out = append(out, Destination{Name: name, Path: filepath.Clean(path)})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no destinations listed")
+	}
+	for i, a := range out {
+		for _, b := range out[i+1:] {
+			if a.Path == b.Path || within(a.Path, b.Path) || within(b.Path, a.Path) {
+				return nil, fmt.Errorf("destinations %q and %q overlap (%s, %s)", a.Name, b.Name, a.Path, b.Path)
+			}
+		}
+	}
+	return out, nil
+}
+
+func within(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..")
+}
+
+// ValidateDestinationName checks a destination name.
+func ValidateDestinationName(name string) error {
+	if len(name) > 64 {
+		return fmt.Errorf("destination name %q is longer than 64 characters", name)
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == ' ' || r == '_' || r == '-') {
+			return fmt.Errorf("destination name %q may only contain letters, digits, spaces, '_' and '-'", name)
+		}
+	}
+	if strings.EqualFold(name, "device") {
+		return errors.New(`"device" is reserved and can't be a destination name`)
+	}
+	return nil
 }
 
 // durationOrZero is duration, but also accepts 0 (meaning "never").

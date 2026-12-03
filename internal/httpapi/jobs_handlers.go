@@ -26,6 +26,10 @@ func (h *handlers) jobRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /jobs/{job_id}/files/{index}", h.user(h.downloadJobFile))
 	mux.HandleFunc("GET /jobs/{job_id}/archive", h.user(h.downloadJobArchive))
 	mux.HandleFunc("GET /events", h.user(h.events))
+
+	mux.HandleFunc("GET /destinations", h.admin(h.listDestinations))
+	mux.HandleFunc("GET /destinations/{name}/browse", h.admin(h.browseDestination))
+	mux.HandleFunc("POST /destinations/{name}/folders", h.admin(h.createDestinationFolder))
 }
 
 func requester(p *auth.Principal) jobs.Requester {
@@ -46,6 +50,8 @@ func (h *handlers) jobError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "destination_not_found", "No such destination.")
 	case errors.Is(err, jobs.ErrQuotaExceeded):
 		writeError(w, http.StatusConflict, "quota_exceeded", "Your downloads waiting on the server use up your quota. Save or delete some first.")
+	case errors.Is(err, jobs.ErrJobMoving):
+		writeError(w, http.StatusConflict, "job_finishing", "The files are already moving into the destination; the job can't be canceled now.")
 	case errors.Is(err, jobs.ErrJobFinished):
 		writeError(w, http.StatusConflict, "job_finished", "The job has already stopped.")
 	case errors.Is(err, jobs.ErrJobActive):
@@ -249,7 +255,7 @@ func (h *handlers) downloadJobFile(w http.ResponseWriter, r *http.Request, p *au
 		h.jobError(w, r, jobs.ErrNotFound)
 		return
 	}
-	f, err := h.deps.Jobs.OpenFile(r.Context(), p.User.ID, id, index)
+	f, err := h.deps.Jobs.OpenFile(r.Context(), requester(p), id, index)
 	if err != nil {
 		h.jobError(w, r, err)
 		return
@@ -266,7 +272,7 @@ func (h *handlers) downloadJobArchive(w http.ResponseWriter, r *http.Request, p 
 		h.jobError(w, r, jobs.ErrNotFound)
 		return
 	}
-	name, write, err := h.deps.Jobs.Archive(r.Context(), p.User.ID, id)
+	name, write, err := h.deps.Jobs.Archive(r.Context(), requester(p), id)
 	if err != nil {
 		h.jobError(w, r, err)
 		return

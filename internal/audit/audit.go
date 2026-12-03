@@ -29,6 +29,9 @@ const (
 	EmailChanged       = "user.email_changed"
 	EmailVerified      = "user.email_verified"
 	OwnSessionsRevoked = "user.sessions_revoked"
+
+	DestinationFolderCreated  = "destination.folder_created"
+	JobCompletedToDestination = "job.completed_to_destination"
 )
 
 // Actor types.

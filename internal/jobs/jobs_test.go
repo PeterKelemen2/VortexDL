@@ -19,6 +19,7 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/config"
 	"github.com/PeterKelemen2/VortexDL/internal/egress"
 	"github.com/PeterKelemen2/VortexDL/internal/events"
+	"github.com/PeterKelemen2/VortexDL/internal/library"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/ytdlptest"
@@ -51,7 +52,11 @@ func newEnv(t *testing.T, mod func(*config.Downloads)) *env {
 	e.cfg = config.Downloads{
 		DeviceDir: filepath.Join(dir, "device"), Retention: 24 * time.Hour, Quota: 1 << 30,
 		MaxFileSize: 1 << 30, Workers: 2, PlaylistMaxItems: 10, CacheDir: filepath.Join(dir, "cache"),
-		YtdlpPath: e.fake, FilenameMode: config.FilenameDefault,
+		YtdlpPath: e.fake, FilenameMode: config.FilenameDefault, AllowCreateFolders: true, BrowseMaxEntries: 100,
+		Destinations: []config.Destination{{Name: "Videos", Path: filepath.Join(dir, "videos")}},
+	}
+	if err := os.MkdirAll(e.cfg.Destinations[0].Path, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	if mod != nil {
 		mod(&e.cfg)
@@ -77,7 +82,11 @@ func (e *env) newService() *Service {
 		e.t.Fatal(err)
 	}
 	e.t.Cleanup(func() { proxy.Close() })
-	return New(e.st, e.cfg, e.hub, &ytdlp.StaticLocator{Path: e.cfg.YtdlpPath}, proxy, slog.New(slog.DiscardHandler))
+	lib := library.New(e.cfg.Destinations, e.cfg.BrowseMaxEntries, false)
+	if err := lib.Check(); err != nil {
+		e.t.Fatal(err)
+	}
+	return New(e.st, e.cfg, e.hub, &ytdlp.StaticLocator{Path: e.cfg.YtdlpPath}, proxy, lib, slog.New(slog.DiscardHandler))
 }
 
 func (e *env) start() {
@@ -171,7 +180,7 @@ func TestDownloadToDevice(t *testing.T) {
 	if v.FilesExpireAt == nil || v.FilesExpireAt.Before(before.Add(24*time.Hour-time.Minute)) {
 		t.Fatalf("expiry: %v", v.FilesExpireAt)
 	}
-	f, err := e.svc.OpenFile(context.Background(), e.userID, v.ID, 0)
+	f, err := e.svc.OpenFile(context.Background(), Requester{UserID: e.userID}, v.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +193,7 @@ func TestDownloadToDevice(t *testing.T) {
 	if _, err := os.Stat(e.svc.stagingDir(v.ID) + ".jsonl"); !os.IsNotExist(err) {
 		t.Fatal("metadata file left behind")
 	}
-	if _, err := e.svc.OpenFile(context.Background(), e.addUser("mallory"), v.ID, 0); !errors.Is(err, ErrNotFound) {
+	if _, err := e.svc.OpenFile(context.Background(), Requester{UserID: e.addUser("mallory")}, v.ID, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("another user opened the file: %v", err)
 	}
 
@@ -216,7 +225,7 @@ func TestPlaylistAndArchive(t *testing.T) {
 			t.Fatalf("file %d: %+v", i, f)
 		}
 	}
-	name, write, err := e.svc.Archive(context.Background(), e.userID, v.ID)
+	name, write, err := e.svc.Archive(context.Background(), Requester{UserID: e.userID}, v.ID)
 	if err != nil || name != "Fake List.zip" {
 		t.Fatalf("Archive: %q %v", name, err)
 	}
@@ -429,7 +438,7 @@ func TestRetentionAndJanitor(t *testing.T) {
 	}
 
 	e.svc.Janitor(context.Background()) // nothing expired yet
-	if _, err := e.svc.OpenFile(context.Background(), e.userID, v.ID, 0); err != nil {
+	if _, err := e.svc.OpenFile(context.Background(), Requester{UserID: e.userID}, v.ID, 0); err != nil {
 		t.Fatalf("file removed before expiry: %v", err)
 	}
 	for _, d := range []string{orphan, ghostUser} {
@@ -453,7 +462,7 @@ func TestRetentionAndJanitor(t *testing.T) {
 	if got.Status != "finished" || len(got.Files) != 1 || got.Files[0].Available {
 		t.Fatalf("expired job view: %+v", got)
 	}
-	if _, err := e.svc.OpenFile(context.Background(), e.userID, v.ID, 0); !errors.Is(err, ErrFileExpired) {
+	if _, err := e.svc.OpenFile(context.Background(), Requester{UserID: e.userID}, v.ID, 0); !errors.Is(err, ErrFileExpired) {
 		t.Fatalf("expired file: %v", err)
 	}
 }
@@ -515,7 +524,7 @@ func TestCreateValidation(t *testing.T) {
 	if _, err := e.svc.Create(ctx, user, CreateRequest{URL: "https://x/", Destination: "Videos"}); !errors.Is(err, ErrDestinationForbidden) {
 		t.Errorf("user + host destination: %v", err)
 	}
-	if _, err := e.svc.Create(ctx, Requester{UserID: e.userID, Admin: true}, CreateRequest{URL: "https://x/", Destination: "Videos"}); !errors.Is(err, ErrDestinationNotFound) {
+	if _, err := e.svc.Create(ctx, Requester{UserID: e.userID, Admin: true}, CreateRequest{URL: "https://x/", Destination: "Nope"}); !errors.Is(err, ErrDestinationNotFound) {
 		t.Errorf("admin + unknown destination: %v", err)
 	}
 	if v, err := e.svc.Create(ctx, user, CreateRequest{URL: "  HTTPS://Example.com/v  "}); err != nil || v.URL != "HTTPS://Example.com/v" {

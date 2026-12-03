@@ -126,7 +126,8 @@ func optTime(t sql.Null[store.Time]) *time.Time {
 	return timePtr(t.V)
 }
 
-// filesAvailable reports whether a finished device job's files are still kept.
+// filesAvailable reports whether a finished job's files can still be
+// served. Device files expire; files in a host destination don't.
 func filesAvailable(j store.Job, now time.Time) bool {
 	if j.Status != store.JobFinished || j.FilesDeletedAt.Valid {
 		return false
@@ -170,6 +171,9 @@ func view(j store.Job, files []store.JobFile, lv *live, now time.Time) View {
 		v.Progress.Percent = 0
 	case store.JobRunning:
 		v.Stage = StageDownloading
+		if j.Stage.String == store.StageMoving {
+			v.Stage = StageMoving
+		}
 		if lv != nil {
 			if lv.stage != "" {
 				v.Stage = lv.stage

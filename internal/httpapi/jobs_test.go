@@ -152,7 +152,7 @@ func TestJobIsolationAndDestinations(t *testing.T) {
 	if r := bob.do("POST", "/jobs/downloads", map[string]any{"url": "https://x.example/v", "destination": "Videos"}); r.status != 403 || r.code() != "destination_forbidden" {
 		t.Fatalf("user + host destination: %d %s", r.status, r.raw)
 	}
-	if r := admin.do("POST", "/jobs/downloads", map[string]any{"url": "https://x.example/v", "destination": "Videos"}); r.status != 404 || r.code() != "destination_not_found" {
+	if r := admin.do("POST", "/jobs/downloads", map[string]any{"url": "https://x.example/v", "destination": "Nope"}); r.status != 404 || r.code() != "destination_not_found" {
 		t.Fatalf("admin + unknown destination: %d %s", r.status, r.raw)
 	}
 	r = bob.do("POST", "/jobs/downloads", map[string]any{"url": "javascript:alert(1)", "options": map[string]any{"quality": "4k"}})

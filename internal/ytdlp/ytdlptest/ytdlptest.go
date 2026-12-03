@@ -9,6 +9,7 @@
 //	/fail        an ERROR line that mentions the staging folder, exit 1
 //	/unsupported "Unsupported URL", exit 1
 //	/slow?pid=F  starts a child process, writes its PID to F, runs until killed
+//	/wait?file=F waits until F exists, then saves one file
 //	/fetch?url=U fetches U through --proxy with curl (SSRF tests)
 package ytdlptest
 
@@ -86,6 +87,18 @@ case "$path" in
 	sleep 300 &
 	echo $! > "${query#pid=}"
 	wait
+	;;
+*/wait)
+	echo "VDLP-P downloading 10 1000 NA NA NA NA NA"
+	f="${query#file=}"
+	i=0
+	while [ ! -e "$f" ]; do
+		sleep 0.05
+		i=$((i + 1))
+		if [ $i -gt 400 ]; then echo "ERROR: fake yt-dlp: waited too long" >&2; exit 1; fi
+	done
+	printf 'waited' > "$home/Waited.mp4"
+	printf '{"id":"w","title":"Waited"}\n' >> "$info"
 	;;
 */fetch)
 	if ! curl -sS -f -o /dev/null -x "$proxy" "${query#url=}" 2>/dev/null; then

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/PeterKelemen2/VortexDL/internal/auth"
@@ -16,6 +17,7 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/events"
 	"github.com/PeterKelemen2/VortexDL/internal/httpapi"
 	"github.com/PeterKelemen2/VortexDL/internal/jobs"
+	"github.com/PeterKelemen2/VortexDL/internal/library"
 	"github.com/PeterKelemen2/VortexDL/internal/mail"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
@@ -31,6 +33,8 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err := cfg.Bootstrap.Validate(); err != nil {
 		return err
 	}
+
+	setUmask(cfg.Downloads.Umask)
 
 	st, err := store.Open(ctx, cfg.DatabasePath)
 	if err != nil {
@@ -189,13 +193,18 @@ func startJobs(ctx context.Context, st *store.Store, cfg config.Downloads, hub *
 	if cfg.AllowPrivateTargets {
 		log.Warn("ALLOW_PRIVATE_DOWNLOAD_TARGETS=true: downloads may reach this server and the local network")
 	}
+	lib, err := openLibrary(cfg, log)
+	if err != nil {
+		proxy.Close()
+		return nil, nil, err
+	}
 	locator := &ytdlp.StaticLocator{Path: cfg.YtdlpPath}
 	if bin, err := locator.Locate(ctx); err != nil {
 		log.Warn("yt-dlp not found: downloads will fail until it is installed", "err", err)
 	} else {
 		log.Info("yt-dlp found", "path", bin.Path, "version", bin.Version)
 	}
-	svc := jobs.New(st, cfg, hub, locator, proxy, log)
+	svc := jobs.New(st, cfg, hub, locator, proxy, lib, log)
 	if err := svc.Start(ctx); err != nil {
 		proxy.Close()
 		return nil, nil, err
@@ -207,6 +216,27 @@ func startJobs(ctx context.Context, st *store.Store, cfg config.Downloads, hub *
 		_ = svc.Stop(ctx) // a no-op after a normal shutdown
 		proxy.Close()
 	}, nil
+}
+
+// openLibrary checks the host destinations. Destinations set in
+// DESTINATIONS must all be usable, or the server doesn't start. The default
+// (Downloads=/downloads) is used only if that folder exists.
+func openLibrary(cfg config.Downloads, log *slog.Logger) (*library.Library, error) {
+	dests := cfg.Destinations
+	if !cfg.DestinationsSet {
+		if fi, err := os.Stat(dests[0].Path); err != nil || !fi.IsDir() {
+			log.Info("no host destinations: DESTINATIONS is not set and " + dests[0].Path + " doesn't exist; admins can only download to their device")
+			return nil, nil
+		}
+	}
+	lib := library.New(dests, cfg.BrowseMaxEntries, cfg.FilenameMode == config.FilenameWindows)
+	if err := lib.Check(); err != nil {
+		return nil, fmt.Errorf("host destinations: %w (mount the folders and make them writable for this user, uid %d)", err, os.Getuid())
+	}
+	for _, d := range dests {
+		log.Info("host destination ready", "name", d.Name, "path", d.Path)
+	}
+	return lib, nil
 }
 
 // janitor runs hourly housekeeping: deleting expired sessions and dropping

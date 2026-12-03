@@ -238,3 +238,32 @@ func TestParseSize(t *testing.T) {
 		}
 	}
 }
+
+func TestDestinationSettings(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.Downloads
+	if d.DestinationsSet || len(d.Destinations) != 1 || d.Destinations[0] != (Destination{"Downloads", "/downloads"}) ||
+		d.BrowseMaxEntries != 1000 || !d.AllowCreateFolders || d.Umask != 0o002 {
+		t.Fatalf("defaults: %+v", d)
+	}
+	c, err = Load(env(map[string]string{
+		"DESTINATIONS": "Videos=/media/videos,Music=/media/music", "BROWSE_MAX_ENTRIES": "50",
+		"ALLOW_CREATE_FOLDERS": "false", "UMASK": "022",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = c.Downloads
+	if !d.DestinationsSet || len(d.Destinations) != 2 || d.Destinations[1].Name != "Music" || d.BrowseMaxEntries != 50 ||
+		d.AllowCreateFolders || d.Umask != 0o022 {
+		t.Fatalf("parsed: %+v", d)
+	}
+	for _, bad := range []map[string]string{{"DESTINATIONS": "device=/x"}, {"UMASK": "9"}, {"UMASK": "1777"}, {"BROWSE_MAX_ENTRIES": "0"}} {
+		if _, err := Load(env(bad)); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+}

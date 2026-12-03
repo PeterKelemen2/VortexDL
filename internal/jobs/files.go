@@ -34,8 +34,20 @@ func (s *Service) deviceJobDir(userID, jobID int64) string {
 	return filepath.Join(s.cfg.DeviceDir, strconv.FormatInt(userID, 10), strconv.FormatInt(jobID, 10))
 }
 
-func (s *Service) removeStaging(jobID int64) {
-	dir := s.stagingDir(jobID)
+// stagingFor returns a job's staging folder: in the device area, or inside
+// its host destination (same filesystem, so the final move is a rename).
+func (s *Service) stagingFor(j store.Job) (string, error) {
+	if j.Destination == store.DestinationDevice {
+		return s.stagingDir(j.ID), nil
+	}
+	return s.lib.StagingPath(j.Destination, j.ID)
+}
+
+func (s *Service) removeStaging(j store.Job) {
+	dir, err := s.stagingFor(j)
+	if err != nil {
+		return
+	}
 	if err := os.RemoveAll(dir); err != nil {
 		s.log.Warn("remove staging folder", "path", dir, "err", err)
 	}
@@ -50,8 +62,10 @@ func (s *Service) removeDeviceFiles(userID, jobID int64) {
 	_ = os.Remove(filepath.Dir(dir)) // the user's folder, if now empty
 }
 
-// cleanStaging removes staging folders that no running job owns.
+// cleanStaging removes staging folders that no running job owns, in the
+// device area and in every destination.
 func (s *Service) cleanStaging() {
+	s.lib.CleanStaging(s.isActive)
 	entries, err := os.ReadDir(s.stagingRoot())
 	if err != nil {
 		return
@@ -141,9 +155,10 @@ type File struct {
 	Size      int64
 }
 
-// checkFiles loads a job and checks that its files can be served.
-func (s *Service) checkFiles(ctx context.Context, userID, id int64) (store.Job, []store.JobFile, error) {
-	j, err := store.GetUserJob(ctx, s.st.R, id, userID)
+// checkFiles loads a job and checks that its files can be served. Files in
+// a host destination are served only to a current admin.
+func (s *Service) checkFiles(ctx context.Context, req Requester, id int64) (store.Job, []store.JobFile, error) {
+	j, err := store.GetUserJob(ctx, s.st.R, id, req.UserID)
 	if err != nil {
 		return store.Job{}, nil, notFound(err)
 	}
@@ -154,8 +169,8 @@ func (s *Service) checkFiles(ctx context.Context, userID, id int64) (store.Job, 
 	if err != nil {
 		return store.Job{}, nil, err
 	}
-	if j.Destination != store.DestinationDevice {
-		return store.Job{}, nil, ErrFileMissing // host destinations: phase 4
+	if j.Destination != store.DestinationDevice && !req.Admin {
+		return store.Job{}, nil, ErrDestinationForbidden
 	}
 	if len(files[j.ID]) == 0 {
 		return store.Job{}, nil, ErrFileMissing // Python-era jobs have no file list
@@ -166,9 +181,17 @@ func (s *Service) checkFiles(ctx context.Context, userID, id int64) (store.Job, 
 	return j, files[j.ID], nil
 }
 
-// openRoot opens a device job's folder. Every file is opened through it, so
-// a stored path can't reach outside the folder, not even through a symlink.
+// openRoot opens the folder a job's file paths are relative to: the device
+// job's folder, or the destination root. Every file is opened through it,
+// so a stored path can't reach outside, not even through a symlink.
 func (s *Service) openRoot(j store.Job) (*os.Root, error) {
+	if j.Destination != store.DestinationDevice {
+		root, err := s.lib.OpenRoot(j.Destination)
+		if err != nil {
+			return nil, ErrFileMissing // destination removed from DESTINATIONS, or unmounted
+		}
+		return root, nil
+	}
 	root, err := os.OpenRoot(s.deviceJobDir(j.UserID, j.ID))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrFileMissing
@@ -193,8 +216,8 @@ func openIn(root *os.Root, f store.JobFile) (File, error) {
 }
 
 // OpenFile opens file number index of the user's finished job.
-func (s *Service) OpenFile(ctx context.Context, userID, id int64, index int) (File, error) {
-	j, files, err := s.checkFiles(ctx, userID, id)
+func (s *Service) OpenFile(ctx context.Context, req Requester, id int64, index int) (File, error) {
+	j, files, err := s.checkFiles(ctx, req, id)
 	if err != nil {
 		return File{}, err
 	}
@@ -211,8 +234,8 @@ func (s *Service) OpenFile(ctx context.Context, userID, id int64, index int) (Fi
 
 // Archive checks that a job's files can be served and returns the zip's
 // file name and a function that streams the zip to w.
-func (s *Service) Archive(ctx context.Context, userID, id int64) (string, func(w io.Writer) error, error) {
-	j, files, err := s.checkFiles(ctx, userID, id)
+func (s *Service) Archive(ctx context.Context, req Requester, id int64) (string, func(w io.Writer) error, error) {
+	j, files, err := s.checkFiles(ctx, req, id)
 	if err != nil {
 		return "", nil, err
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/egress"
 	"github.com/PeterKelemen2/VortexDL/internal/events"
 	"github.com/PeterKelemen2/VortexDL/internal/jobs"
+	"github.com/PeterKelemen2/VortexDL/internal/library"
 	"github.com/PeterKelemen2/VortexDL/internal/mail"
 	"github.com/PeterKelemen2/VortexDL/internal/password"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
@@ -112,7 +113,8 @@ func newStack(t *testing.T, o stackOpts) *stack {
 		s.cfg = config.Downloads{
 			DeviceDir: filepath.Join(dir, "device"), Retention: time.Hour, Quota: 1 << 30, MaxFileSize: 1 << 30,
 			Workers: 2, PlaylistMaxItems: 10, CacheDir: filepath.Join(dir, "cache"), YtdlpPath: ytdlptest.Binary(t),
-			FilenameMode: config.FilenameDefault,
+			FilenameMode: config.FilenameDefault, AllowCreateFolders: true, BrowseMaxEntries: 100,
+			Destinations: []config.Destination{{Name: "Videos", Path: filepath.Join(dir, "videos")}},
 		}
 		if o.downloads != nil {
 			o.downloads(&s.cfg)
@@ -122,7 +124,16 @@ func newStack(t *testing.T, o stackOpts) *stack {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { proxy.Close() })
-		jobSvc = jobs.New(st, s.cfg, hub, &ytdlp.StaticLocator{Path: s.cfg.YtdlpPath}, proxy, log)
+		for _, d := range s.cfg.Destinations {
+			if err := os.MkdirAll(d.Path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lib := library.New(s.cfg.Destinations, s.cfg.BrowseMaxEntries, false)
+		if err := lib.Check(); err != nil {
+			t.Fatal(err)
+		}
+		jobSvc = jobs.New(st, s.cfg, hub, &ytdlp.StaticLocator{Path: s.cfg.YtdlpPath}, proxy, lib, log)
 		if err := jobSvc.Start(ctx); err != nil {
 			t.Fatal(err)
 		}

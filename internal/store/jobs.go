@@ -39,6 +39,8 @@ type Job struct {
 	FinishedAt     sql.Null[Time]
 	FilesExpireAt  sql.Null[Time]
 	FilesDeletedAt sql.Null[Time]
+	// Stage is "moving" while files move into a host destination, else NULL.
+	Stage sql.NullString
 }
 
 // Terminal reports whether the job has stopped for good.
@@ -57,12 +59,12 @@ type JobFile struct {
 }
 
 const jobCols = `id, user_id, status, payload, result, error, error_code, progress, destination,
-	subfolder, ytdlp_version, created_at, started_at, finished_at, files_expire_at, files_deleted_at`
+	subfolder, ytdlp_version, created_at, started_at, finished_at, files_expire_at, files_deleted_at, stage`
 
 func jobDest(j *Job) []any {
 	return []any{&j.ID, &j.UserID, &j.Status, &j.Payload, &j.Result, &j.Error, &j.ErrorCode, &j.Progress,
 		&j.Destination, &j.Subfolder, &j.YtdlpVersion, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
-		&j.FilesExpireAt, &j.FilesDeletedAt}
+		&j.FilesExpireAt, &j.FilesDeletedAt, &j.Stage}
 }
 
 func scanJobs(rows *sql.Rows) ([]Job, error) {
@@ -171,7 +173,7 @@ func JobFiles(ctx context.Context, q Querier, jobIDs ...int64) (map[int64][]JobF
 // ErrNotFound when the queue is empty.
 func ClaimJob(ctx context.Context, q Querier, now Time) (Job, error) {
 	var j Job
-	err := q.QueryRowContext(ctx, `UPDATE jobs SET status = 'running', started_at = ?, progress = 0
+	err := q.QueryRowContext(ctx, `UPDATE jobs SET status = 'running', started_at = ?, progress = 0, stage = NULL
 		WHERE id = (SELECT id FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1)
 		RETURNING `+jobCols, now).Scan(jobDest(&j)...)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -183,7 +185,7 @@ func ClaimJob(ctx context.Context, q Querier, now Time) (Job, error) {
 // RequeueRunningJobs puts every running job back in the queue. It runs at
 // startup, when no worker can own a running job.
 func RequeueRunningJobs(ctx context.Context, q Querier) (int64, error) {
-	res, err := q.ExecContext(ctx, `UPDATE jobs SET status = 'queued', started_at = NULL, progress = 0 WHERE status = 'running'`)
+	res, err := q.ExecContext(ctx, `UPDATE jobs SET status = 'queued', started_at = NULL, progress = 0, stage = NULL WHERE status = 'running'`)
 	if err != nil {
 		return 0, err
 	}
@@ -192,7 +194,7 @@ func RequeueRunningJobs(ctx context.Context, q Querier) (int64, error) {
 
 // RequeueJob puts one running job back in the queue (used at shutdown).
 func RequeueJob(ctx context.Context, q Querier, id int64) error {
-	return execOne(ctx, q, `UPDATE jobs SET status = 'queued', started_at = NULL, progress = 0
+	return execOne(ctx, q, `UPDATE jobs SET status = 'queued', started_at = NULL, progress = 0, stage = NULL
 		WHERE id = ? AND status = 'running'`, id)
 }
 
@@ -214,7 +216,7 @@ type JobOutcome struct {
 // ErrNotFound if the job is no longer running (canceled meanwhile), so a
 // cancel is never overwritten.
 func FinishJob(ctx context.Context, q Querier, id int64, o JobOutcome) error {
-	if err := execOne(ctx, q, `UPDATE jobs SET status = 'finished', progress = 100, result = ?,
+	if err := execOne(ctx, q, `UPDATE jobs SET status = 'finished', progress = 100, result = ?, stage = NULL,
 		error = NULL, error_code = NULL, finished_at = ?, files_expire_at = ?, files_deleted_at = NULL
 		WHERE id = ? AND status = 'running'`, nullString(o.Result), o.Now, o.FilesExpireAt, id); err != nil {
 		return err
@@ -231,7 +233,7 @@ func FinishJob(ctx context.Context, q Querier, id int64, o JobOutcome) error {
 // FailJob marks a running job failed. Like FinishJob, it returns
 // ErrNotFound if the job is no longer running.
 func FailJob(ctx context.Context, q Querier, id int64, code, message, result string, now Time) error {
-	return execOne(ctx, q, `UPDATE jobs SET status = 'failed', error_code = ?, error = ?,
+	return execOne(ctx, q, `UPDATE jobs SET status = 'failed', stage = NULL, error_code = ?, error = ?,
 		result = coalesce(?, result), finished_at = ?
 		WHERE id = ? AND status = 'running'`, code, message, nullString(result), now, id)
 }
@@ -247,8 +249,24 @@ func CancelJob(ctx context.Context, q Querier, id, userID int64, now Time) (prev
 	if j.Terminal() {
 		return j.Status, ErrJobTerminal
 	}
-	err = execOne(ctx, q, `UPDATE jobs SET status = 'canceled', finished_at = ? WHERE id = ? AND status IN ('queued', 'running')`, now, id)
+	if j.Stage.String == StageMoving {
+		return j.Status, ErrJobMoving
+	}
+	err = execOne(ctx, q, `UPDATE jobs SET status = 'canceled', finished_at = ?
+		WHERE id = ? AND status IN ('queued', 'running') AND stage IS NULL`, now, id)
 	return j.Status, err
+}
+
+// StageMoving is the stored stage while files move into a destination.
+const StageMoving = "moving"
+
+// ErrJobMoving is returned when a job is moving files and can't be canceled.
+var ErrJobMoving = errors.New("job is moving its files")
+
+// MarkJobMoving records that a running job starts moving files into a
+// destination. It returns ErrNotFound if the job was canceled meanwhile.
+func MarkJobMoving(ctx context.Context, q Querier, id int64) error {
+	return execOne(ctx, q, `UPDATE jobs SET stage = 'moving' WHERE id = ? AND status = 'running'`, id)
 }
 
 // ErrJobTerminal is returned when a job has already stopped.
@@ -259,7 +277,7 @@ var ErrJobActive = errors.New("job still active")
 
 // RequeueFinishedJob resets a failed or canceled job to queued.
 func RequeueFinishedJob(ctx context.Context, q Querier, id int64, now Time) error {
-	return execOne(ctx, q, `UPDATE jobs SET status = 'queued', progress = 0, result = NULL, error = NULL,
+	return execOne(ctx, q, `UPDATE jobs SET status = 'queued', stage = NULL, progress = 0, result = NULL, error = NULL,
 		error_code = NULL, ytdlp_version = NULL, started_at = NULL, finished_at = NULL, created_at = ?,
 		files_expire_at = NULL, files_deleted_at = NULL
 		WHERE id = ? AND status IN ('failed', 'canceled')`, now, id)
