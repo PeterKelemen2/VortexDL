@@ -17,7 +17,7 @@ info:
     - **Password confirmation** fields (`password_confirm`, `new_password_confirm`) are gone. Comparing the two inputs is the frontend's job.
 
     ## Authentication
-    - The **only** credential is the session cookie that `POST /auth/login`, `POST /auth/login/mfa` and the first-user `POST /auth/register` set.
+    - The **only** credential is the session cookie that `POST /auth/login` and the first-user `POST /auth/register` set.
     - Its name depends on the connection:
       - `__Host-vdl_session` (with `Secure`) over HTTPS, either direct or through a trusted proxy;
       - `vdl_session` over plain HTTP.
@@ -66,7 +66,7 @@ tags:
   - name: auth
     description: Login, logout, account flows
   - name: account
-    description: The signed-in user's own profile, password, sessions and 2FA
+    description: The signed-in user's own profile, password and sessions
   - name: avatars
   - name: jobs
   - name: events
@@ -166,10 +166,9 @@ paths:
     post:
       tags: [auth]
       operationId: login
-      summary: Password step of login
+      summary: Log in with username and password
       description: |
-        - Without 2FA: returns `status: ok` and sets the session cookie.
-        - With 2FA: returns `status: mfa_required` and a `challenge_id` for `POST /auth/login/mfa`, and **doesn't** set a cookie. The challenge lasts 5 minutes and allows 5 attempts.
+        Sets the session cookie and returns the user.
 
         The device name for the sessions list is taken from the `User-Agent` header. The client doesn't send it.
 
@@ -182,10 +181,10 @@ paths:
             schema: { $ref: "#/components/schemas/LoginRequest" }
       responses:
         "200":
-          description: Logged in, or second factor required
+          description: Logged in
           headers:
             Set-Cookie:
-              description: Session cookie, sent only when `status` is `ok`
+              description: Session cookie
               schema: { type: string }
           content:
             application/json:
@@ -197,41 +196,6 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
           description: "`email_not_verified`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-
-  /auth/login/mfa:
-    post:
-      tags: [auth]
-      operationId: loginMfa
-      summary: Second-factor step of login
-      description: |
-        `code` is either a 6-digit TOTP code or an unused backup code. A TOTP code can be used only once, because the server stores the last accepted time step. A backup code is marked used.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/MfaRequest" }
-      responses:
-        "200":
-          description: Logged in
-          headers:
-            Set-Cookie:
-              description: Session cookie
-              schema: { type: string }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/LoginOk" }
-        "401":
-          description: "`invalid_code`. The response says how many attempts remain."
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "410":
-          description: "`challenge_expired` (expired, used up, or unknown). The client restarts the login."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -436,139 +400,6 @@ paths:
         "204": { description: Revoked }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/NotFound" }
-
-  /auth/2fa:
-    get:
-      tags: [account]
-      operationId: getTwoFactorStatus
-      summary: Own 2FA state
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/TwoFactorStatus" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-
-  /auth/2fa/setup:
-    post:
-      tags: [account]
-      operationId: startTwoFactorSetup
-      summary: Start enrolment and get a new secret
-      description: |
-        Requires the password. Creates a **pending** secret that does nothing until `POST /auth/2fa/enable` confirms it. Calling this again replaces any pending secret.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/PasswordConfirmRequest" }
-      responses:
-        "200":
-          description: Pending secret
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/TwoFactorSetup" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: "`wrong_password`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "409":
-          description: "`totp_already_enabled`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-
-  /auth/2fa/enable:
-    post:
-      tags: [account]
-      operationId: enableTwoFactor
-      summary: Confirm the pending secret with a code and turn 2FA on
-      description: Returns the backup codes. **This is the only time they are shown.** The session gets a new token.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/CodeRequest" }
-      responses:
-        "200":
-          description: 2FA enabled
-          headers:
-            Set-Cookie:
-              description: Rotated session cookie
-              schema: { type: string }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/BackupCodes" }
-        "400":
-          description: "`no_pending_setup` or `invalid_code`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-
-  /auth/2fa/disable:
-    post:
-      tags: [account]
-      operationId: disableTwoFactor
-      summary: Turn 2FA off
-      description: Requires the password **and** a current TOTP code or a backup code. The session gets a new token.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/PasswordAndCodeRequest" }
-      responses:
-        "204":
-          description: 2FA disabled
-          headers:
-            Set-Cookie:
-              description: Rotated session cookie
-              schema: { type: string }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: "`wrong_password` or `invalid_code`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "409":
-          description: "`totp_not_enabled`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-
-  /auth/2fa/backup-codes:
-    post:
-      tags: [account]
-      operationId: regenerateBackupCodes
-      summary: Replace all backup codes
-      description: Requires the password and a current TOTP code. All old backup codes stop working.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/PasswordAndCodeRequest" }
-      responses:
-        "200":
-          description: New codes, shown once
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/BackupCodes" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: "`wrong_password` or `invalid_code`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "409":
-          description: "`totp_not_enabled`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "429": { $ref: "#/components/responses/RateLimited" }
 
   # ------------------------------------------------------------- avatars
   /auth/me/avatars:
@@ -1213,31 +1044,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
-  /admin/users/{user_id}/reset-2fa:
-    parameters:
-      - $ref: "#/components/parameters/UserId"
-    post:
-      tags: [admin]
-      operationId: adminResetUserTwoFactor
-      summary: Turn off a user's 2FA (lost authenticator)
-      description: Revokes all of the user's sessions.
-      x-required-role: admin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ConfirmUsernameRequest" }
-      responses:
-        "204": { description: 2FA removed }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "422":
-          description: "`confirmation_mismatch`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-
   /admin/users/{user_id}/sessions:
     parameters:
       - $ref: "#/components/parameters/UserId"
@@ -1596,12 +1402,6 @@ components:
       maxLength: 64
       pattern: "^[A-Za-z0-9 _-]+$"
       description: Name from `DESTINATIONS`. `device` is reserved and can't be a destination name.
-    TotpOrBackupCode:
-      type: string
-      minLength: 6
-      maxLength: 32
-      description: A 6-digit TOTP code, or a backup code in the form `xxxx-xxxx-xxxx-xxxx`.
-
     # --------------------------------------------------------------- shared
     Error:
       type: object
@@ -1622,10 +1422,6 @@ components:
               type: object
               description: Only for `validation_failed`. Maps a field name (dotted for nested fields) to a message.
               additionalProperties: { type: string }
-            attempts_remaining:
-              type: integer
-              minimum: 0
-              description: Only for `invalid_code` on `POST /auth/login/mfa`.
     PageMeta:
       type: object
       required: [total, page, page_size]
@@ -1690,38 +1486,11 @@ components:
         username: { type: string, minLength: 1, maxLength: 255 }
         password: { type: string, minLength: 1, maxLength: 128 }
     LoginResponse:
-      oneOf:
-        - $ref: "#/components/schemas/LoginOk"
-        - $ref: "#/components/schemas/LoginMfaRequired"
-      discriminator:
-        propertyName: status
-        mapping:
-          ok: "#/components/schemas/LoginOk"
-          mfa_required: "#/components/schemas/LoginMfaRequired"
-    LoginOk:
       type: object
-      required: [status, user]
+      required: [user]
       additionalProperties: false
       properties:
-        status: { type: string, const: ok }
         user: { $ref: "#/components/schemas/Me" }
-    LoginMfaRequired:
-      type: object
-      required: [status, challenge_id, expires_at]
-      additionalProperties: false
-      properties:
-        status: { type: string, const: mfa_required }
-        challenge_id:
-          type: string
-          description: Opaque, single-use, bound to the user.
-        expires_at: { $ref: "#/components/schemas/Timestamp" }
-    MfaRequest:
-      type: object
-      required: [challenge_id, code]
-      additionalProperties: false
-      properties:
-        challenge_id: { type: string, minLength: 1, maxLength: 128 }
-        code: { $ref: "#/components/schemas/TotpOrBackupCode" }
     EmailRequest:
       type: object
       required: [email]
@@ -1745,7 +1514,7 @@ components:
     # -------------------------------------------------------------- account
     Me:
       type: object
-      required: [id, username, email, email_verified, role, totp_enabled, profile_image, created_at, updated_at]
+      required: [id, username, email, email_verified, role, profile_image, created_at, updated_at]
       additionalProperties: false
       properties:
         id: { type: integer }
@@ -1756,7 +1525,6 @@ components:
             - type: "null"
         email_verified: { type: boolean }
         role: { $ref: "#/components/schemas/Role" }
-        totp_enabled: { type: boolean }
         profile_image:
           oneOf:
             - $ref: "#/components/schemas/ProfileImage"
@@ -1806,57 +1574,6 @@ components:
           $ref: "#/components/schemas/Timestamp"
           description: The earlier of the idle timeout and the absolute lifetime.
         current: { type: boolean }
-    TwoFactorStatus:
-      type: object
-      required: [enabled, backup_codes_remaining]
-      additionalProperties: false
-      properties:
-        enabled: { type: boolean }
-        backup_codes_remaining: { type: integer, minimum: 0 }
-    PasswordConfirmRequest:
-      type: object
-      required: [password]
-      additionalProperties: false
-      properties:
-        password: { type: string, minLength: 1, maxLength: 128 }
-    TwoFactorSetup:
-      type: object
-      required: [secret, otpauth_uri, qr_code]
-      additionalProperties: false
-      properties:
-        secret:
-          type: string
-          description: Base32, for typing into an authenticator by hand.
-        otpauth_uri: { type: string }
-        qr_code:
-          type: string
-          description: "`data:image/png;base64,…`"
-    CodeRequest:
-      type: object
-      required: [code]
-      additionalProperties: false
-      properties:
-        code:
-          type: string
-          pattern: "^[0-9]{6}$"
-    PasswordAndCodeRequest:
-      type: object
-      required: [password, code]
-      additionalProperties: false
-      properties:
-        password: { type: string, minLength: 1, maxLength: 128 }
-        code: { $ref: "#/components/schemas/TotpOrBackupCode" }
-    BackupCodes:
-      type: object
-      required: [backup_codes]
-      additionalProperties: false
-      properties:
-        backup_codes:
-          type: array
-          minItems: 10
-          maxItems: 10
-          items: { type: string }
-
     # -------------------------------------------------------------- avatars
     AvatarVariant:
       type: string
@@ -2128,7 +1845,7 @@ components:
     # ------------------------------------------------------------ admin
     AdminUser:
       type: object
-      required: [id, username, email, email_verified, role, totp_enabled, avatar_url, active_sessions, last_seen_at, created_at, updated_at]
+      required: [id, username, email, email_verified, role, avatar_url, active_sessions, last_seen_at, created_at, updated_at]
       additionalProperties: false
       properties:
         id: { type: integer }
@@ -2139,7 +1856,6 @@ components:
             - type: "null"
         email_verified: { type: boolean }
         role: { $ref: "#/components/schemas/Role" }
-        totp_enabled: { type: boolean }
         avatar_url:
           type: [string, "null"]
           description: The `avatar` variant of the active image.
@@ -2197,12 +1913,6 @@ components:
             - $ref: "#/components/schemas/Email"
             - type: "null"
         role: { $ref: "#/components/schemas/Role" }
-    ConfirmUsernameRequest:
-      type: object
-      required: [confirm_username]
-      additionalProperties: false
-      properties:
-        confirm_username: { $ref: "#/components/schemas/Username" }
     AdminSetPasswordRequest:
       type: object
       required: [confirm_username]
@@ -2230,15 +1940,11 @@ components:
         - user.password_reset
         - user.email_changed
         - user.email_verified
-        - user.2fa_enabled
-        - user.2fa_disabled
-        - user.backup_codes_regenerated
         - user.sessions_revoked
         - admin.user_created
         - admin.user_updated
         - admin.user_role_changed
         - admin.user_password_set
-        - admin.user_2fa_reset
         - admin.user_sessions_revoked
         - admin.user_deleted
         - destination.folder_created

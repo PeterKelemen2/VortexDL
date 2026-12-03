@@ -51,6 +51,7 @@ I confirmed each item below in the code. These problems are the reasons for the 
 > **Scope changes:**
 > - The rewrite drops **remote machines** (SSH/SFTP delivery). Downloads go into folders on the host, mounted into the container (§3.6). Because of that, S2, S10 and P6 no longer apply. They stay in the tables below to record why the feature's code goes away.
 > - The rewrite also drops **API keys**. The browser session is the only way to sign in (§3.4).
+> - The rewrite also drops **2FA** (TOTP and backup codes). S6 and S7 no longer apply. With no TOTP secrets left to protect, the plan has no encryption-at-rest key either.
 
 ### 2.1 Security
 
@@ -113,17 +114,15 @@ I confirmed each item below in the code. These problems are the reasons for the 
 |---|---|---|
 | HTTP | `net/http` stdlib (Go ≥1.25) | Method and path patterns, `CrossOriginProtection`. No framework needed. |
 | DB driver | `modernc.org/sqlite` | Pure Go and CGO-free, so the binary builds simply. |
-| Queries | `sqlc` | Type-safe generated code from plain SQL. No ORM, and no surprise lazy loads. |
+| Queries | Hand-written `database/sql` in `internal/store` | Plain SQL, no ORM and no code generator. The app needs a few dozen queries, so a generator costs more than it saves. Each query helper takes a `Querier`, so it runs inside or outside a transaction. |
 | Migrations | `pressly/goose` (embedded) | Runs from the binary (`vortexdl migrate`). |
 | Passwords | `golang.org/x/crypto/argon2` (argon2id) + legacy bcrypt verifier | Existing users can still log in (see §6). |
-| TOTP | `pquerna/otp` | |
-| Secrets at rest | AES-256-GCM (stdlib) with a key ID prefix | Used for TOTP secrets. Supports key rotation. |
 | Release signature check | `ProtonMail/go-crypto/openpgp` | Checks the yt-dlp `SHA2-256SUMS.sig` against yt-dlp's signing key, which is embedded in the binary. |
 | Filesystem confinement | `os.Root` (stdlib) | Every read and write in a destination folder is confined to that folder, including through symlinks. |
 | Images | stdlib `image/*` + `x/image/webp` (decode) + `x/image/draw` | `image.DecodeConfig` checks dimensions **before** decoding. |
 | Email | `wneessen/go-mail` + `html/template` | Auto-escaped templates. |
 | Rate limiting | `x/time/rate`, keyed buckets with TTL eviction | |
-| CLI | `spf13/cobra` (or stdlib `flag` subcommands) | |
+| CLI | stdlib `flag`, one `FlagSet` per subcommand | About ten commands don't need a framework. |
 | Password prompt | `golang.org/x/term` | No-echo prompt in `docker exec -it`. |
 
 ### 3.3 Package layout
@@ -131,8 +130,11 @@ I confirmed each item below in the code. These problems are the reasons for the 
 ```
 cmd/vortexdl/            main.go: serve | migrate | user … | healthcheck | version
 internal/config/         env parsing, *_FILE secret support, fail-fast validation
-internal/store/          sqlite open (separate writer/reader pools), pragmas, goose migrations, sqlc output
-internal/auth/           passwords, sessions, totp, mfa challenge, middleware, throttling
+internal/store/          sqlite open (separate writer/reader pools), pragmas, goose migrations, query helpers
+internal/auth/           sessions, login, middleware, throttling (phase 2)
+internal/password/       argon2id + legacy bcrypt verification, policy, generation
+internal/users/          account rules shared by CLI and API (create, set password/role, last-admin rule)
+internal/cli/            the vortexdl command line
 internal/jobs/           queue (DB-claimed), worker pool, cancellation, staging janitor
 internal/jobs/events/    per-user pub/sub hub for SSE
 internal/ytdlp/          subprocess runner, arg builder, progress parser
@@ -158,19 +160,13 @@ web/                     //go:embed dist (built SPA)
   - Otherwise the cookie is `vdl_session` without `Secure`.
   - `true` and `false` force one behaviour.
 - Idle timeout 7 days (sliding) and absolute lifetime 30 days, both configurable. `last_seen_at` is written at most once every 5 minutes, so reads don't cause writes.
-- A new token is issued on login and on 2FA changes. Every session is revoked on password change or reset, role change and admin action.
+- A new token is issued on login and on password change. Every session is revoked on password reset, role change and admin action.
 - **CSRF:** `http.CrossOriginProtection` (based on `Sec-Fetch-Site`/`Origin`) wraps the mux, together with `SameSite=Lax`. The `csrf_token` cookie and header go away.
 - **SSE:** a same-origin `EventSource` sends the cookie automatically. No token in the URL (fixes S3).
 
 **No API keys (decided).** The session cookie is the **only** credential. No endpoint accepts `Authorization` or `X-API-Key` headers, so there is a single authentication path to secure and test. Scripted use goes through the CLI on the server instead (§4). If automation is ever needed, scoped keys can come back as a separate feature.
 
-**Login with 2FA, in two steps**
-1. `POST /auth/login {username, password}` returns `200 {session}`, or `200 {mfa_required: true, challenge_id}` when the account has 2FA. The challenge is stored server-side, is bound to the user, lasts 5 minutes and allows 5 attempts.
-2. `POST /auth/login/mfa {challenge_id, code}` returns the session.
-- The TOTP replay guard stores `totp_last_step` and rejects any step ≤ last.
-- Backup codes go in their own table as SHA-256 hashes with `used_at`. They have 64 bits of entropy, so a slow hash isn't needed (fixes S7).
-- Turning 2FA off or regenerating backup codes needs a **current TOTP code** and the password.
-- TOTP secrets are encrypted at rest with AES-GCM.
+**No 2FA (decided).** Login is one step: `POST /auth/login {username, password}` sets the session cookie. For a home server on a LAN, a strong password, throttling and the session controls are enough. Accounts that had 2FA in the Python app log in with their password alone after cutover.
 
 **Throttling**
 - Per-IP token bucket on the unauthenticated endpoints.
@@ -394,7 +390,6 @@ vortexdl user create        --username NAME --email EMAIL [--role admin|user]
 vortexdl user set-password  --username NAME [--password-stdin | --generate]
                             [--keep-sessions]                     # default: revoke all sessions
 vortexdl user set-role      --username NAME --role admin|user
-vortexdl user reset-2fa     --username NAME                       # recovery for lost authenticator
 vortexdl user revoke-sessions --username NAME
 vortexdl user list          [--json]
 vortexdl ytdlp status                                             # active / installed / latest / auto-update mode
@@ -425,7 +420,20 @@ Details:
 - The CLI runs the same password-policy check as the API. `--force` bypasses it, with an audit entry.
 - Every CLI action writes an audit row with actor `cli`.
 - `set-role` follows the last-admin rule, and `--force` overrides it for recovery.
-- Exit codes: 0 means OK, 2 means user not found, 3 means policy rejected, 4 means DB busy or locked after the timeout.
+- Exit codes:
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | OK |
+  | 1 | Any other error |
+  | 2 | User not found |
+  | 3 | Password breaks the policy |
+  | 4 | Database locked by another process past the 5 s timeout |
+  | 5 | Refused by a safety rule (last admin) |
+  | 64 | Wrong arguments |
+- **The user commands refuse an unmigrated database.** They tell you to run `vortexdl migrate`. In Docker this never comes up, because `serve` migrates on start.
+- `--generate` prints **only** the password on stdout; messages go to stderr. So `PW=$(docker exec … --generate)` captures just the password.
+- The interactive prompt checks the policy after the first entry, so a rejected password doesn't have to be typed twice.
 
 ---
 
@@ -438,7 +446,8 @@ The paths stay close to the current ones, so the frontend changes stay small. Th
 | — | `GET /auth/setup` → `{needs_setup}` | first-user setup page |
 | `POST /auth/register` (always open) | same; opens only for the first user unless `REGISTRATION_MODE=open` | first user becomes admin |
 | — | `POST /admin/users` | admins add accounts |
-| `POST /auth/login` returns a JWT and sets the refresh/csrf cookies | `POST /auth/login` (+ `POST /auth/login/mfa`) sets the session cookie | 2-step MFA, no JWT |
+| `POST /auth/login` returns a JWT and sets the refresh/csrf cookies | `POST /auth/login` sets the session cookie | no JWT |
+| `/auth/2fa/*` | **removed** | no 2FA |
 | `POST /auth/refresh` | **removed** | cookie session |
 | `POST /auth/logout` | same | |
 | `GET /jobs/stream?token=` | `GET /events` (cookie) | no token in URL; also carries the yt-dlp admin events |
@@ -456,7 +465,7 @@ The paths stay close to the current ones, so the frontend changes stay small. Th
 | — | `PUT /admin/ytdlp/settings {auto_update, channel}`, `POST /admin/ytdlp/dismiss {version}` | auto-update + notice |
 | — | SSE events `ytdlp_install`, `ytdlp_update_available`, `ytdlp_updated` (sent to admins only) | live banner and progress |
 
-Errors use one shape: `{"error": {"code": "totp_required", "message": "..."}}`. The `detail` field disappears, which affects `api.js`.
+Errors use one shape: `{"error": {"code": "invalid_credentials", "message": "..."}}`. The `detail` field disappears, which affects `api.js`.
 
 **The contract is [`api/openapi.yaml`](../api/openapi.yaml)** (phase 0, done). The redesigned frontend can generate a typed client from it. Writing it settled these details beyond the table above:
 
@@ -468,11 +477,8 @@ Errors use one shape: `{"error": {"code": "totp_required", "message": "..."}}`. 
 - **Account:**
   - Changing the password moves to its own `POST /auth/me/password`.
   - `PATCH /auth/me` changes the username and email, and both need `current_password`.
-- **2FA:**
-  - `POST /auth/2fa/setup` needs the password.
-  - `POST /auth/2fa/enable` confirms the code, and only then are the backup codes shown.
 - **Admin confirmations:** `confirm_username` replaces `confirm_email`, because email is now optional. For `DELETE` it's a query parameter, because some proxies drop `DELETE` bodies.
-- **New admin endpoints:** set or generate a user's password, reset a user's 2FA, revoke a user's sessions. `GET /admin/roles` is gone, because the roles are a fixed enum.
+- **New admin endpoints:** set or generate a user's password, and revoke a user's sessions. `GET /admin/roles` is gone, because the roles are a fixed enum.
 - **Avatars:**
   - Crop coordinates are in pixels of the re-encoded master.
   - Images are served from `/media/avatars/{id}/{variant}` to signed-in users only.
@@ -487,12 +493,12 @@ Errors use one shape: `{"error": {"code": "totp_required", "message": "..."}}`. 
 1. **Schema:** the first goose migration, `00001_baseline.sql`, matches alembic `0014`. If it finds an `alembic_version` table at `0014`, it marks the baseline as applied and runs only the new migrations. A fresh install runs everything.
 2. **Passwords:** a legacy verifier checks `bcrypt(base64(sha256(pw)))` hashes. After a successful login, the hash is upgraded to argon2id. Users notice nothing.
 3. **Sessions:** all existing refresh tokens are dropped, so everyone logs in once.
-4. **TOTP:** `vortexdl migrate legacy-secrets` encrypts the existing plaintext TOTP secrets with the new `VORTEX_ENCRYPTION_KEY`. Existing bcrypt backup codes are moved into the new table and verified with the legacy verifier until the user regenerates them.
+4. **2FA:** the legacy TOTP columns are ignored, and a later release drops them. Users who had 2FA log in with their password alone.
 5. **Remote machines and API keys:** the `remote_machines`, `user_remote_machines` and `api_keys` tables are no longer used, and a later release drops them. Existing API keys stop working at cutover. Old jobs that were delivered remotely stay in the history as read-only entries.
 6. **Old download files:** files under the old `downloads/<user_id>/` volume are left where they are. If you want them in the library, `vortexdl migrate legacy-downloads --to Videos [--dry-run]` moves them into a destination, with the same no-overwrite rule as new downloads.
 7. **Uploads:** existing profile originals are re-encoded to strip metadata. Variants are regenerated.
 
-**Rollback:** back up `/app/data` before the first Go start. The Go migrations add tables and columns but don't drop the Python-era ones until a later release.
+**Rollback:** back up `/app/data` before the first Go start. The Go migrations add tables and columns but don't drop the Python-era ones until a later release. The Python backend can run on a migrated database, but it can't verify the argon2id hashes the Go side writes, so users whose password changed after cutover would need a reset.
 
 ---
 
@@ -614,13 +620,13 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 | Phase | Scope | Exit criteria |
 |---|---|---|
 | **0. Contract** ✅ | `api/openapi.yaml` written. Cookie sessions decided (§10). | Contract reviewed |
-| **1. Skeleton + CLI** | Config, store (pragmas, pools, goose baseline over the existing DB), `migrate`, `user *` commands, `healthcheck`, `serve` with `/health` and the SPA handler. | **The seed and reset commands work against a copy of the current production DB.** |
-| **2. Auth** | First-user setup, `POST /admin/users`, sessions (`COOKIE_SECURE=auto`), login + MFA, throttling, trusted proxies, CrossOriginProtection, sessions UI endpoints, email verify/reset, legacy password verifier. | Auth integration tests pass. The old frontend's login works after the `api.js` and auth-store change. |
+| **1. Skeleton + CLI** ✅ | Config, store (pragmas, pools, goose baseline over the existing DB), `migrate`, `user *` commands, `healthcheck`, `serve` with `/health` and the SPA handler. | **The seed and reset commands work against a copy of the current production DB.** Covered by `TestLegacyDatabaseSeedAndReset` on a generated legacy-shaped DB. Still to do once: run it against a copy of the real DB (see `docs/phase1-legacy-check.md`). |
+| **2. Auth** | First-user setup, `POST /admin/users`, sessions (`COOKIE_SECURE=auto`), login, throttling, trusted proxies, CrossOriginProtection, sessions UI endpoints, email verify/reset, legacy password verifier. | Auth integration tests pass. The old frontend's login works after the `api.js` and auth-store change. |
 | **3. Jobs + device downloads** | DB queue, yt-dlp runner, egress guard, cancel, events hub, SSE, device download area, file and zip serving, retention, quota, free-space check, janitor. | Fake yt-dlp script tests. The SSRF test suite blocks every listed range. Expired files are removed. A user over quota is refused. |
 | **4. Host destinations** | Destination config and startup checks, admin-only browse and mkdir, staging and atomic move, no-overwrite naming, playlist subfolders, role re-check before the move. | Fuzz tests on subfolder paths. A symlink pointing outside the root is refused. A cancel leaves the library untouched. A regular user gets 403, and a user demoted while the job waits gets a failed job. |
 | **4b. yt-dlp manager** | Release listing (stable/nightly), asset selection, download + SHA-256 + signature check + smoke test, install/activate/rollback/pin, first-run setup with queued jobs held, nightly check, auto-update modes, admin banner + SSE events, `vortexdl ytdlp …` commands. | Against a fake GitHub server (`httptest`): a bad checksum, a bad signature, a binary that fails the smoke test and an oversized asset are each rejected and never activated. First run with no network keeps jobs queued and retries. A pinned version isn't auto-updated. |
 | **5. Profile + admin + audit** | Image pipeline, admin endpoints, last-admin rule, typed audit. | Every mutating endpoint has an audit assertion. |
-| **6. Cutover** | Legacy-secrets migration, new Dockerfile (minimal static ffmpeg stage + feature test matrix, distroless runtime, yt-dlp `/tmp` check), minimal frontend adaptation (`api.js`, `stores/auth.js`, `stores/jobs.js` SSE + file endpoints, error shape; `DestinationSelector` + `RemoteFolderBrowser` repointed at `/destinations`; `RemoteMachinesSettings` and `ApiKeysSettings` removed), README. | Upgrade test: the old volume goes in, the Go image starts, and existing users log in. |
+| **6. Cutover** | New Dockerfile (minimal static ffmpeg stage + feature test matrix, distroless runtime, yt-dlp `/tmp` check), minimal frontend adaptation (`api.js`, `stores/auth.js`, `stores/jobs.js` SSE + file endpoints, error shape; `DestinationSelector` + `RemoteFolderBrowser` repointed at `/destinations`; `RemoteMachinesSettings`, `ApiKeysSettings` and `TwoFactorSettings` removed; login form loses the code step), README. | Upgrade test: the old volume goes in, the Go image starts, and existing users log in. |
 | **7. Frontend redesign** | Separate track. Generate the TS client from OpenAPI. | — |
 
 **Test strategy:**
@@ -658,5 +664,6 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 | 6 | yt-dlp | Not bundled. Downloaded and verified on first run. Nightly check at midnight, admin banner with the version change (old → new), version picker with rollback and pinning, auto-update modes `notify` (default), `install` and `off`. | §3.10 |
 | 7 | API keys | Removed. The browser session is the only credential, and server-side scripting goes through the CLI. | §3.4 |
 | 8 | ffmpeg | Bundled in the image, not managed at runtime. It's a **custom minimal static build**: only the components the app's options use, no video encoders, networking compiled out. A CI feature test matrix guards it. The runtime base image is distroless `cc`. | §7 |
+| 9 | 2FA | Removed. Single-step password login. | §3.4 |
 
 Defaults that are set but easy to change: device downloads are kept 24 h, each user may leave 20 GiB waiting, and `COOKIE_SECURE=auto`.

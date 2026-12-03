@@ -1,0 +1,30 @@
+# Passwords rejected as too common (compared case-insensitively).
+#
+# SEED LIST: phase 2 replaces this with the entries of a public top-100k
+# password list that are at least 12 characters long (MinLength), since
+# shorter ones are already rejected by length.
+123456789012
+1234567890123
+12345678901234
+123456789123
+1q2w3e4r5t6y
+1qaz2wsx3edc
+abcdefghijkl
+administrator
+changeme1234
+football1234
+iloveyou1234
+letmein12345
+password1234
+password12345
+password123456
+password!234
+passw0rd1234
+qwerty123456
+qwertyuiop12
+qwertyuiopas
+qwertyuiopasdfgh
+trustno11234
+welcome12345
+vortexdl1234
+youtubedl1234

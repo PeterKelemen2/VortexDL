@@ -115,3 +115,10 @@ typings/
 # dotenv environment variables file
 .env
 
+
+# Go backend
+/bin/
+# Embedded SPA build output: only the placeholder is tracked.
+!/web/dist/
+/web/dist/*
+!/web/dist/.gitkeep
