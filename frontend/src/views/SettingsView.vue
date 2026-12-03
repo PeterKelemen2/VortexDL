@@ -6,8 +6,8 @@ import AccountSettings from '@/components/AccountSettings.vue'
 import SecuritySettings from '@/components/SecuritySettings.vue'
 import UsersSettings from '@/components/UsersSettings.vue'
 import AuditLogSettings from '@/components/AuditLogSettings.vue'
-import RemoteMachinesSettings from '@/components/RemoteMachinesSettings.vue'
-import { ContactRound, Users, Shield, ScrollText, Server } from 'lucide-vue-next'
+import YtdlpSettings from '@/components/YtdlpSettings.vue'
+import { ContactRound, Users, Shield, ScrollText, Download } from 'lucide-vue-next'
 
 const router = useRouter()
 const route = useRoute()
@@ -22,7 +22,7 @@ const menuItems = computed(() => {
       route: 'settings',
       query: { tab: 'account' },
       component: AccountSettings,
-      description: 'Manage your profile, username, and password.',
+      description: 'Manage your profile photo, username, email and password.',
     },
     {
       id: 'security',
@@ -31,7 +31,7 @@ const menuItems = computed(() => {
       route: 'settings',
       query: { tab: 'security' },
       component: SecuritySettings,
-      description: 'Review and revoke your active login sessions.',
+      description: 'Review your active sessions and sign out other devices.',
     },
   ]
 
@@ -43,17 +43,16 @@ const menuItems = computed(() => {
       route: 'settings',
       query: { tab: 'users' },
       component: UsersSettings,
-      description: 'Administer user accounts and roles.',
+      description: 'Add users, change roles, reset passwords and sign users out.',
     })
     items.push({
-      id: 'remote-machines',
-      label: 'Remote machines',
-      icon: Server,
+      id: 'ytdlp',
+      label: 'yt-dlp',
+      icon: Download,
       route: 'settings',
-      query: { tab: 'remote-machines' },
-      component: RemoteMachinesSettings,
-      description: 'Configure SSH targets and assign user access.',
-      wide: true,
+      query: { tab: 'ytdlp' },
+      component: YtdlpSettings,
+      description: 'Installed version, updates and release channel of the downloader.',
     })
     items.push({
       id: 'audit',

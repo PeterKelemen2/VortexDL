@@ -18,9 +18,9 @@ onMounted(async () => {
     return
   }
   try {
-    const res = await api.verifyEmail(token.value)
+    await api.verifyEmail(token.value)
     status.value = 'success'
-    message.value = res?.msg || 'Email verified successfully. You can now log in.'
+    message.value = 'Email verified successfully. You can now log in.'
   } catch (e) {
     status.value = 'error'
     message.value = e.message || 'Verification failed. The link may have expired.'

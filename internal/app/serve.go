@@ -208,6 +208,17 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 }
 
 func bootstrapAdmin(ctx context.Context, svc *users.Service, b config.BootstrapAdmin, log *slog.Logger) error {
+	if b.PasswordFileMissing {
+		admins, err := store.CountAdmins(ctx, svc.Store().R, 0)
+		if err != nil {
+			return err
+		}
+		if admins == 0 {
+			return errors.New("INITIAL_ADMIN_PASSWORD_FILE names a file that doesn't exist, and there is no admin yet to skip the bootstrap")
+		}
+		log.Debug("initial admin not created: an admin exists (INITIAL_ADMIN_PASSWORD_FILE is gone and no longer needed)")
+		return nil
+	}
 	res, err := svc.BootstrapAdmin(ctx, b.Username, b.Email, b.Password)
 	if err != nil {
 		return fmt.Errorf("create initial admin from INITIAL_ADMIN_*: %w", err)

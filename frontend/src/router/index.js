@@ -42,6 +42,16 @@ router.beforeEach(async (to) => {
   const auth = useAuthStore()
   await auth.init()
 
+  // First run: no user exists yet, so "login" means "create the admin account".
+  if (to.name === 'login' && !auth.isAuthenticated && auth.setup.needs_setup && auth.setup.registration_open) {
+    return { name: 'register' }
+  }
+
+  // Registration closed: the register page only exists while it's open.
+  if (to.name === 'register' && !auth.isAuthenticated && !auth.setup.registration_open) {
+    return { name: 'login' }
+  }
+
   if (to.meta.guestOnly && auth.isAuthenticated) {
     // Honour the ?redirect= param so that a user who was bounced to login
     // (e.g. mid-refresh on F5) ends up back at the page they came from

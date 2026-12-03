@@ -8,36 +8,17 @@ import TextInput from '@/components/TextInput.vue'
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
-const form = ref({ username: '', password: '', totpCode: '' })
+const form = ref({ username: '', password: '' })
 const loading = ref(false)
 const error = ref('')
 const success = ref('')
-const totpRequired = ref(false)
 
-async function getDeviceData() {
-  const userAgent = navigator.userAgent || undefined
-  let deviceName = navigator.userAgentData?.platform || navigator.platform || undefined
-
-  if (navigator.userAgentData?.getHighEntropyValues) {
-    try {
-      const data = await navigator.userAgentData.getHighEntropyValues([
-        'platform',
-        'platformVersion',
-        'model',
-      ])
-      const parts = [data.platform, data.platformVersion, data.model].filter(Boolean)
-      if (parts.length) deviceName = parts.join(' ')
-    } catch (error) {
-      if (import.meta.env.DEV) {
-        console.debug('[auth] high-entropy hints unavailable', error)
-      }
-    }
-  }
-
-  if (import.meta.env.DEV) {
-    console.debug('[auth] device data', { deviceName, userAgent })
-  }
-  return { deviceName, userAgent }
+// Only allow redirects to internal paths (no protocol-relative or external URLs).
+function redirectTarget() {
+  const target = route.query.redirect
+  return typeof target === 'string' && target.startsWith('/') && !target.startsWith('//')
+    ? target
+    : '/'
 }
 
 async function onLogin() {
@@ -45,24 +26,15 @@ async function onLogin() {
   error.value = ''
   success.value = ''
   try {
-    const deviceData = await getDeviceData()
-    await auth.login(
-      form.value.username,
-      form.value.password,
-      deviceData.deviceName,
-      deviceData.userAgent,
-      totpRequired.value ? form.value.totpCode : null,
-    )
+    await auth.login(form.value.username.trim(), form.value.password)
     success.value = 'Login successful! Redirecting...'
     await new Promise((resolve) => setTimeout(resolve, 1000))
-    await router.push(route.query.redirect || '/')
+    await router.push(redirectTarget())
   } catch (e) {
-    if (e.status === 401 && e.message === 'totp_required') {
-      totpRequired.value = true
-      error.value = 'Enter the code from your authenticator app.'
+    if (e.code === 'email_not_verified') {
+      error.value = 'Please verify your email address first. Check your inbox for the link.'
     } else {
-      if (e.message === 'totp_required') error.value = 'Two-factor code required.'
-      else error.value = e.message
+      error.value = e.message || 'Login failed.'
     }
   } finally {
     loading.value = false
@@ -76,6 +48,13 @@ async function onLogin() {
   >
     <div class="card">
       <h2>Login</h2>
+      <p
+        v-if="auth.setup.needs_setup"
+        class="mb-5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
+      >
+        No account exists yet and sign-up is disabled. Create the first admin on the server with
+        <code>vortexdl user create</code>.
+      </p>
       <form @submit.prevent="onLogin" class="space-y-5">
         <TextInput v-model="form.username" label="Username" autocomplete="username" required />
         <PasswordInput
@@ -84,26 +63,17 @@ async function onLogin() {
           autocomplete="current-password"
           required
         />
-        <TextInput
-          v-if="totpRequired"
-          v-model="form.totpCode"
-          label="Two-factor code"
-          autocomplete="one-time-code"
-          inputmode="numeric"
-          placeholder="123456 or backup code"
-          required
-        />
         <button type="submit" :disabled="loading" class="btn w-full">
           {{ loading ? 'Logging in...' : 'Login' }}
         </button>
         <div v-if="error" class="text-red-600 text-center font-medium">{{ error }}</div>
         <div v-if="success" class="text-green-600 text-center font-medium">{{ success }}</div>
-        <div class="text-center mt-2">
+        <div v-if="auth.setup.email_enabled" class="text-center mt-2">
           <router-link to="/forgot-password" class="text-blue-600 hover:underline"
             >Forgot your password?</router-link
           >
         </div>
-        <div class="text-center mt-2">
+        <div v-if="auth.setup.registration_open" class="text-center mt-2">
           <router-link to="/register" class="text-blue-600 hover:underline"
             >Don't have an account? Register</router-link
           >

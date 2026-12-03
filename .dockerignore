@@ -1,0 +1,47 @@
+# Build context for the Dockerfile: the Go sources, frontend/ sources,
+# web/embed.go, VERSION and docker/ffmpeg/. Everything else stays out.
+
+.git
+.github
+.vscode
+.idea
+**/.DS_Store
+
+# Python backend (not part of the Go image)
+backend/
+
+# Docs and compose files aren't needed to build
+docs/
+*.md
+docker-compose*.yml
+
+# Frontend dependencies and build output (the web stage runs npm ci/build)
+frontend/node_modules/
+frontend/dist/
+frontend/.eslintcache
+
+# Go build output and the embedded SPA (the build stage fills web/dist)
+bin/
+web/dist/*
+!web/dist/.gitkeep
+
+# Runtime data, databases, secrets
+data/
+test-data/
+test-uploads/
+test-downloads/
+uploads/
+downloads/
+*.db
+*.db-*
+*.sqlite3
+.env
+*.env
+*.env.*
+# The same in any folder: Vite would bake a frontend/.env.local's VITE_*
+# values into the public bundle.
+**/.env
+**/.env.*
+**/*.env
+admin_password.txt
+*secret*

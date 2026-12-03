@@ -3,7 +3,7 @@ import { computed, ref, reactive, watch, onMounted, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/utils/api'
-import { resolveBackendUrl } from '@/utils/url'
+import { profileImageUrl } from '@/utils/url'
 import Modal from '@/components/Modal.vue'
 import PasswordInput from '@/components/PasswordInput.vue'
 import PasswordStrengthMeter from '@/components/PasswordStrengthMeter.vue'
@@ -17,6 +17,7 @@ const auth = useAuthStore()
 
 const profileForm = reactive({
   username: auth.user?.username ?? '',
+  email: auth.user?.email ?? '',
   currentPassword: '',
 })
 const passwordForm = reactive({
@@ -31,9 +32,12 @@ const confirmTouched = ref(false)
 const showUnsavedModal = ref(false)
 const pendingRouteLeave = ref(null)
 const originalUsername = ref(auth.user?.username ?? '')
+const originalEmail = ref(auth.user?.email ?? '')
 const { isPasswordValid } = usePasswordStrength(computed(() => passwordForm.newPassword))
 const hasProfileChanges = computed(
-  () => profileForm.username.trim() !== (originalUsername.value ?? ''),
+  () =>
+    profileForm.username.trim() !== (originalUsername.value ?? '') ||
+    profileForm.email.trim() !== (originalEmail.value ?? ''),
 )
 const hasPasswordChanges = computed(
   () =>
@@ -50,26 +54,24 @@ const showConfirmMismatch = computed(
     passwordForm.newPassword !== passwordForm.newPasswordConfirm,
 )
 
+// Me.profile_image is the active ProfileImage (or null).
 const activeProfileImage = computed(() => auth.user?.profile_image ?? null)
 
-const activeProfileImageUrl = computed(() => {
-  const image = activeProfileImage.value
-  if (!image) return null
-  return resolveBackendUrl(image.avatar_url || image.url || image.file_path, image.updated_at)
-})
-
-const profileImageStyle = computed(() => {
-  const imageUrl = activeProfileImageUrl.value
-  if (!imageUrl) return null
+function backgroundStyle(url) {
+  if (!url) return null
   return {
-    backgroundImage: `url('${imageUrl}')`,
+    backgroundImage: `url('${url}')`,
     backgroundSize: 'cover',
     backgroundPosition: 'center',
     backgroundRepeat: 'no-repeat',
     width: '100%',
     height: '100%',
   }
-})
+}
+
+const profileImageStyle = computed(() =>
+  backgroundStyle(profileImageUrl(activeProfileImage.value, 'thumbnail')),
+)
 
 const profileError = ref('')
 const profileSuccess = ref('')
@@ -80,6 +82,7 @@ const passwordSubmitting = ref(false)
 const uploadError = ref('')
 const uploadInProgress = ref(false)
 const showCropModal = ref(false)
+// { mode: 'upload' | 'edit', image: ProfileImage }
 const currentCropSession = ref(null)
 const recentProfileImages = ref([])
 const showActivateModal = ref(false)
@@ -87,26 +90,21 @@ const selectedImageToActivate = ref(null)
 const activationError = ref('')
 const activationInProgress = ref(false)
 
-function buildVariantPreviewStyle(imageUrl, version = null) {
-  if (!imageUrl) return null
-  return {
-    backgroundImage: `url('${resolveBackendUrl(imageUrl, version)}')`,
-    backgroundSize: 'cover',
-    backgroundPosition: 'center',
-    backgroundRepeat: 'no-repeat',
-    width: '100%',
-    height: '100%',
-  }
+// Thumbnail for the "recent photos" strip; an uncropped image only has its master.
+function recentImageStyle(image) {
+  return backgroundStyle(profileImageUrl(image, 'thumbnail') || profileImageUrl(image, 'master'))
 }
 
 const selectedImagePreviewStyle = computed(() => {
   const image = selectedImageToActivate.value
   if (!image) return null
-  return buildVariantPreviewStyle(
-    image.preview_url || image.url || image.file_path,
-    image.updated_at,
-  )
+  return backgroundStyle(profileImageUrl(image, 'preview') || profileImageUrl(image, 'master'))
 })
+
+function errorText(error) {
+  if (error?.fields) return Object.values(error.fields).join(' ') || error.message
+  return error?.message || 'Something went wrong.'
+}
 
 async function loadRecentProfileImages() {
   if (!auth.user) {
@@ -115,16 +113,15 @@ async function loadRecentProfileImages() {
   }
 
   try {
-    recentProfileImages.value = await api.listProfileImages(auth.accessToken, auth.setAccessToken)
+    recentProfileImages.value = await api.listProfileImages()
   } catch {
     recentProfileImages.value = []
   }
 }
 
-function revokeCurrentUploadPreview() {
-  if (currentCropSession.value?.previewUrl) {
-    URL.revokeObjectURL(currentCropSession.value.previewUrl)
-  }
+// Put the new active image (or null) on the signed-in user.
+function setActiveImage(image) {
+  if (auth.user) auth.user.profile_image = image
 }
 
 function resetProfileFeedback() {
@@ -141,119 +138,83 @@ function resetUploadFeedback() {
   uploadError.value = ''
 }
 
+// Upload first: the server applies EXIF orientation and stores a normalised
+// master. The cropper then works on that master, so the crop coordinates are
+// in master pixels, as PUT /auth/me/avatars/{id}/crop expects.
 async function onProfileImageSelected(event) {
   resetUploadFeedback()
   const file = event.target.files?.[0]
+  event.target.value = ''
   if (!file) {
     return
   }
 
-  if (!file.type.startsWith('image/')) {
-    uploadError.value = 'Please select a valid image file.'
-    event.target.value = ''
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    uploadError.value = 'Please select a JPEG, PNG or WebP image.'
     return
   }
 
-  const previewUrl = URL.createObjectURL(file)
-  currentCropSession.value = {
-    mode: 'upload',
-    file,
-    previewUrl,
+  uploadInProgress.value = true
+  try {
+    const uploaded = await api.uploadProfileImage(file)
+    currentCropSession.value = { mode: 'upload', image: uploaded }
+    showCropModal.value = true
+  } catch (error) {
+    uploadError.value = errorText(error)
+  } finally {
+    uploadInProgress.value = false
   }
-  showCropModal.value = true
-  event.target.value = ''
 }
 
 async function handleCropSave(cropData) {
-  if (!currentCropSession.value) {
-    uploadError.value = 'Unable to crop image: missing upload session.'
+  const session = currentCropSession.value
+  if (!session?.image) {
+    uploadError.value = 'Unable to crop image: missing image.'
     return
   }
 
-  if (currentCropSession.value.mode === 'upload') {
-    if (!currentCropSession.value.file) {
-      uploadError.value = 'Unable to crop image: missing upload file.'
-      return
-    }
-
-    uploadInProgress.value = true
-    try {
-      const formData = new FormData()
-      formData.append('image', currentCropSession.value.file)
-      const uploaded = await api.uploadProfileImage(formData, auth.accessToken, auth.setAccessToken)
-      const updatedImage = await api.setProfileImageCrop(
-        uploaded.id,
-        cropData,
-        auth.accessToken,
-        auth.setAccessToken,
-      )
-      if (auth.user) {
-        auth.user.profile_image = updatedImage
-      }
-      await loadRecentProfileImages()
-      showCropModal.value = false
-      revokeCurrentUploadPreview()
-      currentCropSession.value = null
-    } catch (error) {
-      uploadError.value = error.message
-    } finally {
-      uploadInProgress.value = false
-    }
-    return
+  uploadInProgress.value = true
+  try {
+    const updatedImage = await api.cropProfileImage(session.image.id, cropData)
+    setActiveImage(updatedImage)
+    await loadRecentProfileImages()
+    showCropModal.value = false
+    currentCropSession.value = null
+  } catch (error) {
+    uploadError.value = errorText(error)
+  } finally {
+    uploadInProgress.value = false
   }
-
-  if (currentCropSession.value.mode === 'edit') {
-    uploadInProgress.value = true
-    try {
-      const updatedImage = await api.setProfileImageCrop(
-        currentCropSession.value.imageId,
-        cropData,
-        auth.accessToken,
-        auth.setAccessToken,
-      )
-      if (auth.user) {
-        auth.user.profile_image = updatedImage
-      }
-      await loadRecentProfileImages()
-      showCropModal.value = false
-      currentCropSession.value = null
-    } catch (error) {
-      uploadError.value = error.message
-    } finally {
-      uploadInProgress.value = false
-    }
-    return
-  }
-
-  uploadError.value = 'Unsupported crop session.'
 }
 
 function handleCropCancel() {
+  const session = currentCropSession.value
   showCropModal.value = false
-  revokeCurrentUploadPreview()
   currentCropSession.value = null
+  // A new upload that was never cropped can't be used; don't keep it around.
+  if (session?.mode === 'upload' && session.image && !session.image.crop) {
+    api
+      .deleteProfileImage(session.image.id)
+      .catch(() => {})
+      .finally(loadRecentProfileImages)
+  }
 }
 
-function editCurrentCrop() {
-  const image = activeProfileImage.value
-  if (!image) return
-
-  currentCropSession.value = {
-    mode: 'edit',
-    imageId: image.id,
-    imageUrl: resolveBackendUrl(image.url || image.file_path),
-    cropData: {
-      crop_x: image.crop_x,
-      crop_y: image.crop_y,
-      crop_size: image.crop_size,
-      original_width: image.original_width,
-      original_height: image.original_height,
-    },
-  }
+function openCropper(image) {
+  currentCropSession.value = { mode: 'edit', image }
   showCropModal.value = true
 }
 
+function editCurrentCrop() {
+  if (activeProfileImage.value) openCropper(activeProfileImage.value)
+}
+
 function selectImageToActivate(image) {
+  // An image that was uploaded but never cropped has to be cropped first.
+  if (!image.crop) {
+    openCropper(image)
+    return
+  }
   selectedImageToActivate.value = image
   activationError.value = ''
   showActivateModal.value = true
@@ -272,18 +233,30 @@ async function confirmActivateImage() {
   activationError.value = ''
 
   try {
-    const updatedImage = await api.activateProfileImage(
-      selectedImageToActivate.value.id,
-      auth.accessToken,
-      auth.setAccessToken,
-    )
-    if (auth.user) {
-      auth.user.profile_image = updatedImage
-    }
+    const updatedImage = await api.activateProfileImage(selectedImageToActivate.value.id)
+    setActiveImage(updatedImage)
     await loadRecentProfileImages()
     cancelActivate()
   } catch (error) {
-    activationError.value = error.message
+    activationError.value = errorText(error)
+  } finally {
+    activationInProgress.value = false
+  }
+}
+
+async function deleteSelectedImage() {
+  const image = selectedImageToActivate.value
+  if (!image) return
+
+  activationInProgress.value = true
+  activationError.value = ''
+  try {
+    await api.deleteProfileImage(image.id)
+    if (image.is_active || activeProfileImage.value?.id === image.id) setActiveImage(null)
+    await loadRecentProfileImages()
+    cancelActivate()
+  } catch (error) {
+    activationError.value = errorText(error)
   } finally {
     activationInProgress.value = false
   }
@@ -307,12 +280,14 @@ function setShowUnsavedModal(value) {
 }
 
 watch(
-  () => auth.user?.username,
-  (username) => {
+  () => [auth.user?.username, auth.user?.email],
+  ([username, email]) => {
     if (username) {
       originalUsername.value = username
       profileForm.username = username
     }
+    originalEmail.value = email ?? ''
+    profileForm.email = email ?? ''
   },
 )
 
@@ -355,8 +330,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 
-onBeforeRouteLeave((to, from) => {
-  if (!hasUnsavedChanges.value) {
+onBeforeRouteLeave(() => {
+  // Leaving because the session ended: don't hold the user on this page.
+  if (!hasUnsavedChanges.value || !auth.isAuthenticated) {
     return true
   }
 
@@ -374,27 +350,35 @@ async function updateProfile() {
   }
 
   const trimmedUsername = profileForm.username.trim()
-  if (trimmedUsername === auth.user.username) {
+  const trimmedEmail = profileForm.email.trim()
+  const payload = { current_password: profileForm.currentPassword }
+  if (trimmedUsername !== auth.user.username) payload.username = trimmedUsername
+  // An empty email field removes the address.
+  if (trimmedEmail !== (auth.user.email ?? '')) payload.email = trimmedEmail || null
+
+  if (Object.keys(payload).length === 1) {
     profileError.value = 'No changes were made.'
+    return
+  }
+  if (!profileForm.currentPassword) {
+    profileError.value = 'Enter your current password to save changes.'
     return
   }
 
   profileSubmitting.value = true
   try {
-    const updatedUser = await api.updateCurrentUser(
-      {
-        username: trimmedUsername,
-        current_password: profileForm.currentPassword,
-      },
-      auth.accessToken,
-      auth.setAccessToken,
-    )
+    const updatedUser = await api.updateCurrentUser(payload)
     auth.user = updatedUser
     originalUsername.value = updatedUser.username
-    profileSuccess.value = 'Username updated successfully.'
+    originalEmail.value = updatedUser.email ?? ''
+    profileSuccess.value =
+      'email' in payload && updatedUser.email && !updatedUser.email_verified
+        ? 'Profile updated. Check your inbox to verify the new email address.'
+        : 'Profile updated successfully.'
     profileForm.currentPassword = ''
   } catch (e) {
-    profileError.value = e.message
+    profileError.value =
+      e.code === 'wrong_password' ? 'Your current password is incorrect.' : errorText(e)
   } finally {
     profileSubmitting.value = false
   }
@@ -406,24 +390,22 @@ async function updatePassword() {
     passwordError.value = 'Enter a new password.'
     return
   }
+  if (passwordForm.newPassword !== passwordForm.newPasswordConfirm) {
+    passwordError.value = 'Passwords do not match.'
+    return
+  }
 
   passwordSubmitting.value = true
   try {
-    await api.updateCurrentUser(
-      {
-        current_password: passwordForm.currentPassword,
-        new_password: passwordForm.newPassword,
-        new_password_confirm: passwordForm.newPasswordConfirm,
-      },
-      auth.accessToken,
-      auth.setAccessToken,
-    )
-    passwordSuccess.value = 'Password updated successfully.'
+    await api.changePassword(passwordForm.currentPassword, passwordForm.newPassword)
+    passwordSuccess.value =
+      'Password updated successfully. Your other sessions were signed out.'
     passwordForm.currentPassword = ''
     passwordForm.newPassword = ''
     passwordForm.newPasswordConfirm = ''
   } catch (e) {
-    passwordError.value = e.message
+    passwordError.value =
+      e.code === 'wrong_password' ? 'Your current password is incorrect.' : errorText(e)
   } finally {
     passwordSubmitting.value = false
   }
@@ -454,12 +436,6 @@ async function updatePassword() {
                 :style="profileImageStyle"
                 aria-label="Current profile image"
               />
-              <img
-                v-else-if="activeProfileImage"
-                :src="resolveBackendUrl(activeProfileImage.url || activeProfileImage.file_path)"
-                alt="Current profile image"
-                class="h-full w-full object-cover"
-              />
               <div
                 v-else
                 class="flex h-full w-full items-center justify-center bg-blue-400 text-white text-3xl font-semibold"
@@ -487,7 +463,7 @@ async function updatePassword() {
                 Choose photo
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   class="hidden"
                   @change="onProfileImageSelected"
                 />
@@ -496,12 +472,11 @@ async function updatePassword() {
                 v-if="uploadInProgress"
                 class="inline-flex items-center rounded-2xl bg-slate-100 dark:bg-slate-800 px-4 py-3 text-sm text-slate-700 dark:text-slate-300"
               >
-                Uploading…
+                {{ showCropModal ? 'Saving…' : 'Uploading…' }}
               </span>
             </div>
             <p class="text-sm text-slate-600 dark:text-slate-400">
-              We store the image on the backend and then crop the selected square area for your
-              avatar.
+              JPEG, PNG or WebP. After the upload you choose the square area for your avatar.
             </p>
             <p
               v-if="uploadError"
@@ -512,7 +487,7 @@ async function updatePassword() {
           </div>
         </div>
 
-        <div v-if="recentProfileImages.length > 1" class="mt-6">
+        <div v-if="recentProfileImages.some((image) => !image.is_active)" class="mt-6">
           <p
             class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500 mb-3"
           >
@@ -532,22 +507,13 @@ async function updatePassword() {
               @click="selectImageToActivate(image)"
             >
               <div class="relative h-16 w-16 overflow-hidden rounded-full bg-slate-100">
-                <div
-                  v-if="image.thumbnail_url"
-                  :style="buildVariantPreviewStyle(image.thumbnail_url, image.updated_at)"
-                  class="h-full w-full"
-                />
-                <img
-                  v-else
-                  :src="resolveBackendUrl(image.url || image.file_path)"
-                  alt="Recent profile image"
-                  class="h-full w-full object-cover"
-                />
+                <div :style="recentImageStyle(image)" class="h-full w-full" />
               </div>
             </button>
           </div>
           <p class="text-xs text-slate-500 mt-2">
-            Click a previous image to preview and restore it as your current profile photo.
+            Click a previous image to restore or delete it. An image without a crop opens the
+            cropper.
           </p>
         </div>
       </div>
@@ -558,12 +524,12 @@ async function updatePassword() {
             <p
               class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500 mb-2"
             >
-              Username
+              Username &amp; email
             </p>
             <p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-              Update your account name. Your current username is
+              Update your account name or email address. Your current username is
               <strong class="text-slate-700 dark:text-slate-200">{{ auth.user?.username }}</strong
-              >.
+              >. Leave the email empty to remove it.
             </p>
           </div>
           <div class="space-y-4">
@@ -573,9 +539,21 @@ async function updatePassword() {
               autocomplete="username"
               required
             />
+            <TextInput
+              v-model="profileForm.email"
+              label="Email (optional)"
+              type="email"
+              autocomplete="email"
+            />
+            <p
+              v-if="auth.user?.email && !auth.user?.email_verified"
+              class="text-xs text-amber-600 dark:text-amber-400 -mt-2"
+            >
+              This email address isn't verified yet.
+            </p>
             <PasswordInput
               v-model="profileForm.currentPassword"
-              label="Password"
+              label="Current password"
               autocomplete="current-password"
               required
             />
@@ -691,15 +669,17 @@ async function updatePassword() {
       <template #default>
         <ProfileImageCropper
           v-if="currentCropSession"
-          :image-url="
-            currentCropSession.mode === 'upload'
-              ? currentCropSession.previewUrl
-              : currentCropSession.imageUrl
-          "
-          :initial-crop="currentCropSession.mode === 'edit' ? currentCropSession.cropData : null"
+          :image-url="profileImageUrl(currentCropSession.image, 'master')"
+          :initial-crop="currentCropSession.image.crop"
           @save="handleCropSave"
           @cancel="handleCropCancel"
         />
+        <p
+          v-if="uploadError && showCropModal"
+          class="mt-3 rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+        >
+          {{ uploadError }}
+        </p>
       </template>
     </Modal>
 
@@ -721,14 +701,6 @@ async function updatePassword() {
             :style="selectedImagePreviewStyle"
             class="h-full w-full"
           />
-          <img
-            v-else-if="selectedImageToActivate"
-            :src="
-              resolveBackendUrl(selectedImageToActivate.url || selectedImageToActivate.file_path)
-            "
-            alt="Selected profile image"
-            class="h-full w-full object-cover"
-          />
           <div
             v-else
             class="flex h-full w-full items-center justify-center text-slate-500 dark:text-slate-400"
@@ -745,6 +717,14 @@ async function updatePassword() {
         <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
           <button
             type="button"
+            class="inline-flex justify-center rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm font-semibold text-red-700 dark:text-red-400 transition hover:bg-red-100 dark:hover:bg-red-950/60 disabled:cursor-not-allowed disabled:opacity-60 sm:mr-auto"
+            :disabled="activationInProgress"
+            @click="deleteSelectedImage"
+          >
+            Delete photo
+          </button>
+          <button
+            type="button"
             class="inline-flex justify-center rounded-2xl bg-slate-100 dark:bg-slate-800 px-4 py-3 text-sm font-semibold text-slate-900 dark:text-slate-200 transition hover:bg-slate-200 dark:hover:bg-slate-700"
             @click="cancelActivate"
           >
@@ -753,7 +733,7 @@ async function updatePassword() {
           <button
             type="button"
             class="inline-flex justify-center rounded-2xl bg-primary px-4 py-3 text-sm font-semibold text-white transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-60"
-            :disabled="activationInProgress"
+            :disabled="activationInProgress || selectedImageToActivate?.is_active"
             @click="confirmActivateImage"
           >
             {{ activationInProgress ? 'Restoring…' : 'Use this photo' }}

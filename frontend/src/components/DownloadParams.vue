@@ -59,9 +59,8 @@ const selectClass =
 
 const checkboxes = [
   { key: 'embed_subtitles', label: 'Embed subtitles' },
-  { key: 'embed_metadata', label: 'Embed metadata & chapters' },
-  { key: 'embed_music_metadata', label: 'Embed music tags (artist / title / album)' },
-  { key: 'write_thumbnail', label: 'Embed thumbnail' },
+  { key: 'embed_metadata', label: 'Embed metadata, tags & chapters' },
+  { key: 'embed_thumbnail', label: 'Embed thumbnail' },
 ]
 </script>
 

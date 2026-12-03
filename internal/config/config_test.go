@@ -56,9 +56,15 @@ func TestFileSecrets(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not both") {
 		t.Fatalf("both NAME and NAME_FILE: %v", err)
 	}
-	_, err = Load(env(map[string]string{"INITIAL_ADMIN_PASSWORD_FILE": "/does/not/exist"}))
+	_, err = Load(env(map[string]string{"SMTP_PASSWORD_FILE": "/does/not/exist"}))
 	if err == nil {
 		t.Fatal("missing secret file accepted")
+	}
+	// The bootstrap password file may be deleted once the admin exists;
+	// serve decides whether it was still needed.
+	c, err = Load(env(map[string]string{"INITIAL_ADMIN_USERNAME": "admin", "INITIAL_ADMIN_PASSWORD_FILE": "/does/not/exist"}))
+	if err != nil || !c.Bootstrap.PasswordFileMissing || c.Bootstrap.Password != "" || c.Bootstrap.Validate() != nil {
+		t.Fatalf("deleted bootstrap password file: %+v, %v", c.Bootstrap, err)
 	}
 
 	c, _ = Load(env(map[string]string{"INITIAL_ADMIN_USERNAME": "admin", "INITIAL_ADMIN_PASSWORD": "plain-env-password"}))

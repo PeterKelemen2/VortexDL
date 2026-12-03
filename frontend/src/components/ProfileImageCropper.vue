@@ -64,23 +64,17 @@ function centerImage() {
   position.value = { x: 0, y: 0 }
 }
 
+// cropData: { x, y, size } in pixels of the displayed image (the server's master).
 function applyInitialCrop(cropData) {
-  if (
-    !cropData ||
-    cropData.crop_x == null ||
-    cropData.crop_y == null ||
-    cropData.crop_size == null ||
-    cropData.original_width == null ||
-    cropData.original_height == null
-  ) {
+  if (!cropData || cropData.x == null || cropData.y == null || !cropData.size) {
     return
   }
 
-  const desiredScale = cropViewportSize / cropData.crop_size
+  const desiredScale = cropViewportSize / cropData.size
   zoom.value = Math.max(1, desiredScale / baseScale.value)
 
-  const cropCenterX = cropData.crop_x + cropData.crop_size / 2
-  const cropCenterY = cropData.crop_y + cropData.crop_size / 2
+  const cropCenterX = cropData.x + cropData.size / 2
+  const cropCenterY = cropData.y + cropData.size / 2
   const effectiveScale = currentScale.value
 
   position.value = updateBounds({
@@ -160,20 +154,15 @@ function save() {
   const rawCropY = Math.round((cropRect.top - imageRect.top) * scaleFactor)
   const rawCropSize = Math.round(cropViewportSize * scaleFactor)
 
+  // The server wants a square of at least 32 px that fits inside the master.
   const cropSize = Math.max(
-    1,
+    Math.min(32, imageNaturalWidth.value, imageNaturalHeight.value),
     Math.min(rawCropSize, imageNaturalWidth.value, imageNaturalHeight.value),
   )
   const cropX = Math.max(0, Math.min(rawCropX, imageNaturalWidth.value - cropSize))
   const cropY = Math.max(0, Math.min(rawCropY, imageNaturalHeight.value - cropSize))
 
-  emit('save', {
-    crop_x: cropX,
-    crop_y: cropY,
-    crop_size: cropSize,
-    original_width: imageNaturalWidth.value,
-    original_height: imageNaturalHeight.value,
-  })
+  emit('save', { x: cropX, y: cropY, size: cropSize })
 }
 
 function cancel() {
@@ -222,16 +211,7 @@ watch(
           @load="onImageLoad"
         />
 
-        <div
-          class="pointer-events-none absolute inset-0"
-          style="
-            background: radial-gradient(
-              circle at center,
-              transparent 180px,
-              rgba(0, 0, 0, 0.55) 181px
-            );
-          "
-        >
+        <div class="crop-mask pointer-events-none absolute inset-0">
           <div class="absolute inset-0 flex items-center justify-center">
             <div class="h-90 w-90 rounded-full border-4 border-white/90 bg-transparent"></div>
           </div>
@@ -277,5 +257,10 @@ watch(
 <style scoped>
 img {
   user-select: none;
+}
+
+/* A class, not an inline style attribute: the CSP has no 'unsafe-inline'. */
+.crop-mask {
+  background: radial-gradient(circle at center, transparent 180px, rgba(0, 0, 0, 0.55) 181px);
 }
 </style>

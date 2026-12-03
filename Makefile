@@ -1,7 +1,9 @@
 VERSION := $(shell cat VERSION)
 LDFLAGS := -s -w -X github.com/PeterKelemen2/VortexDL/internal/version.Version=$(VERSION)
 
-.PHONY: build test test-short vet web clean
+IMAGE ?= vortex-dl
+
+.PHONY: build test test-short vet web clean docker ffmpeg-matrix
 
 ## build: compile bin/vortexdl (embeds whatever is in web/dist)
 build:
@@ -24,6 +26,14 @@ web:
 	cd frontend && npm ci && npm run build
 	find web/dist -mindepth 1 ! -name .gitkeep -delete
 	cp -R frontend/dist/. web/dist/
+
+## docker: build the image, tagged $(IMAGE):$(VERSION) and $(IMAGE):local
+docker:
+	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE):$(VERSION) -t $(IMAGE):local .
+
+## ffmpeg-matrix: build the minimal ffmpeg and run only its feature test matrix
+ffmpeg-matrix:
+	docker build --progress=plain --target ffmpeg-test -t $(IMAGE)-ffmpeg-test .
 
 clean:
 	rm -rf bin

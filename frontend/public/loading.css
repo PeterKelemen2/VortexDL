@@ -1,0 +1,34 @@
+/* Loading overlay shown until the app has mounted (removed by src/main.js).
+   A separate file because the CSP blocks inline <style>. */
+#loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #f1f5f9; /* slate-100 */
+}
+@media (prefers-color-scheme: dark) {
+  #loading-overlay {
+    background-color: #020617; /* slate-950 */
+  }
+}
+#loading-overlay .spinner {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  border: 4px solid #cbd5e1; /* slate-300 */
+  border-top-color: #3b82f6; /* blue-500 */
+  animation: spin 0.75s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+#loading-overlay.fade-out {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  pointer-events: none;
+}

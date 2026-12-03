@@ -1,0 +1,54 @@
+# Components of the minimal ffmpeg (docs/go-rewrite-plan.md §7).
+#
+# build.sh turns each line into --enable-<kind>=<a>,<b>,... on top of
+# --disable-everything. test-matrix.sh checks that every component listed
+# here is present in the finished binary. A kind may appear on several
+# lines. Names are configure's names (./configure --list-demuxers etc.).
+# Inline comments are not allowed.
+#
+# configure also turns on what these components "select" (for example the
+# webp decoder pulls in the vp8 decoder) and the filters the ffmpeg program
+# always needs (format, aformat, null, anull, trim, atrim, crop, the rotation
+# filters for autorotate, ...).
+
+# Local files only. With --disable-network ffmpeg can't open a URL, so it
+# can't be used to get around the SSRF guard (plan §3.5).
+protocol file pipe
+
+# Inputs: DASH/progressive mp4 and m4a, webm/mkv, mp3, raw ADTS AAC,
+# ogg/opus, flac, wav, HLS (hlsnative writes MPEG-TS data into a .mp4 name).
+demuxer mov matroska mp3 aac ogg flac wav mpegts
+# Thumbnails (FFmpegThumbnailsConvertorPP reads them with -f image2).
+demuxer image2 image_webp_pipe image_jpeg_pipe image_png_pipe
+# Subtitles for FFmpegEmbedSubtitlePP.
+demuxer webvtt srt ass
+# FFmpegMetadataPP writes chapters to an FFMETADATA file (-map_metadata 1).
+demuxer ffmetadata
+
+# mp4/ipod (m4a)/mov, mkv/webm, audio-only outputs, thumbnails, subtitles.
+muxer mp4 ipod mov matroska webm mp3 adts ogg opus flac wav image2 webvtt srt ass
+
+# Audio is decoded only to convert it (FFmpegExtractAudioPP).
+decoder aac mp3float mp3 opus vorbis flac pcm_s16le
+# Thumbnail conversion (webp -> png/jpg). No video decoders otherwise:
+# video is only ever stream-copied.
+decoder webp mjpeg png
+# Subtitle conversion into mp4 (-c:s mov_text). The srt demuxer produces
+# "subrip" packets; "subrip" is the decoder and encoder for them.
+decoder webvtt subrip ass mov_text
+
+encoder libmp3lame aac flac libopus pcm_s16le
+encoder mjpeg png
+encoder mov_text webvtt subrip ass
+
+# Parsers fill in stream parameters when there is no decoder (stream copy).
+parser aac ac3 h264 hevc vp8 vp9 av1 opus vorbis mpegaudio flac mjpeg png webp
+
+# aac_adtstoasc: HLS fixup and HLS audio merges. extract_extradata: used by
+# the demuxers to find codec parameters. mjpeg2jpeg: thumbnail conversion to
+# jpg. setts: FFmpegFixupTimestampPP (yt-dlp checks `ffmpeg -bsfs` for it).
+bsf aac_adtstoasc h264_mp4toannexb hevc_mp4toannexb vp9_superframe extract_extradata
+bsf mjpeg2jpeg setts
+
+# Format conversion that the ffmpeg program inserts automatically.
+filter aresample aformat anull null scale format copy

@@ -1,7 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '../utils/api'
 import { useAuthStore } from '@/stores/auth'
 import PasswordInput from '@/components/PasswordInput.vue'
 import PasswordStrengthMeter from '@/components/PasswordStrengthMeter.vue'
@@ -19,6 +18,13 @@ const confirmTouched = ref(false)
 const passwordFocused = ref(false)
 const { isPasswordValid } = usePasswordStrength(computed(() => form.value.password))
 
+// First run: this page creates the admin account.
+const isSetup = computed(() => auth.setup.needs_setup)
+// The email field is shown only when the server can send mail. It's required
+// then, except for the first (admin) account.
+const showEmail = computed(() => auth.setup.email_enabled)
+const emailRequired = computed(() => auth.setup.email_enabled && !auth.setup.needs_setup)
+
 const showConfirmMismatch = computed(
   () =>
     isPasswordValid.value &&
@@ -30,7 +36,7 @@ const canSubmit = computed(() => {
   return (
     !loading.value &&
     form.value.username &&
-    form.value.email &&
+    (!emailRequired.value || form.value.email) &&
     form.value.password &&
     form.value.password_confirm &&
     form.value.password === form.value.password_confirm &&
@@ -38,53 +44,40 @@ const canSubmit = computed(() => {
   )
 })
 
-async function getDeviceData() {
-  const userAgent = navigator.userAgent || undefined
-  let deviceName = navigator.userAgentData?.platform || navigator.platform || undefined
-
-  if (navigator.userAgentData?.getHighEntropyValues) {
-    try {
-      const data = await navigator.userAgentData.getHighEntropyValues([
-        'platform',
-        'platformVersion',
-        'model',
-      ])
-      const parts = [data.platform, data.platformVersion, data.model].filter(Boolean)
-      if (parts.length) deviceName = parts.join(' ')
-    } catch (error) {
-      if (import.meta.env.DEV) {
-        console.debug('[auth] high-entropy hints unavailable', error)
-      }
-    }
-  }
-
-  if (import.meta.env.DEV) {
-    console.debug('[auth] device data', { deviceName, userAgent })
-  }
-  return { deviceName, userAgent }
-}
-
 async function onRegister() {
   loading.value = true
   error.value = ''
   success.value = ''
+  const wasSetup = isSetup.value
   try {
     if (form.value.password !== form.value.password_confirm) {
       throw new Error('Passwords do not match')
     }
-    await api.register(form.value)
-    const deviceData = await getDeviceData()
-    await auth.login(
-      form.value.username,
-      form.value.password,
-      deviceData.deviceName,
-      deviceData.userAgent,
-    )
-    success.value = 'Registration successful! Redirecting...'
+    const res = await auth.register({
+      username: form.value.username.trim(),
+      password: form.value.password,
+      email: showEmail.value ? form.value.email.trim() : '',
+    })
+    if (!res.logged_in) {
+      success.value = res.verification_required
+        ? 'Account created. Check your inbox and click the verification link, then log in.'
+        : 'Account created. You can now log in.'
+      return
+    }
+    success.value = wasSetup
+      ? 'Admin account created! Redirecting...'
+      : 'Registration successful! Redirecting...'
     await new Promise((resolve) => setTimeout(resolve, 1000))
     await router.push('/')
   } catch (e) {
-    error.value = e.message
+    if (e.code === 'registration_closed') {
+      await auth.refreshSetup()
+      error.value = 'Registration is closed. Ask an administrator to create an account for you.'
+    } else if (e.fields) {
+      error.value = Object.values(e.fields).join(' ') || e.message
+    } else {
+      error.value = e.message
+    }
   } finally {
     loading.value = false
   }
@@ -96,10 +89,20 @@ async function onRegister() {
     class="flex min-h-screen items-center justify-center bg-linear-to-br from-blue-100 to-blue-300 dark:bg-none dark:bg-[#0a0e17]"
   >
     <div class="card">
-      <h2>Register</h2>
+      <h2>{{ isSetup ? 'Create admin account' : 'Register' }}</h2>
+      <p v-if="isSetup" class="mb-5 text-sm text-slate-600 dark:text-slate-300">
+        Welcome to VortexDL. This first account becomes the administrator.
+      </p>
       <form @submit.prevent="onRegister" class="space-y-5">
         <TextInput v-model="form.username" label="Username" autocomplete="username" required />
-        <TextInput v-model="form.email" label="Email" type="email" autocomplete="email" required />
+        <TextInput
+          v-if="showEmail"
+          v-model="form.email"
+          :label="emailRequired ? 'Email' : 'Email (optional)'"
+          type="email"
+          autocomplete="email"
+          :required="emailRequired"
+        />
         <div>
           <PasswordInput
             v-model="form.password"
@@ -139,7 +142,7 @@ async function onRegister() {
         </div>
 
         <button type="submit" :disabled="!canSubmit" class="btn w-full">
-          {{ loading ? 'Registering...' : 'Register' }}
+          {{ loading ? 'Creating account...' : isSetup ? 'Create admin account' : 'Register' }}
         </button>
         <div v-if="success" class="text-green-600 dark:text-green-400 text-center font-medium">
           {{ success }}
@@ -147,7 +150,7 @@ async function onRegister() {
         <div v-if="error" class="text-red-600 dark:text-red-400 text-center font-medium">
           {{ error }}
         </div>
-        <div class="text-center mt-2">
+        <div v-if="!isSetup" class="text-center mt-2">
           <router-link to="/login" class="text-blue-600 dark:text-blue-400 hover:underline"
             >Already have an account? Login</router-link
           >

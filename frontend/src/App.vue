@@ -1,14 +1,19 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useJobsStore } from '@/stores/jobs'
+import { useYtdlpStore } from '@/stores/ytdlp'
 import { useTheme } from '@/composables/useTheme'
 import TopBar from '@/components/TopBar.vue'
 import SideBar from '@/components/SideBar.vue'
 import ToastContainer from '@/components/ToastContainer.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import YtdlpBanner from '@/components/YtdlpBanner.vue'
 
 const auth = useAuthStore()
+const jobs = useJobsStore()
+const ytdlp = useYtdlpStore()
 const route = useRoute()
 const { init: initTheme } = useTheme()
 
@@ -17,6 +22,21 @@ initTheme()
 const sidebarOpen = ref(false)
 
 const showShell = computed(() => auth.isAuthenticated && !route.meta.guestOnly)
+
+// One SSE connection per signed-in tab, for every page (job updates, the
+// admin yt-dlp events and `session_revoked`). Dropped on logout.
+watch(
+  () => auth.user?.id ?? null,
+  (userId, previousId) => {
+    if (previousId != null && userId !== previousId) {
+      jobs.reset()
+      ytdlp.reset()
+    }
+    // The `ready` event then loads the job list (and the yt-dlp status for admins).
+    if (userId != null) jobs.connectSSE()
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -31,6 +51,7 @@ const showShell = computed(() => auth.isAuthenticated && !route.meta.guestOnly)
     <SideBar :is-open="sidebarOpen" @close="sidebarOpen = false" />
     <!-- Page content — padded to clear the mobile top bar -->
     <main class="min-h-screen pt-14 bg-slate-100 dark:bg-slate-950">
+      <YtdlpBanner v-if="auth.isAdmin" />
       <router-view />
     </main>
   </template>

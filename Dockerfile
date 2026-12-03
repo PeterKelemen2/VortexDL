@@ -1,96 +1,176 @@
-# syntax=docker/dockerfile:1
-# Combined production image: nginx (frontend SPA) + uvicorn (FastAPI backend)
-# managed by supervisord.
+# syntax=docker/dockerfile:1.7
 #
-# Build:
-#   docker build -t vortex-dl .
+# VortexDL image (docs/go-rewrite-plan.md §7): one static Go binary with the
+# embedded SPA, a minimal static ffmpeg/ffprobe, on distroless. No shell, no
+# package manager, no Python, no nginx. yt-dlp isn't in the image; the app
+# downloads and verifies it at run time (§3.10).
 #
-# Run:
-#   docker run -d \
-#     -e JWT_SECRET=<secret> \
-#     -e SQLALCHEMY_DATABASE_URI=sqlite+aiosqlite:////app/data/app.db \
-#     -v vortex-data:/app/data \
-#     -v vortex-downloads:/app/downloads \
-#     -v vortex-uploads:/app/uploads \
-#     -p 80:80 \
-#     vortex-dl
+# Build (BuildKit is required; it is the default builder in Docker 23+):
+#   make docker
+#   docker build --build-arg VERSION="$(cat VERSION)" -t vortex-dl:"$(cat VERSION)" .
+# Multi-arch:
+#   docker buildx build --platform linux/amd64,linux/arm64 -t <image> .
+# Only the ffmpeg feature test matrix:
+#   make ffmpeg-matrix
+#
+# Run: see docker-compose.example.yml. The container listens on 8080, keeps
+# its state in /app/data and runs as UID 10001 unless `user:` says otherwise.
+#
+# Stages:
+#   web          builds frontend/ (Vite)                  -> /src/frontend/dist
+#   build        builds the Go binary with the SPA embedded -> /out/vortexdl
+#   ffmpeg       builds minimal static ffmpeg + ffprobe   -> /out
+#   ffmpeg-test  runs docker/ffmpeg/test-matrix.sh on them; the final stage
+#                copies the binaries from here, so a failing matrix fails the
+#                build
+#   (final)      gcr.io/distroless/cc-debian12:nonroot
+
+ARG ALPINE_VERSION=3.24
+# Must match the go directive in go.mod.
+ARG GO_VERSION=1.27.4
+ARG NODE_VERSION=22
 
 # ---------------------------------------------------------------------------
-# Stage 1: Build the Vue / Vite frontend
+# web: the Vue/Vite frontend. Its output doesn't depend on the CPU, so it is
+# built once on the build machine's platform.
 # ---------------------------------------------------------------------------
-FROM node:22-alpine AS build-frontend
-
-WORKDIR /app
-
-COPY frontend/package*.json ./
-RUN npm ci
-
-COPY frontend/ .
-
-# VITE_BACKEND_URL is intentionally empty: nginx proxies /auth etc. to
-# localhost:8000 so the frontend makes same-origin requests.
-ARG VITE_BACKEND_URL=""
-ENV VITE_BACKEND_URL=$VITE_BACKEND_URL
-
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine${ALPINE_VERSION} AS web
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --no-audit --no-fund
+COPY frontend/ ./
 RUN npm run build
 
 # ---------------------------------------------------------------------------
-# Stage 2: Combined runtime (Python 3.12 + nginx + supervisord)
+# build: the Go binary, cross-compiled for the target platform (pure Go,
+# CGO_ENABLED=0), with web/dist embedded.
 # ---------------------------------------------------------------------------
-FROM python:3.12-slim AS runtime
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS build
+WORKDIR /src
+ENV CGO_ENABLED=0 \
+    GOTOOLCHAIN=local
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+COPY VERSION ./
+COPY cmd/ cmd/
+COPY internal/ internal/
+COPY web/ web/
+COPY --from=web /src/frontend/dist/ web/dist/
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+# Empty: use the VERSION file.
+ARG VERSION=
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build <<'EOF'
+set -eu
+version=${VERSION:-$(tr -d '[:space:]' < VERSION)}
+export GOOS="$TARGETOS" GOARCH="$TARGETARCH"
+if [ "$TARGETARCH" = arm ] && [ -n "$TARGETVARIANT" ]; then
+    export GOARM="${TARGETVARIANT#v}"
+fi
+go build -trimpath \
+    -ldflags "-s -w -X github.com/PeterKelemen2/VortexDL/internal/version.Version=${version}" \
+    -o /out/vortexdl ./cmd/vortexdl
+# The data directory, created here because the final image has no shell.
+mkdir -p /out/app/data
+chmod 0700 /out/app/data
+EOF
 
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1
+# ---------------------------------------------------------------------------
+# ffmpeg: minimal static ffmpeg + ffprobe (plan §7, "Minimal ffmpeg").
+# Built natively for each target platform (under emulation for a foreign
+# one, which is slow). Cached until a version, checksum, build.sh or the
+# components list changes.
+#
+# Checksums: every tarball is checked against its SHA-256 before use. To
+# bump a version, get the new checksum from a source you trust, for example:
+#   curl -fLO https://ffmpeg.org/releases/ffmpeg-X.Y.tar.xz
+#   curl -fLO https://ffmpeg.org/releases/ffmpeg-X.Y.tar.xz.asc
+#   gpg --verify ffmpeg-X.Y.tar.xz.asc     (ffmpeg's release signing key)
+#   sha256sum ffmpeg-X.Y.tar.xz
+# then pass it with --build-arg FFMPEG_SHA256=... or update the default here.
+# The feature test matrix must pass with the new version.
+# ---------------------------------------------------------------------------
+FROM alpine:${ALPINE_VERSION} AS ffmpeg
+ARG FFMPEG_VERSION=9.1
+ARG FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+# Alpine's lame-dev/opus-dev ship no static libraries, so these two are
+# built from source as well.
+ARG LAME_VERSION=3.100
+ARG LAME_SHA256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+ARG OPUS_VERSION=1.6.1
+ARG OPUS_SHA256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+RUN <<'EOF'
+set -eu
+apk add --no-cache build-base coreutils curl pkgconf xz zlib-dev zlib-static
+# nasm is only used (and only needed) for ffmpeg's x86 assembly.
+case "$(apk --print-arch)" in
+x86 | x86_64) apk add --no-cache nasm ;;
+esac
+EOF
+COPY docker/ffmpeg/build.sh docker/ffmpeg/components /usr/local/src/ffmpeg-build/
+RUN sh /usr/local/src/ffmpeg-build/build.sh
 
-# System deps: curl (health checks), ffmpeg (yt-dlp), nginx, supervisor.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        curl \
-        ffmpeg \
-        nginx \
-        supervisor \
-    && rm -rf /var/lib/apt/lists/*
+# ---------------------------------------------------------------------------
+# ffmpeg-test: the feature test matrix. A full ffmpeg from Alpine (only in
+# this stage) makes the test media; the minimal build must handle every
+# postprocessor command yt-dlp issues for VortexDL's options.
+# ---------------------------------------------------------------------------
+FROM alpine:${ALPINE_VERSION} AS ffmpeg-test
+RUN apk add --no-cache ffmpeg
+COPY --from=ffmpeg /out/ /opt/ffmpeg/
+COPY docker/ffmpeg/components docker/ffmpeg/test-matrix.sh /opt/ffmpeg-test/
+RUN MIN_FFMPEG=/opt/ffmpeg/ffmpeg \
+    MIN_FFPROBE=/opt/ffmpeg/ffprobe \
+    FULL_FFMPEG=/usr/bin/ffmpeg \
+    COMPONENTS=/opt/ffmpeg-test/components \
+    sh /opt/ffmpeg-test/test-matrix.sh /tmp/ffmpeg-matrix /opt/ffmpeg/ffmpeg-matrix.txt \
+    && rm -rf /tmp/ffmpeg-matrix
 
-# Install Python dependencies.
+# ---------------------------------------------------------------------------
+# Runtime. distroless cc: glibc (for the standalone yt-dlp build), CA
+# certificates, tzdata. No shell and no package manager.
+# ---------------------------------------------------------------------------
+FROM gcr.io/distroless/cc-debian12:nonroot
+
+ARG VERSION=
+LABEL org.opencontainers.image.title="VortexDL" \
+      org.opencontainers.image.description="Self-hosted yt-dlp web front end" \
+      org.opencontainers.image.source="https://github.com/PeterKelemen2/VortexDL" \
+      org.opencontainers.image.version="${VERSION}"
+
+COPY --from=build /out/vortexdl /usr/local/bin/vortexdl
+# The ffmpeg binaries come from the test stage, so the image only builds
+# when the feature test matrix has passed on exactly these files.
+COPY --from=ffmpeg-test /opt/ffmpeg/ffmpeg /opt/ffmpeg/ffprobe /usr/local/bin/
+COPY --from=ffmpeg-test \
+     /opt/ffmpeg/FFMPEG-LICENSE \
+     /opt/ffmpeg/ffmpeg-configure.txt \
+     /opt/ffmpeg/LAME-COPYING \
+     /opt/ffmpeg/OPUS-COPYING \
+     /opt/ffmpeg/ffmpeg-matrix.txt \
+     /usr/share/licenses/ffmpeg/
+COPY --from=build --chown=10001:10001 /out/app/ /app/
+
+# DATABASE_PATH also places the other state: device downloads, the yt-dlp
+# versions, yt-dlp's cache and (when /tmp is noexec) yt-dlp's TMPDIR all go
+# next to the database, in /app/data.
+# DATABASE_PATH isn't set here: its default is already /app/data/app.db, and
+# setting it would hide a Python-era SQLALCHEMY_DATABASE_URI that points
+# elsewhere (that variable is read only when DATABASE_PATH is empty).
+ENV LISTEN_ADDR=:8080 \
+    FFMPEG_PATH=/usr/local/bin/ffmpeg
+
 WORKDIR /app
-COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Default only; compose `user:` can set the owner of the media folders.
+USER 10001:10001
+EXPOSE 8080
 
-# Copy backend source.
-COPY backend/ .
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["/usr/local/bin/vortexdl", "healthcheck"]
 
-# Copy canonical version so config.py can read it.
-COPY VERSION /app/VERSION
-
-# Copy frontend build output to nginx's html root.
-COPY --from=build-frontend /app/dist /usr/share/nginx/html
-
-# Copy combined-image runtime config.
-COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
-COPY docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
-COPY docker/start-backend.sh /app/docker/start-backend.sh
-RUN chmod +x /app/docker/start-backend.sh
-
-# Remove the default nginx site to avoid conflicts.
-RUN rm -f /etc/nginx/sites-enabled/default
-
-# Non-root runtime user.
-RUN useradd --create-home --uid 10001 appuser \
-    && mkdir -p /app/uploads /app/data /app/downloads \
-    && chown -R appuser:appuser /app /usr/share/nginx/html
-
-# nginx needs to bind port 80 and write to /var/log/nginx.
-# Grant appuser access to the necessary directories.
-RUN chown -R appuser:appuser /var/log/nginx /var/lib/nginx /run \
-    && sed -i 's/user nginx;//' /etc/nginx/nginx.conf \
-    || true
-
-USER appuser
-
-EXPOSE 80
-
-HEALTHCHECK --interval=30s --timeout=5s --retries=5 --start-period=20s \
-    CMD curl -fsS http://localhost/health || exit 1
-
-CMD ["/usr/bin/supervisord", "-n", "-c", "/etc/supervisor/conf.d/supervisord.conf"]
+ENTRYPOINT ["/usr/local/bin/vortexdl"]
+CMD ["serve"]

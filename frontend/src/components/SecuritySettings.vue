@@ -1,12 +1,13 @@
 <script setup>
 import { ref, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/utils/api'
+import { formatDateTime } from '@/utils/format'
 import Modal from '@/components/Modal.vue'
-import TwoFactorSettings from '@/components/TwoFactorSettings.vue'
-import ApiKeysSettings from '@/components/ApiKeysSettings.vue'
 
 const auth = useAuthStore()
+const router = useRouter()
 
 const sessions = ref([])
 const loading = ref(false)
@@ -15,14 +16,13 @@ const successMessage = ref('')
 const revokingSessionId = ref(null)
 const pendingRevokeSession = ref(null)
 const showConfirmModal = ref(false)
+const revokingOthers = ref(false)
 
 async function loadSessions() {
   loading.value = true
   error.value = ''
-  successMessage.value = ''
   try {
-    const token = auth.accessToken
-    sessions.value = await api.getSessions(token, auth.setAccessToken)
+    sessions.value = await api.getSessions()
   } catch (e) {
     error.value = e.message
   } finally {
@@ -36,25 +36,18 @@ function openRevokeModal(session) {
 }
 
 async function revokeSession(session) {
-  if (!auth.accessToken) {
-    error.value = 'Unable to revoke session: not authenticated.'
-    return
-  }
-
-  const sessionId = session.id
-  const isCurrentSession = Boolean(session.current)
-
-  revokingSessionId.value = sessionId
+  revokingSessionId.value = session.id
   error.value = ''
   successMessage.value = ''
 
   try {
-    await api.revokeSession(sessionId, auth.accessToken, auth.setAccessToken)
-    if (isCurrentSession) {
+    if (session.current) {
+      // The current session ends with a logout, which also clears the cookie.
       await auth.logout()
-      window.location.href = '/login'
+      await router.push('/login')
       return
     }
+    await api.revokeSession(session.id)
     successMessage.value = 'Session revoked successfully.'
     await loadSessions()
   } catch (e) {
@@ -63,6 +56,21 @@ async function revokeSession(session) {
     revokingSessionId.value = null
     pendingRevokeSession.value = null
     showConfirmModal.value = false
+  }
+}
+
+async function revokeOtherSessions() {
+  revokingOthers.value = true
+  error.value = ''
+  successMessage.value = ''
+  try {
+    await api.revokeOtherSessions()
+    successMessage.value = 'All other sessions were signed out.'
+    await loadSessions()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    revokingOthers.value = false
   }
 }
 
@@ -81,20 +89,30 @@ onMounted(loadSessions)
 
 <template>
   <div>
-    <TwoFactorSettings />
-    <ApiKeysSettings />
     <div
       class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
     >
-      <div class="px-5 py-5 sm:px-8 border-b border-slate-200 dark:border-slate-800">
-        <p
-          class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
+      <div
+        class="px-5 py-5 sm:px-8 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div>
+          <p
+            class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
+          >
+            Active sessions
+          </p>
+          <p class="text-sm text-slate-500 dark:text-slate-400 mt-1.5">
+            Devices where you are signed in. Revoke any you no longer use.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+          :disabled="revokingOthers || sessions.length <= 1"
+          @click="revokeOtherSessions"
         >
-          Active sessions
-        </p>
-        <p class="text-sm text-slate-500 dark:text-slate-400 mt-1.5">
-          Manage your active refresh token sessions and revoke any you no longer use.
-        </p>
+          {{ revokingOthers ? 'Signing out…' : 'Sign out all other sessions' }}
+        </button>
       </div>
       <div class="px-5 py-5 sm:px-8">
         <div v-if="loading" class="text-center py-8 text-slate-600 dark:text-slate-400">
@@ -104,29 +122,29 @@ onMounted(loadSessions)
           {{ error }}
         </div>
         <div
-          v-else-if="successMessage"
-          class="text-center text-green-600 dark:text-green-400 font-medium"
+          v-if="!loading && successMessage"
+          class="mb-4 text-center text-green-600 dark:text-green-400 font-medium"
         >
           {{ successMessage }}
         </div>
         <div
-          v-else-if="sessions.length === 0"
+          v-if="!loading && !error && sessions.length === 0"
           class="text-center text-gray-600 dark:text-slate-400"
         >
           No active sessions found.
         </div>
 
-        <ul v-else class="divide-y divide-slate-100 dark:divide-slate-800">
+        <ul v-else-if="!loading" class="divide-y divide-slate-100 dark:divide-slate-800">
           <li v-for="session in sessions" :key="session.id" class="py-4 first:pt-1 last:pb-0">
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <div class="flex items-center gap-4">
                   <p class="text-lg font-semibold text-gray-900 dark:text-slate-100">
-                    {{ session.resolved_name || 'Unknown host' }}
+                    {{ session.device_name || 'Unknown device' }}
                   </p>
                   <div class="flex flex-wrap items-center gap-2">
                     <p class="text-sm text-gray-500 dark:text-slate-400">
-                      {{ session.device_name || 'Unknown device' }}
+                      {{ session.ip_address || 'Unknown IP' }}
                     </p>
                     <span
                       v-if="session.current"
@@ -138,13 +156,9 @@ onMounted(loadSessions)
                 </div>
               </div>
               <div class="text-sm text-gray-500 dark:text-slate-400 text-right">
-                <p>Created: {{ new Date(session.created_at).toLocaleString() }}</p>
-                <p>
-                  Last used:
-                  {{
-                    session.last_used_at ? new Date(session.last_used_at).toLocaleString() : 'Never'
-                  }}
-                </p>
+                <p>Signed in: {{ formatDateTime(session.created_at) }}</p>
+                <p>Last seen: {{ formatDateTime(session.last_seen_at) }}</p>
+                <p>Expires: {{ formatDateTime(session.expires_at) }}</p>
               </div>
             </div>
             <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -159,7 +173,7 @@ onMounted(loadSessions)
               >
                 <span v-if="revokingSessionId === session.id">Revoking…</span>
                 <span v-else>
-                  {{ session.current ? 'Revoke current session' : 'Revoke session' }}
+                  {{ session.current ? 'Sign out this session' : 'Revoke session' }}
                 </span>
               </button>
             </div>
@@ -174,8 +188,8 @@ onMounted(loadSessions)
           Are you sure you want to revoke this session?
         </p>
         <p class="text-sm text-slate-600 dark:text-slate-400">
-          <strong>Host:</strong> {{ pendingRevokeSession?.resolved_name || 'Unknown host' }}<br />
-          <strong>Device:</strong> {{ pendingRevokeSession?.device_name || 'Unknown device' }}
+          <strong>Device:</strong> {{ pendingRevokeSession?.device_name || 'Unknown device' }}<br />
+          <strong>IP address:</strong> {{ pendingRevokeSession?.ip_address || 'Unknown' }}
         </p>
         <p
           v-if="pendingRevokeSession?.current"

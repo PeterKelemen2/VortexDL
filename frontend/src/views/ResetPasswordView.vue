@@ -27,12 +27,8 @@ const canSubmit = computed(
 async function onSubmit() {
   loading.value = true
   try {
-    const res = await api.resetPassword({
-      token: token.value,
-      new_password: form.value.new_password,
-      new_password_confirm: form.value.new_password_confirm,
-    })
-    toast.success(res?.msg || 'Password reset successfully. You can now log in.')
+    await api.resetPassword(token.value, form.value.new_password)
+    toast.success('Password reset successfully. You can now log in.')
     await router.push('/login')
   } catch (e) {
     toast.error(e.message || 'Reset failed. The link may have expired.')

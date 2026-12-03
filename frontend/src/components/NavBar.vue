@@ -5,7 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 import { LogOut, ShieldCheck, Settings } from 'lucide-vue-next'
 import Dropdown from '@/components/Dropdown.vue'
 import { useUserInitials } from '@/composables/useUserInitials'
-import { resolveBackendUrl } from '@/utils/url'
+import { profileImageUrl } from '@/utils/url'
 import { BRAND_NAME, BRAND_ROUTE, BRAND_ICON } from '@/constants/branding'
 
 const router = useRouter()
@@ -14,9 +14,7 @@ const auth = useAuthStore()
 const showMenu = ref(false)
 
 const activeProfileImageUrl = computed(() => {
-  const image = auth.user?.profile_image
-  if (!image) return null
-  return resolveBackendUrl(image.avatar_url || image.url || image.file_path, image.updated_at)
+  return profileImageUrl(auth.user?.profile_image, 'avatar') || null
 })
 
 const avatarStyle = computed(() => {
@@ -93,17 +91,6 @@ const profileMenuItems = [
                 >
                   <template v-if="auth.user?.profile_image && avatarStyle">
                     <div :style="avatarStyle" aria-label="Profile" />
-                  </template>
-                  <template v-else-if="auth.user?.profile_image">
-                    <img
-                      :src="
-                        resolveBackendUrl(
-                          auth.user.profile_image.url || auth.user.profile_image.file_path,
-                        )
-                      "
-                      alt="Profile"
-                      class="absolute inset-0 h-full w-full object-cover"
-                    />
                   </template>
                   <template v-else>
                     {{ useUserInitials(auth.user.username) }}

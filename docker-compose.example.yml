@@ -1,26 +1,62 @@
+# Example deployment (docs/go-rewrite-plan.md §7).
+#
+# Before the first start:
+#   mkdir -p data
+#   printf '%s' 'a-long-random-password' > admin_password.txt
+#   chmod 600 admin_password.txt
+#   sudo chown 1000:1000 data admin_password.txt   # the `user:` below must own both
+#
+# Once the admin exists you may delete admin_password.txt, but then also
+# remove the INITIAL_ADMIN_* lines and both `secrets:` entries: Compose
+# won't start with a secret file that is gone.
+#
+# Admin CLI (no shell in the image; the binary runs directly):
+#   docker compose exec vortex-dl vortexdl user list
+#   docker compose exec vortex-dl vortexdl user set-password --username admin
 services:
   vortex-dl:
-    image: ghcr.io/peterkelemen2/vortex-dl:latest # or pin to e.g. :1.0.0
-    env_file:
-      - .env
+    image: ghcr.io/peterkelemen2/vortex-dl:latest # or pin a version, e.g. :0.1.0
+    # The UID:GID that owns ./data and the media folders on the host.
+    # Without this line the container runs as 10001:10001.
+    user: "1000:1000"
+    # Docker's init reaps orphaned ffmpeg processes (distroless has no tini).
+    init: true
+    read_only: true
+    tmpfs:
+      # Writable /tmp. Docker mounts it noexec, so the app unpacks the
+      # standalone yt-dlp into /app/data/tmp instead.
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     environment:
-      JWT_SECRET: at-least-32-chars-random-secret
+      # Host folders admins can save to (Name=/path inside the container).
+      DESTINATIONS: "Videos=/media/videos,Music=/media/music"
+      # Creates the first admin on the first start.
       INITIAL_ADMIN_USERNAME: admin
       INITIAL_ADMIN_EMAIL: admin@example.com
-      INITIAL_ADMIN_PASSWORD: <strong-password>
-      CORS_ORIGINS: http://localhost
+      INITIAL_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      # Time zone for the nightly yt-dlp update check.
+      TZ: UTC
+      # The address users open, needed for links in emails (with SMTP_HOST).
+      # PUBLIC_URL: http://192.168.1.10:8080
+      # Set when a reverse proxy (Caddy, Traefik, ...) sits in front: its exact
+      # address, not a whole Docker range, or clients that reach the port
+      # directly through the bridge gateway could fake their IP. With a proxy
+      # in front, also drop `ports:` and let only the proxy reach the app.
+      # TRUSTED_PROXIES: 172.20.0.5/32
     volumes:
+      # SQLite database, profile images, device downloads waiting to be
+      # fetched, installed yt-dlp versions.
       - ./data:/app/data
-      - ./uploads:/app/uploads
-      - ./downloads:/app/downloads
+      - /srv/media/videos:/media/videos
+      - /srv/media/music:/media/music
+    secrets: [admin_password]
     ports:
-      - "80:80" # change to "443:80" if TLS is terminated upstream
+      - "8080:8080"
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
+    # The image has a HEALTHCHECK (`vortexdl healthcheck`); nothing to add.
 
-volumes: {}
+secrets:
+  admin_password:
+    file: ./admin_password.txt

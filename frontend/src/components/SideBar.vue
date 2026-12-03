@@ -4,7 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useTheme } from '@/composables/useTheme'
 import { useUserInitials } from '@/composables/useUserInitials'
-import { resolveBackendUrl } from '@/utils/url'
+import { profileImageUrl } from '@/utils/url'
 import { BRAND_NAME, BRAND_ICON } from '@/constants/branding'
 import { Home, Settings, ShieldCheck, LogOut, Sun, Moon, X } from 'lucide-vue-next'
 
@@ -49,9 +49,7 @@ async function onLogout() {
 }
 
 const avatarStyle = computed(() => {
-  const image = auth.user?.profile_image
-  if (!image) return null
-  const url = resolveBackendUrl(image.avatar_url || image.url || image.file_path, image.updated_at)
+  const url = profileImageUrl(auth.user?.profile_image, 'avatar')
   if (!url) return null
   return {
     backgroundImage: `url('${url}')`,

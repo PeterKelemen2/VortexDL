@@ -1,6 +1,8 @@
 // utils/favicon.js
 import { createApp, defineComponent, h } from 'vue'
 
+// Renders a Lucide icon to SVG and uses it as the favicon. It's a data: URL,
+// not a blob: URL, because the CSP's img-src allows only 'self' and data:.
 export async function setLucideFavicon(lucideIcon, { color = 'white', size = 32 } = {}) {
   const wrapper = defineComponent({
     render: () => h(lucideIcon, { size, color, strokeWidth: 2 })
@@ -19,8 +21,7 @@ export async function setLucideFavicon(lucideIcon, { color = 'white', size = 32 
   const svgString = svgEl.outerHTML
   app.unmount()
 
-  const blob = new Blob([svgString], { type: 'image/svg+xml' })
-  const href = URL.createObjectURL(blob)
+  const href = `data:image/svg+xml,${encodeURIComponent(svgString)}`
 
   let link = document.querySelector("link[rel~='icon']")
   if (!link) {

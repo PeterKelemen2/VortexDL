@@ -1,479 +1,295 @@
 # VortexDL
 
-A self-hosted video downloader with a full authentication system, background job processing, and optional delivery to remote machines via SFTP. Built on FastAPI and Vue 3.
+A self-hosted web front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp), built for a home network. Paste a link, pick a quality, and the file either downloads to your browser or, for admins, lands in a folder on the server (your media library).
 
-## Table of contents
+The server is a single Go binary with the Vue frontend embedded. It stores everything in one SQLite file, and the Docker image adds only a small static ffmpeg. yt-dlp itself is not bundled: the app downloads it on first start, checks its signature, and keeps it up to date.
 
 - [Features](#features)
-- [Architecture](#architecture)
 - [Quick start (Docker)](#quick-start-docker)
-- [Local development](#local-development)
-- [Configuration reference](#configuration-reference)
-- [API reference](#api-reference)
+- [Upgrading from the Python version](#upgrading-from-the-python-version)
+- [Command line](#command-line)
+- [Configuration](#configuration)
+- [Development](#development)
 - [Security model](#security-model)
+
+The HTTP API is described in [`api/openapi.yaml`](api/openapi.yaml). The design and its history are in [`docs/go-rewrite-plan.md`](docs/go-rewrite-plan.md).
 
 ---
 
 ## Features
 
-### Downloads
+**Downloads**
+- Any URL yt-dlp supports, a single video or a whole playlist.
+- Quality (best, 1080p, 720p, 480p, 360p, audio only), audio format (MP3, AAC, FLAC, Opus, WAV) and container (MP4, MKV, WebM).
+- Optional embedded subtitles, metadata and thumbnail.
+- Live progress over Server-Sent Events. Cancel, retry and delete jobs.
+- **To your device:** finished files wait on the server for 24 h (configurable) and download as one file or a zip. Each user has a quota.
+- **To a server folder (admins only):** files are moved into a configured destination such as `/media/videos`, into a subfolder you pick. Existing files are never overwritten.
 
-- Enqueue yt-dlp download jobs from any URL yt-dlp supports
-- Choose video quality (best, 1080p, 720p, 480p, 360p, audio-only)
-- Choose audio format (AAC, MP3, Opus, FLAC, no extraction)
-- Choose container format (MP4, MKV, WebM, best)
-- Embed subtitles and thumbnails into the output file
-- Download to browser, to a remote SFTP machine, or both
-- Real-time job progress via Server-Sent Events
-- Cancel and retry individual jobs
-- Auto-download finished jobs in the browser (optional, persisted per device)
-- Configurable concurrent workers (`JOB_WORKER_CONCURRENCY`)
-- Per-job file size cap (default 10 GiB)
+**yt-dlp management (admins)**
+- Installed automatically on the first start. Queued jobs wait until it is ready.
+- Each release is checked against the yt-dlp project's signed checksums and smoke-tested before it is used.
+- A nightly check shows a banner when an update is available (old → new). Install it with one click, automatically, or not at all.
+- Pick any version from the list, roll back, or pin a version.
 
-### Authentication
+**Accounts**
+- The first user to register becomes the admin. After that, admins add users. Open registration can be turned on.
+- Cookie sessions. You can see your sessions and sign out the ones you don't recognise.
+- Optional email verification and password reset (needs SMTP).
+- Profile photos. Uploads are re-encoded and all metadata (EXIF, GPS) is removed.
 
-- Register and login with username and password
-- Strict password policy: 12+ characters, uppercase letter, digit or special character
-- JWT access tokens (short-lived) + refresh token rotation
-- Refresh tokens are hashed with SHA-256 before storage - plaintext is never persisted
-- Token rotation only triggers when <24 hours from expiry, preventing race conditions on rapid page reloads
-- Secure, HttpOnly cookies with configurable `SameSite` policy
-- CSRF token validation on all state-changing requests
-- Rate limiting per endpoint (login, register, refresh, password reset, email verification)
-
-### Two-factor authentication (TOTP)
-
-- Set up TOTP via QR code (compatible with any authenticator app)
-- 10 backup codes generated on setup, bcrypt-hashed in storage
-- Regenerate backup codes with current TOTP code
-- Disable 2FA with account password
-
-### Email verification and password reset
-
-- Optional email verification gate on registration
-- Time-limited verification links (24h)
-- Password reset tokens with 30-minute expiry
-- Generic success messages on all email flows to prevent account enumeration
-
-### Session management
-
-- Track all active refresh sessions per user with device name, OS, and last-used timestamp
-- Revoke individual sessions or all sessions at once
-- Sessions survive cross-device use; each device gets its own token
-
-### API keys
-
-- Create named API keys with optional expiry
-- Keys are displayed in full once on creation; only a SHA-256 hash is stored
-- Revoke keys individually
-- Authenticate API requests with the `X-API-Key` header
-
-### Remote machines (SFTP delivery)
-
-- Admin-managed remote machine registry (host, port, username, auth type)
-- Authentication via password (Fernet-encrypted at rest) or SSH key path
-- Trust-on-first-use host key pinning - fingerprint stored on first successful test
-- Admin assigns machines to specific users
-- Users browse remote folder trees before submitting jobs
-- Downloaded files staged locally then transferred over SFTP; local copy deleted on remote-only jobs
-
-### Profile management
-
-- Upload a profile photo (JPEG, PNG, WebP; max 5 MB; max 16 MP / 8000px)
-- Crop the image in the UI; backend regenerates variants on crop change
-- Three automatic image variants: avatar (120px), thumbnail (200px), preview (420px)
-- Keep up to N recent profile photos and restore any previous one
-- EXIF orientation corrected automatically
-
-### Admin settings
-
-- Paginated user listing
-- Update user roles, usernames, and passwords without the current password
-- Delete users
-- List and filter the append-only audit log (action, user, IP, timestamp)
-- Create, update, delete, and test remote machine connections
-- Assign and unassign machines per user
-
-### Audit logging
-
-- Append-only log; records are never updated or deleted by the application
-- Events: LOGIN, LOGOUT, PASSWORD_CHANGED, 2FA_ENABLED, 2FA_DISABLED, API_KEY_CREATED, API_KEY_REVOKED, and more
-- Survives user deletion (user_id set to NULL, username denormalized)
-
----
-
-## Architecture
-
-```
-browser / API client
-        │
-        ▼
-   nginx :80  ──── static SPA (Vue 3 + Vite)
-        │
-        │  proxy /auth /admin /uploads /jobs /health
-        ▼
-  uvicorn :8000  ──── FastAPI
-        │
-        ├── JWT + CSRF auth middleware
-        ├── slowapi rate limiting
-        ├── in-process job queue (asyncio workers)
-        └── SQLite via SQLAlchemy 2.0 async + Alembic
-```
-
-**Backend**: Python 3.12, FastAPI, SQLAlchemy 2.0 (`Mapped[]` style), Alembic, yt-dlp, asyncssh, Pillow, passlib, python-jose, slowapi
-
-**Frontend**: Vue 3 (Composition API), Vite, Pinia, Vue Router, Tailwind CSS 4, Lucide icons
-
-**Database**: SQLite (single file, easy to back up)
-
-**Container**: Combined image - supervisord runs nginx and uvicorn together
+**Admin**
+- Users: list, search, rename, change role, set or generate a password, sign out everywhere, delete. The last admin can't be demoted or deleted.
+- An audit log of every security-relevant action, filterable by action and user.
+- The effective configuration, without secrets, from `GET /admin/settings`.
 
 ---
 
 ## Quick start (Docker)
 
-### 1. Pull the image
-
 ```sh
-docker pull ghcr.io/peterkelemen2/vortex-dl:latest
-```
-
-### 2. Create an `.env` file
-
-```dotenv
-JWT_SECRET=<at-least-32-chars-cryptographically-random-secret>
-
-INITIAL_ADMIN_USERNAME=admin
-INITIAL_ADMIN_EMAIL=admin@example.com
-INITIAL_ADMIN_PASSWORD=<strong-password>
-
-CORS_ORIGINS=http://your-domain.com
-```
-
-### 3. Create a `compose.yml`
-
-```yaml
-services:
-  vortex-dl:
-    image: ghcr.io/peterkelemen2/vortex-dl:latest # or pin to :1.0.0
-    env_file:
-      - .env
-    volumes:
-      - ./data:/app/data # SQLite database
-      - ./uploads:/app/uploads # profile images
-      - ./downloads:/app/downloads # finished job files
-    ports:
-      - "80:80"
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-
-volumes: {}
-```
-
-### 4. Start
-
-```sh
+mkdir vortex-dl && cd vortex-dl
+mkdir data
+printf '%s' 'a-long-random-password' > admin_password.txt && chmod 600 admin_password.txt
+# Both must belong to the UID:GID in the compose file's `user:` line (1000:1000 there).
+sudo chown 1000:1000 data admin_password.txt
+curl -O https://raw.githubusercontent.com/PeterKelemen2/VortexDL/main/docker-compose.example.yml
+mv docker-compose.example.yml compose.yml
+# Edit compose.yml: the media folders under `volumes:` and DESTINATIONS.
 docker compose up -d
 ```
 
-The app is available at `http://localhost`. The initial admin account is created automatically on first startup.
+Open `http://<server>:8080` and sign in as `admin` with the password from `admin_password.txt`. The admin is created only while no admin exists. After that you can delete the file, but also remove the `INITIAL_ADMIN_*` lines and both `secrets:` entries from `compose.yml`, because Compose refuses to start with a secret file that is gone. If you leave out the `INITIAL_ADMIN_*` settings, the first person to register becomes the admin.
+
+What the example compose file does:
+
+- **Volume `./data` → `/app/data`:** the database, profile photos, device downloads waiting to be fetched, and the installed yt-dlp versions. Back up this folder.
+- **Media folders:** mounted at the paths listed in `DESTINATIONS`, for example `Videos=/media/videos`. Only admins can save there.
+- **`user: "1000:1000"`:** the UID:GID that owns `./data` and the media folders on the host. Without it the container runs as 10001:10001.
+- **Hardening:** `read_only`, `cap_drop: [ALL]`, `no-new-privileges` and a `tmpfs` at `/tmp`.
+
+The image has a built-in health check (`vortexdl healthcheck`).
+
+**Behind a reverse proxy** (Caddy, Traefik, nginx):
+- set `TRUSTED_PROXIES` to the proxy's address range, so client IPs and HTTPS are detected;
+- with `COOKIE_SECURE=auto` (the default), cookies are marked Secure when the request came in over HTTPS;
+- don't buffer `/events`: it is a Server-Sent Events stream.
+
+**No internet at first start?** Jobs stay queued with the status "Waiting for yt-dlp setup", and the app keeps retrying. To use a yt-dlp you provide yourself, set `YTDLP_PATH`; this turns the version manager off. armv7 needs `YTDLP_PATH`, because yt-dlp publishes no single-file build for it.
 
 ### Backing up
 
-The entire application state lives in three directories next to `compose.yml`:
+Stop the container, or use SQLite's online backup, and copy `./data`:
 
 ```sh
-# Database
-cp ./data/app.db ./data/app.db.bak
-
-# Or archive everything
-tar -czf vortex-backup-$(date +%Y%m%d).tar.gz data/ uploads/ downloads/
+docker compose stop && tar -czf vortex-backup-$(date +%Y%m%d).tar.gz data && docker compose start
 ```
-
-### Versioned images
-
-Images are tagged by version and by `latest`:
-
-```
-ghcr.io/peterkelemen2/vortex-dl:latest
-ghcr.io/peterkelemen2/vortex-dl:0.1.0
-ghcr.io/peterkelemen2/vortex-dl:v0.1.0
-```
-
-Pin to a specific version in production to avoid unintended updates.
 
 ---
 
-## Local development
+## Upgrading from the Python version
 
-### Prerequisites
+The Go server takes over the Python version's data volume in place:
+- The database is migrated on the first start.
+- Passwords keep working. Each one is re-hashed with argon2id the next time its user signs in.
+- Profile photos are re-encoded from the old `uploads` folder.
 
-- Python 3.12
-- Node.js 22
-- `ffmpeg` on your `PATH`
+What changes for users:
+- **Everyone signs in once more.** Old sessions and API keys stop working.
+- **2FA is gone.** Users who had it sign in with their password alone.
+- **SFTP remote machines are gone.** Admins save to server folders (`DESTINATIONS`) instead. Old remote jobs stay in the history.
+- The app listens on **port 8080** (it was 80), and nginx and supervisord are gone.
 
-### Backend
+### Steps
+
+1. **Back up the old volumes.** The Python version can't read the new password hashes, so a rollback needs this copy:
+   ```sh
+   docker compose stop
+   tar -czf vortex-python-backup.tar.gz data uploads downloads
+   ```
+2. **Change `compose.yml`** to the new layout (see `docker-compose.example.yml`):
+   - Keep `./data:/app/data`.
+   - Mount the old uploads read-only, so the photos can be imported: `./uploads:/app/uploads:ro`. Keep it until the log's import summary says `skipped=0`. Photos that can't be found are kept and retried at every start, never deleted.
+   - Old finished downloads stay in `./downloads`. To browse them as a server folder, mount it and add it to `DESTINATIONS`, for example `- ./downloads:/media/old` with `DESTINATIONS: "Old=/media/old,…"`.
+   - Change the port to `8080:8080`.
+   - Remove the old `healthcheck:` block: it calls `curl`, which the new image doesn't have, so the container would stay "unhealthy". The image brings its own health check.
+   - Remove `JWT_SECRET`, `CORS_ORIGINS`, `COOKIE_SAMESITE`, `REMOTE_SECRET_KEY` and the `PROFILE_IMAGE_*` sizes, also from an `env_file:`. The server logs a warning for each old setting it ignores.
+   - `SECURE_COOKIES`, `SQLALCHEMY_DATABASE_URI` and `FRONTEND_URL` are still read; their new names are `COOKIE_SECURE`, `DATABASE_PATH` and `PUBLIC_URL`.
+3. **Start it:** `docker compose pull && docker compose up -d`, then follow `docker compose logs -f`. You should see the migrations applied, the photo import summary and the yt-dlp install.
+4. **Sign in** with an existing account. If a login fails, set a new password from the command line: `docker compose exec vortex-dl vortexdl user set-password --username NAME`.
+
+The old image also ran as UID 10001, so the volume's file owner doesn't change. If you add `user:` (the example compose file has `1000:1000`), `chown -R` the folders to that UID first.
+
+**Automatic image updates** (Watchtower and the like): the Go version is published as `:latest`. If an old install follows `:latest`, it would get the new image on the old compose file, without the backup step and on the wrong port. Pin the old version's tag until you have done the steps above.
+
+### Checking an upgrade before you switch
+
+Run the new image on a **copy** of the old volume and sign in with a real account:
 
 ```sh
-cd backend
-
-# Create a .env file
-cat > .env <<EOF
-JWT_SECRET=$(python -c "import secrets; print(secrets.token_hex(32))")
-SQLALCHEMY_DATABASE_URI=sqlite+aiosqlite:///./app.db
-CORS_ORIGINS=http://localhost:5173
-INITIAL_ADMIN_USERNAME=admin
-INITIAL_ADMIN_EMAIL=admin@example.com
-INITIAL_ADMIN_PASSWORD=Admin1234!
-EOF
-
-pip install -r requirements.txt
-alembic upgrade head
-uvicorn app.main:app --reload
+# sudo keeps the owner (UID 10001), so the container can write the copy.
+sudo cp -a data /tmp/vortex-upgrade-test
+sudo cp -a uploads /tmp/vortex-upgrade-uploads
+docker run --rm -p 18080:8080 \
+  -v /tmp/vortex-upgrade-test:/app/data \
+  -v /tmp/vortex-upgrade-uploads:/app/uploads:ro \
+  ghcr.io/peterkelemen2/vortex-dl:latest
+# In another terminal:
+curl -si -c /tmp/jar -H 'Content-Type: application/json' \
+  -d '{"username":"YOUR_USER","password":"YOUR_PASSWORD"}' http://localhost:18080/auth/login | head -1   # HTTP/1.1 200 OK
+curl -s -b /tmp/jar http://localhost:18080/auth/me
 ```
 
-### Frontend
-
-```sh
-cd frontend
-npm install
-npm run dev
-```
-
-Open `http://localhost:5173`.
-
-### Building and testing the combined Docker image locally
-
-```sh
-# Build from the repo root
-docker build -t vortex-dl-test .
-
-# Create a test env file
-echo "JWT_SECRET=$(openssl rand -hex 32)" > test.env
-echo "INITIAL_ADMIN_USERNAME=admin" >> test.env
-echo "INITIAL_ADMIN_EMAIL=admin@example.com" >> test.env
-echo "INITIAL_ADMIN_PASSWORD=Admin1234!" >> test.env
-echo "CORS_ORIGINS=http://localhost:8080" >> test.env
-
-# Run it
-docker compose -f docker-compose.local.yml up
-```
-
-The app is available at `http://localhost:8080`.
+A smaller version runs in the test suite (`TestUpgradeFromPythonVolume` in `internal/app`). It uses a database built from the schema the Go code expects of a Python install (`00001_legacy_baseline.sql`), not one made by the Python version itself, so it doesn't replace this check on a copy of your real data.
 
 ---
 
-## Configuration reference
+## Command line
 
-All configuration is via environment variables. Only `JWT_SECRET` is required.
+The binary is also the admin tool. The image has no shell, so run it directly:
 
-### Core
+```sh
+docker compose exec vortex-dl vortexdl user list
+docker compose exec vortex-dl vortexdl user create --username alice --role user --generate
+docker compose exec vortex-dl vortexdl user set-password --username alice    # asks for the password
+docker compose exec vortex-dl vortexdl user set-role --username alice --role admin
+docker compose exec vortex-dl vortexdl user revoke-sessions --username alice
+docker compose exec vortex-dl vortexdl ytdlp status
+docker compose exec vortex-dl vortexdl ytdlp list
+docker compose exec vortex-dl vortexdl ytdlp install latest --activate
+docker compose exec vortex-dl vortexdl ytdlp use 2026.11.20    # older than the latest: pins it
+docker compose exec vortex-dl vortexdl migrate --status
+```
 
-| Variable          | Default                      | Description                                                                                      |
-| ----------------- | ---------------------------- | ------------------------------------------------------------------------------------------------ |
-| `JWT_SECRET`      | -                            | **Required.** At least 32 random characters. Used to sign JWTs and derive the remote secret key. |
-| `JWT_ISSUER`      | `ytdlp_client`               | JWT `iss` claim.                                                                                 |
-| `JWT_AUDIENCE`    | `ytdlp_client`               | JWT `aud` claim.                                                                                 |
-| `JWT_ALGORITHM`   | `HS256`                      | Signing algorithm. Allowed: `HS256/384/512`, `RS256/384/512`, `ES256/384/512`.                   |
-| `SECURE_COOKIES`  | `false`                      | Set to `true` when serving over HTTPS. Adds `Secure` flag to auth cookies.                       |
-| `COOKIE_SAMESITE` | `lax`                        | `lax`, `strict`, or `none`.                                                                      |
-| `CORS_ORIGINS`    | `http://localhost:5173`      | Comma-separated list of allowed origins. Wildcards are not allowed (credentialed CORS).          |
-| `LOG_LEVEL`       | `INFO`                       | Python logging level.                                                                            |
-| `APP_VERSION`     | _(read from `VERSION` file)_ | Override the reported application version.                                                       |
+`vortexdl <command> -h` lists the flags. Without `--generate`, `create` and `set-password` ask for the password, or read it with `--password-stdin`, so it doesn't end up in your shell history. `set-password` and `set-role` sign the user out everywhere.
 
-### Database
+---
 
-| Variable                  | Default                                | Description                         |
-| ------------------------- | -------------------------------------- | ----------------------------------- |
-| `SQLALCHEMY_DATABASE_URI` | `sqlite+aiosqlite:////app/data/app.db` | SQLAlchemy async connection string. |
+## Configuration
 
-### Admin bootstrap
+Everything is set with environment variables. Each one can also be read from a file with the `_FILE` suffix (for example `SMTP_PASSWORD_FILE=/run/secrets/smtp`), which is the safer way to pass secrets. Durations use Go syntax (`90m`, `24h`). Sizes accept `MB`/`MiB`/`GB`/`GiB`.
 
-| Variable                                 | Default | Description                                          |
-| ---------------------------------------- | ------- | ---------------------------------------------------- |
-| `INITIAL_ADMIN_USERNAME`                 | -       | Username for the initial admin account.              |
-| `INITIAL_ADMIN_EMAIL`                    | -       | Email for the initial admin account.                 |
-| `INITIAL_ADMIN_PASSWORD`                 | -       | Password for the initial admin account.              |
-| `ADMIN_BOOTSTRAP_FORCE_ELEVATE_EXISTING` | `false` | If the username already exists, promote it to admin. |
+### Server
 
-### Email
+| Variable | Default | Description |
+|---|---|---|
+| `LISTEN_ADDR` | `:8080` | Listen address. |
+| `DATABASE_PATH` | `/app/data/app.db` | SQLite file. The other data folders default to its folder. |
+| `MIGRATE_ON_START` | `true` | Apply database migrations on start. With `false`, run `vortexdl migrate` yourself. |
+| `LOG_LEVEL` / `LOG_FORMAT` | `info` / `json` | `debug`, `info`, `warn`, `error` / `json`, `text`. |
+| `PUBLIC_URL` | – | The address users open, for links in emails. Required with `SMTP_HOST`. |
+| `TRUSTED_PROXIES` | – | CIDRs of reverse proxies whose `X-Forwarded-For`/`-Proto` headers are believed. |
+| `TZ` | `UTC` | Time zone, used for the nightly yt-dlp check. |
 
-When `SMTP_HOST` is unset the application runs in console mode: emails are printed to the log instead of sent.
+### Accounts and sessions
 
-| Variable                                | Default                 | Description                                      |
-| --------------------------------------- | ----------------------- | ------------------------------------------------ |
-| `SMTP_HOST`                             | -                       | SMTP server hostname. Unset = console mode.      |
-| `SMTP_PORT`                             | `587`                   | SMTP port.                                       |
-| `SMTP_USERNAME`                         | -                       | SMTP auth username.                              |
-| `SMTP_PASSWORD`                         | -                       | SMTP auth password.                              |
-| `SMTP_USE_TLS`                          | `true`                  | STARTTLS.                                        |
-| `SMTP_USE_SSL`                          | `false`                 | SMTPS (implicit TLS).                            |
-| `SMTP_TIMEOUT`                          | `10`                    | Connection timeout in seconds.                   |
-| `EMAIL_FROM`                            | `no-reply@localhost`    | Sender address.                                  |
-| `EMAIL_FROM_NAME`                       | _(APP_NAME)_            | Sender display name.                             |
-| `REQUIRE_EMAIL_VERIFICATION`            | `false`                 | Block login until email is verified.             |
-| `EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS` | `24`                    | Verification link lifetime.                      |
-| `PASSWORD_RESET_TOKEN_EXPIRE_MINUTES`   | `30`                    | Password reset link lifetime.                    |
-| `FRONTEND_URL`                          | `http://localhost:5173` | Base URL used to build links in outgoing emails. |
+| Variable | Default | Description |
+|---|---|---|
+| `REGISTRATION_MODE` | `first-user` | `first-user` (only the first account self-registers and becomes admin), `open`, or `disabled`. |
+| `INITIAL_ADMIN_USERNAME`, `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_PASSWORD_FILE` | – | Create this admin on start while no admin exists. A deleted password file is fine once an admin exists. |
+| `COOKIE_SECURE` | `auto` | `auto` (Secure when the request is HTTPS), `true`, `false`. |
+| `SESSION_IDLE_TIMEOUT` | `168h` | A session ends after this long unused. |
+| `SESSION_MAX_LIFETIME` | `720h` | And after this long in any case. |
+| `RATE_LIMIT_ENABLED` | `true` | Turn the limits below on or off. |
+| `RATE_LIMIT_LOGIN`, `RATE_LIMIT_REGISTER` | `5/minute` | Per client IP. |
+| `RATE_LIMIT_PASSWORD_RESET`, `RATE_LIMIT_EMAIL_VERIFICATION` | `5/hour` | Per client IP. |
+| `RATE_LIMIT_DOWNLOAD` | `20/minute` | New jobs per user. |
 
-### Rate limiting
+### Email (optional)
 
-| Variable                        | Default     |
-| ------------------------------- | ----------- |
-| `RATE_LIMIT_ENABLED`            | `true`      |
-| `RATE_LIMIT_LOGIN`              | `5/minute`  |
-| `RATE_LIMIT_REGISTER`           | `5/minute`  |
-| `RATE_LIMIT_REFRESH`            | `30/minute` |
-| `RATE_LIMIT_PASSWORD_RESET`     | `5/hour`    |
-| `RATE_LIMIT_EMAIL_VERIFICATION` | `5/hour`    |
+Without `SMTP_HOST`, email is off: no verification, and password resets go through the CLI.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SMTP_HOST`, `SMTP_PORT` | –, `587` | Mail server. |
+| `SMTP_USERNAME`, `SMTP_PASSWORD_FILE` | – | Login. |
+| `SMTP_SECURITY` | `starttls` | `starttls`, `tls` (implicit, usually port 465) or `none`. |
+| `SMTP_TIMEOUT` | `10s` | |
+| `EMAIL_FROM`, `EMAIL_FROM_NAME` | –, `VortexDL` | Sender. `EMAIL_FROM` is required with `SMTP_HOST`. |
+| `REQUIRE_EMAIL_VERIFICATION` | `false` | Users must verify their email before they can sign in. |
+| `EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS` | `24` | |
+| `PASSWORD_RESET_TOKEN_EXPIRE_MINUTES` | `30` | |
 
 ### Downloads
 
-| Variable                       | Default                | Description                                                                             |
-| ------------------------------ | ---------------------- | --------------------------------------------------------------------------------------- |
-| `DOWNLOAD_DIR`                 | `./downloads`          | Root directory for downloaded files. Per-user subdirectories are created automatically. |
-| `DOWNLOAD_MAX_FILE_SIZE_BYTES` | `10737418240` (10 GiB) | Maximum size of a single downloaded file.                                               |
-| `JOB_WORKER_CONCURRENCY`       | `2`                    | Number of concurrent download workers.                                                  |
+| Variable | Default | Description |
+|---|---|---|
+| `DESTINATIONS` | `Downloads=/downloads` | Server folders admins can save to: `Name=/path,Name2=/path2`. Each must exist and be writable, or the server won't start. The default is used only if `/downloads` exists. |
+| `ALLOW_CREATE_FOLDERS` | `true` | Admins may create subfolders from the folder browser. |
+| `BROWSE_MAX_ENTRIES` | `1000` | Folder browser limit. |
+| `UMASK` | `002` | Permissions of files moved into destinations. |
+| `FILENAME_MODE` | `default` | `windows` also replaces characters that Windows/SMB shares refuse. |
+| `DEVICE_DOWNLOAD_DIR` | `<data>/device-downloads` | Where device downloads wait to be fetched. |
+| `DEVICE_DOWNLOAD_RETENTION` | `24h` | How long they wait. |
+| `DEVICE_DOWNLOAD_QUOTA` | `20GiB` | Per user, `0` for no limit. |
+| `MIN_FREE_BYTES` | `1GiB` | Jobs are refused when less is free. |
+| `DOWNLOAD_MAX_FILE_SIZE` | `10GiB` | Per file. |
+| `JOB_WORKER_CONCURRENCY` | `2` | Parallel downloads. |
+| `PLAYLIST_MAX_ITEMS` | `100` | |
+| `ALLOW_PRIVATE_DOWNLOAD_TARGETS` | `false` | Allow URLs that resolve to private or LAN addresses. |
+| `FFMPEG_PATH` | `ffmpeg` on `PATH` | Set in the image. |
 
-### Remote machines (SFTP)
+### yt-dlp
 
-| Variable                    | Default                     | Description                                                                                   |
-| --------------------------- | --------------------------- | --------------------------------------------------------------------------------------------- |
-| `REMOTE_SECRET_KEY`         | _(derived from JWT_SECRET)_ | Fernet key for encrypting stored SSH passwords. Set explicitly to decouple from JWT rotation. |
-| `SSH_CONNECT_TIMEOUT`       | `15`                        | SSH connection timeout in seconds.                                                            |
-| `REMOTE_BROWSE_MAX_ENTRIES` | `1000`                      | Maximum directory entries returned per browse call.                                           |
+| Variable | Default | Description |
+|---|---|---|
+| `YTDLP_PATH` | – | Use this yt-dlp and turn the version manager off. |
+| `YTDLP_DIR` | `<data>/yt-dlp` | Installed versions. |
+| `YTDLP_CHECK_TIME` | `00:00` | Nightly update check (local time, plus up to 15 min). |
+| `YTDLP_MAX_BYTES` | `200MiB` | Largest release file accepted. |
+| `YTDLP_ASSET` | by CPU | Release file to use, for example `yt-dlp_linux_aarch64`. |
+| `YTDLP_RELEASES_URL` | `https://api.github.com` | A mirror of GitHub's release API. |
+| `GITHUB_TOKEN` | – | Raises GitHub's rate limit (sent only to `api.github.com`). |
+| `YTDLP_CACHE_DIR` | `<data>/cache/yt-dlp` | yt-dlp's own cache. |
 
-### Profile images
+The update mode (notify, install, off) and the channel (stable, nightly) are set in the app: Settings → yt-dlp.
 
-| Variable                               | Default          | Description                                            |
-| -------------------------------------- | ---------------- | ------------------------------------------------------ |
-| `PROFILE_IMAGE_UPLOAD_DIR`             | `./uploads`      | Root directory for uploaded files.                     |
-| `PROFILE_IMAGE_UPLOAD_SUBDIR`          | `profile_images` | Subdirectory within the upload root.                   |
-| `PROFILE_IMAGE_URL_PATH`               | `/uploads`       | URL path the backend mounts the upload directory at.   |
-| `PROFILE_IMAGE_MAX_SIZE_MB`            | `5`              | Maximum upload size in megabytes.                      |
-| `PROFILE_IMAGE_VARIANT_AVATAR_SIZE`    | `120`            | Avatar variant size in pixels.                         |
-| `PROFILE_IMAGE_VARIANT_THUMBNAIL_SIZE` | `200`            | Thumbnail variant size in pixels.                      |
-| `PROFILE_IMAGE_VARIANT_PREVIEW_SIZE`   | `420`            | Preview variant size in pixels.                        |
-| `PROFILE_IMAGE_VARIANT_QUALITY`        | `85`             | JPEG quality for generated variants.                   |
-| `PROFILE_IMAGE_VARIANT_SEPARATOR`      | `__`             | Filename separator between base name and variant name. |
+### Profile photos
+
+| Variable | Default | Description |
+|---|---|---|
+| `PROFILE_IMAGE_DIR` | `<data>/avatars` | Stored photos. |
+| `PROFILE_IMAGE_MAX_SIZE_MB` | `5` | Largest upload. |
+| `PROFILE_IMAGE_UPLOAD_DIR` | `/app/uploads` | The Python version's uploads, imported once. |
 
 ---
 
-## API reference
+## Development
 
-### Health
+You need Go (the version in `go.mod`) and, for the frontend, Node.js 22.
 
-| Method | Path      | Auth | Description                                     |
-| ------ | --------- | ---- | ----------------------------------------------- |
-| `GET`  | `/health` | None | Returns `{"status":"ok","version":"<version>"}` |
-
-### Auth (`/auth`)
-
-| Method   | Path                                  | Auth           | Description                                           |
-| -------- | ------------------------------------- | -------------- | ----------------------------------------------------- |
-| `POST`   | `/auth/register`                      | None           | Register a new user                                   |
-| `POST`   | `/auth/login`                         | None           | Login; issues access token and refresh cookie         |
-| `POST`   | `/auth/refresh`                       | Refresh cookie | Rotate refresh token and issue new access token       |
-| `POST`   | `/auth/logout`                        | Access token   | Revoke current refresh session                        |
-| `POST`   | `/auth/request-verification`          | Access token   | Send email verification link                          |
-| `POST`   | `/auth/verify-email`                  | None           | Verify email with token from link                     |
-| `POST`   | `/auth/request-password-reset`        | None           | Send password reset link                              |
-| `POST`   | `/auth/reset-password`                | None           | Reset password with token from link                   |
-| `GET`    | `/auth/me`                            | Access token   | Get current user                                      |
-| `PATCH`  | `/auth/me`                            | Access token   | Update username or password                           |
-| `POST`   | `/auth/me/avatar`                     | Access token   | Upload a new profile image                            |
-| `PATCH`  | `/auth/me/avatar/{image_id}`          | Access token   | Save crop for a profile image                         |
-| `PATCH`  | `/auth/me/avatar/{image_id}/activate` | Access token   | Make a previous image active                          |
-| `GET`    | `/auth/me/avatars`                    | Access token   | List recent profile images                            |
-| `GET`    | `/auth/sessions`                      | Access token   | List active refresh sessions                          |
-| `DELETE` | `/auth/sessions`                      | Access token   | Revoke all sessions                                   |
-| `DELETE` | `/auth/sessions/current`              | Access token   | Revoke current session                                |
-| `DELETE` | `/auth/sessions/{session_id}`         | Access token   | Revoke a specific session                             |
-| `GET`    | `/auth/2fa/status`                    | Access token   | Get 2FA enabled status                                |
-| `POST`   | `/auth/2fa/setup`                     | Access token   | Begin 2FA setup; returns QR code URI and backup codes |
-| `POST`   | `/auth/2fa/verify`                    | Access token   | Confirm 2FA setup with a TOTP code                    |
-| `POST`   | `/auth/2fa/disable`                   | Access token   | Disable 2FA (requires account password)               |
-| `POST`   | `/auth/2fa/backup-codes`              | Access token   | Regenerate backup codes (requires current TOTP)       |
-
-### Jobs (`/jobs`)
-
-| Method | Path                    | Auth                       | Description                                 |
-| ------ | ----------------------- | -------------------------- | ------------------------------------------- |
-| `POST` | `/jobs`                 | Access token               | Enqueue a new download job                  |
-| `GET`  | `/jobs`                 | Access token               | List jobs (paginated, filterable by status) |
-| `GET`  | `/jobs/{job_id}`        | Access token               | Get a single job                            |
-| `GET`  | `/jobs/{job_id}/file`   | Access token               | Download the completed file                 |
-| `POST` | `/jobs/{job_id}/cancel` | Access token               | Cancel a queued or running job              |
-| `POST` | `/jobs/{job_id}/retry`  | Access token               | Re-enqueue a failed or cancelled job        |
-| `GET`  | `/jobs/stream`          | Access token (query param) | SSE stream for real-time job progress       |
-
-**Job create payload**:
-
-```json
-{
-  "url": "https://...",
-  "quality": "best | 1080p | 720p | 480p | 360p | audio_only",
-  "audio_format": "none | aac | mp3 | opus | flac",
-  "container": "best | mp4 | mkv | webm",
-  "embed_subtitles": false,
-  "embed_thumbnail": false,
-  "destination": "local | remote | both",
-  "remote_machine_id": null
-}
+```sh
+make test          # all Go tests with the race detector (no network needed)
+make vet           # go vet + gofmt check
+make web           # build the frontend into web/dist (embedded by the next build)
+make build         # bin/vortexdl
+make docker        # the image, tagged vortex-dl:$(cat VERSION) and vortex-dl:local
+make ffmpeg-matrix # only the minimal ffmpeg and its feature test matrix
 ```
 
-### API keys (`/auth/api-keys`)
+To run locally against a yt-dlp you have installed:
 
-| Method   | Path                      | Auth         | Description          |
-| -------- | ------------------------- | ------------ | -------------------- |
-| `GET`    | `/auth/api-keys`          | Access token | List API keys        |
-| `POST`   | `/auth/api-keys`          | Access token | Create a new API key |
-| `DELETE` | `/auth/api-keys/{key_id}` | Access token | Revoke a key         |
+```sh
+DATABASE_PATH=./dev/app.db YTDLP_PATH=$(command -v yt-dlp) DESTINATIONS=Videos=$HOME/Videos \
+  LOG_FORMAT=text ./bin/vortexdl serve
+```
 
-### Admin (`/admin`)
+For frontend work, run the Go server on :8080 and `cd frontend && npm ci && npm run dev`. Vite proxies the API to `BACKEND_PROXY_URL` (default `http://localhost:8080`).
 
-| Method   | Path                                          | Auth  | Description                             |
-| -------- | --------------------------------------------- | ----- | --------------------------------------- |
-| `GET`    | `/admin/users`                                | Admin | List users (paginated)                  |
-| `PATCH`  | `/admin/users/{user_id}`                      | Admin | Update user role, username, or password |
-| `DELETE` | `/admin/users/{user_id}`                      | Admin | Delete a user                           |
-| `GET`    | `/admin/roles`                                | Admin | List roles                              |
-| `GET`    | `/admin/audit-logs`                           | Admin | List audit log entries (filterable)     |
-| `GET`    | `/admin/remote-machines`                      | Admin | List remote machines                    |
-| `POST`   | `/admin/remote-machines`                      | Admin | Create a remote machine                 |
-| `PATCH`  | `/admin/remote-machines/{id}`                 | Admin | Update a remote machine                 |
-| `DELETE` | `/admin/remote-machines/{id}`                 | Admin | Delete a remote machine                 |
-| `POST`   | `/admin/remote-machines/{id}/test`            | Admin | Test SSH/SFTP connection                |
-| `GET`    | `/admin/remote-machines/{id}/users`           | Admin | List users assigned to a machine        |
-| `POST`   | `/admin/remote-machines/{id}/users/{user_id}` | Admin | Assign a user to a machine              |
-| `DELETE` | `/admin/remote-machines/{id}/users/{user_id}` | Admin | Unassign a user                         |
-
-### Remote machines (user) (`/remote-machines`)
-
-| Method | Path                           | Auth         | Description                            |
-| ------ | ------------------------------ | ------------ | -------------------------------------- |
-| `GET`  | `/remote-machines`             | Access token | List machines assigned to current user |
-| `GET`  | `/remote-machines/{id}/browse` | Access token | Browse a directory on the machine      |
+Layout: `cmd/vortexdl` (entry point), `internal/…` (one package per concern: `httpapi`, `auth`, `users`, `jobs`, `library`, `ytdlp`, `ytdlp/manager`, `media`, `avatars`, `store`, `audit`, …), `frontend/` (Vue 3), `web/` (embeds the built frontend), `docker/` (ffmpeg build and test matrix).
 
 ---
 
 ## Security model
 
-- **Passwords** are hashed with bcrypt (passlib). Plaintext is never written anywhere.
-- **Refresh tokens** are hashed with SHA-256 before storage. The plaintext token is only ever in memory or in a cookie.
-- **JWT algorithm allowlist** prevents selection of the `none` algorithm regardless of configuration.
-- **CORS** is configured to reject wildcard origins when credentials are enabled.
-- **CSRF** cookies are validated on all state-changing requests.
-- **Rate limiting** is applied per-endpoint to slow credential stuffing and enumeration attacks.
-- **Account enumeration** is prevented with constant-time authentication and generic success messages on email flows.
-- **Path traversal** in file downloads is prevented by resolving paths and asserting they are within the user's download directory. Remote SFTP paths are constrained to the machine's configured download folder.
-- **SSH passwords** are encrypted at rest with Fernet symmetric encryption. The key defaults to a derivative of `JWT_SECRET` but can be set independently via `REMOTE_SECRET_KEY`.
-- **SSH host keys** are pinned on first successful connection (TOFU). Subsequent connections reject a changed fingerprint.
-- **Decompression bomb prevention** is applied to all uploaded images (16 MP / 8000px hard limits).
-- **Security headers** are set on every response: `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`. HSTS is added when `SECURE_COOKIES=true`.
-- **Audit logs** are append-only and survive user deletion.
+- **Passwords:** hashed with argon2id behind a concurrency limit. Hashes from the Python version (bcrypt) are verified once and then re-hashed.
+- **Sessions:** opaque random tokens in an `HttpOnly`, `SameSite=Lax` cookie; only their SHA-256 is stored. Changing a password or role ends the user's sessions.
+- **Request checks:** cross-origin state-changing requests are refused (Fetch metadata / Origin check), and JSON bodies with unknown fields are rejected.
+- **Headers on every response:** a strict Content-Security-Policy, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`. HSTS is added when cookies are Secure.
+- **Downloads:** yt-dlp runs with plugins off and its network access goes through a guard that blocks private, loopback and link-local addresses (unless `ALLOW_PRIVATE_DOWNLOAD_TARGETS`). ffmpeg in the image has networking compiled out.
+- **Server folders:** only admins can write to them. All paths go through Go's `os.Root`, so `..` and symlinks can't escape a destination. Files are never overwritten. A user who loses the admin role while a job runs gets a failed job, not a file.
+- **yt-dlp updates:** only from GitHub over HTTPS. Each release's checksum file must carry a valid signature from yt-dlp's release key (pinned by fingerprint), the binary must match the checksum, stay under the size cap, and print the expected version before it is used.
+- **Profile photos:** the type is detected from the bytes, and the dimensions are checked before decoding. Photos are re-encoded with all metadata removed and served only to signed-in users, with `nosniff`.
+- **Admin safety:** the last admin can't be demoted or deleted. Destructive admin actions need the target's username typed again.
+- **Audit log:** each change and its audit record are written in the same transaction. The log keeps its records when a user is deleted.
+- **Container:** distroless, non-root, no shell, read-only root filesystem in the example.

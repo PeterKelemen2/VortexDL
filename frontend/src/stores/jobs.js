@@ -1,8 +1,22 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { api } from '@/utils/api'
+import { api, notifyUnauthorized } from '@/utils/api'
 import { useAuthStore } from '@/stores/auth'
+import { useYtdlpStore } from '@/stores/ytdlp'
 import { useToast } from '@/composables/useToast'
+
+// Trigger a browser download of a same-origin URL. The response carries
+// `Content-Disposition: attachment`, so the page doesn't navigate; the
+// session cookie goes with the request. Nothing is buffered in memory.
+function triggerDownload(url) {
+  const a = document.createElement('a')
+  a.href = url
+  a.download = ''
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
 
 export const useJobsStore = defineStore('jobs', () => {
   const auth = useAuthStore()
@@ -18,6 +32,9 @@ export const useJobsStore = defineStore('jobs', () => {
 
   const AUTO_DOWNLOAD_KEY = 'dl_auto_download'
   const autoDownload = ref(localStorage.getItem(AUTO_DOWNLOAD_KEY) === 'true')
+  // Jobs already auto-downloaded in this tab, so a repeated `job_update`
+  // for a finished job doesn't download it twice. Cleared on retry.
+  const autoDownloaded = new Set()
 
   function setAutoDownload(val) {
     autoDownload.value = val
@@ -35,18 +52,14 @@ export const useJobsStore = defineStore('jobs', () => {
   const SSE_BASE_DELAY = 1000
   const SSE_MAX_DELAY = 30000
 
-  function _onRefresh(token) {
-    auth.setAccessToken(token)
-  }
-
   async function fetchJobs() {
     loading.value = true
     try {
-      const res = await api.listJobs(
-        { page: page.value, pageSize: pageSize.value, status: statusFilter.value || null },
-        auth.accessToken,
-        _onRefresh,
-      )
+      const res = await api.listJobs({
+        page: page.value,
+        pageSize: pageSize.value,
+        status: statusFilter.value || null,
+      })
       jobs.value = res.items
       total.value = res.total
     } finally {
@@ -55,9 +68,9 @@ export const useJobsStore = defineStore('jobs', () => {
   }
 
   async function startDownload(payload) {
-    const job = await api.createDownloadJob(payload, auth.accessToken, _onRefresh)
+    const job = await api.createDownloadJob(payload)
     // Prepend if we're on the first page so the user sees it immediately.
-    if (page.value === 1) {
+    if (page.value === 1 && !jobs.value.some((j) => j.id === job.id)) {
       jobs.value = [job, ...jobs.value].slice(0, pageSize.value)
       total.value += 1
     }
@@ -65,27 +78,40 @@ export const useJobsStore = defineStore('jobs', () => {
   }
 
   async function cancelJob(jobId) {
-    const updated = await api.cancelJob(jobId, auth.accessToken, _onRefresh)
+    const updated = await api.cancelJob(jobId)
     _mergeJob(updated)
     return updated
   }
 
   async function retryJob(jobId) {
-    const updated = await api.retryJob(jobId, auth.accessToken, _onRefresh)
+    const updated = await api.retryJob(jobId)
     _mergeJob(updated)
     return updated
   }
 
-  async function downloadFile(jobId) {
-    const { blob, filename } = await api.downloadJobFile(jobId, auth.accessToken, _onRefresh)
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
+  async function deleteJob(jobId) {
+    await api.deleteJob(jobId)
+    const before = jobs.value.length
+    jobs.value = jobs.value.filter((j) => j.id !== jobId)
+    if (jobs.value.length !== before) total.value = Math.max(0, total.value - 1)
+    autoDownloaded.delete(jobId)
+  }
+
+  function availableFiles(job) {
+    return (job?.files ?? []).filter((f) => f.available)
+  }
+
+  // One file: that file. Several (a playlist): the zip archive.
+  function downloadJob(job) {
+    const files = availableFiles(job)
+    if (files.length === 0) throw new Error('The files of this job are no longer available.')
+    triggerDownload(
+      job.files.length === 1 ? api.jobFileUrl(job.id, files[0].index) : api.jobArchiveUrl(job.id),
+    )
+  }
+
+  function downloadFile(jobId, index) {
+    triggerDownload(api.jobFileUrl(jobId, index))
   }
 
   function _mergeJob(job) {
@@ -96,59 +122,120 @@ export const useJobsStore = defineStore('jobs', () => {
     } else if (page.value === 1 && (!statusFilter.value || statusFilter.value === job.status)) {
       jobs.value = [job, ...jobs.value].slice(0, pageSize.value)
     }
-    // Auto-download: trigger when a job transitions into finished with a local file.
+
+    if (job.status === 'queued' || job.status === 'running') {
+      autoDownloaded.delete(job.id)
+    }
+
+    // Auto-download: when a device job turns finished with files to fetch.
     if (
       autoDownload.value &&
       job.status === 'finished' &&
-      job.result?.local_available &&
-      previous?.status !== 'finished'
+      job.destination === 'device' &&
+      previous?.status !== 'finished' &&
+      !autoDownloaded.has(job.id) &&
+      availableFiles(job).length > 0
     ) {
-      downloadFile(job.id).catch(() => {
+      autoDownloaded.add(job.id)
+      try {
+        downloadJob(job)
+      } catch {
         toast.error('Automatic download failed. Use the download button to retry.')
-      })
+      }
+    }
+  }
+
+  function _parse(evt) {
+    try {
+      return JSON.parse(evt.data)
+    } catch {
+      return null
     }
   }
 
   function connectSSE() {
-    if (eventSource || !auth.accessToken) return
-    const url = api.jobStreamUrl(auth.accessToken)
-    eventSource = new EventSource(url)
+    if (eventSource || !auth.isAuthenticated) return
+    // Same-origin EventSource: the session cookie goes with it, no token in the URL.
+    eventSource = new EventSource(api.eventsUrl)
+
     eventSource.addEventListener('open', () => {
       sseConnected.value = true
-      // Successful connection: reset the backoff window.
+    })
+
+    // First event on every connection. The server doesn't replay missed
+    // events, so reload what we show.
+    eventSource.addEventListener('ready', () => {
+      sseConnected.value = true
       reconnectAttempts = 0
+      fetchJobs().catch(() => {})
+      if (auth.isAdmin) useYtdlpStore().fetchStatus()
     })
+
     eventSource.addEventListener('job_update', (evt) => {
-      try {
-        const parsed = JSON.parse(evt.data)
-        if (parsed?.data) _mergeJob(parsed.data)
-      } catch {
-        // ignore malformed event
-      }
+      const job = _parse(evt)
+      if (job?.id) _mergeJob(job)
     })
+
+    eventSource.addEventListener('ytdlp_install', (evt) => {
+      useYtdlpStore().onInstallEvent(_parse(evt))
+    })
+    eventSource.addEventListener('ytdlp_update_available', (evt) => {
+      useYtdlpStore().onUpdateAvailableEvent(_parse(evt))
+    })
+    eventSource.addEventListener('ytdlp_updated', (evt) => {
+      useYtdlpStore().onUpdatedEvent(_parse(evt))
+    })
+
+    eventSource.addEventListener('session_revoked', async () => {
+      disconnectSSE()
+      // The stream's session ended, but this browser may already hold a newer
+      // one: changing your own password rotates the session cookie. Sign out
+      // only if the current cookie is no good either.
+      try {
+        await api.getCurrentUser({ probe: true })
+      } catch (e) {
+        if (e?.status === 401) {
+          toast.info('Your session was signed out.')
+          notifyUnauthorized()
+        } else {
+          _scheduleReconnect()
+        }
+        return
+      }
+      reconnectAttempts = 0
+      connectSSE()
+    })
+
     eventSource.addEventListener('error', () => {
       sseConnected.value = false
-      // Stop the browser's built-in auto-retry: it would reuse the original URL
-      // with the stale token baked in, which fails silently once the token
-      // expires and produces "connection interrupted" console noise.
-      // Instead, we take over: close the current EventSource and schedule a
-      // fresh reconnect that picks up the current access token.
+      // Take over from the browser's own retry so we control the backoff and
+      // can notice an ended session (an EventSource that gets a 401 just stops).
       disconnectSSE()
-      if (!reconnectTimer) {
-        // Exponential backoff with full jitter to avoid a reconnect stampede
-        // when the server restarts and many clients reconnect at once.
-        const exponential = Math.min(
-          SSE_MAX_DELAY,
-          SSE_BASE_DELAY * 2 ** reconnectAttempts,
-        )
-        const delay = Math.random() * exponential
-        reconnectAttempts += 1
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null
-          connectSSE()
-        }, delay)
-      }
+      _scheduleReconnect()
     })
+  }
+
+  function _scheduleReconnect() {
+    if (reconnectTimer || !auth.isAuthenticated) return
+    // Exponential backoff with full jitter to avoid a reconnect stampede
+    // when the server restarts and many clients reconnect at once.
+    const exponential = Math.min(SSE_MAX_DELAY, SSE_BASE_DELAY * 2 ** reconnectAttempts)
+    const delay = Math.max(500, Math.random() * exponential)
+    reconnectAttempts += 1
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null
+      if (!auth.isAuthenticated) return
+      try {
+        // A 401 here goes through the api's unauthorized handler, which logs out.
+        await api.getCurrentUser()
+      } catch (e) {
+        if (e?.status === 401) return
+        // Server unreachable: keep trying.
+        _scheduleReconnect()
+        return
+      }
+      connectSSE()
+    }, delay)
   }
 
   function disconnectSSE() {
@@ -174,6 +261,17 @@ export const useJobsStore = defineStore('jobs', () => {
     return fetchJobs()
   }
 
+  // On logout: drop everything that belonged to the previous user.
+  function reset() {
+    disconnectSSE()
+    reconnectAttempts = 0
+    jobs.value = []
+    total.value = 0
+    page.value = 1
+    statusFilter.value = ''
+    autoDownloaded.clear()
+  }
+
   return {
     jobs,
     total,
@@ -188,10 +286,14 @@ export const useJobsStore = defineStore('jobs', () => {
     startDownload,
     cancelJob,
     retryJob,
+    deleteJob,
+    downloadJob,
     downloadFile,
+    availableFiles,
     connectSSE,
     disconnectSSE,
     setPage,
     setStatusFilter,
+    reset,
   }
 })

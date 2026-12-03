@@ -703,6 +703,45 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
   - A **weekly scheduled rebuild** picks up base-image security updates. The ffmpeg stage rebuilds only when `FFMPEG_VERSION` is bumped (Renovate or Dependabot can open that PR), and the feature test matrix must pass. yt-dlp updates itself at runtime.
   - A cosign signature and an SBOM come from `docker/build-push-action`.
 
+**As built (phase 6):**
+- **Dockerfile stages:** `web` (Vite) → `build` (Go, cross-compiled, SPA embedded from `web/dist`) → `ffmpeg` → `ffmpeg-test` → `gcr.io/distroless/cc-debian12:nonroot`.
+  - The final stage copies ffmpeg/ffprobe from `ffmpeg-test`, so a failing matrix fails the image.
+  - Runs as `10001:10001`; `/app/data` is 0700. `HEALTHCHECK` is `vortexdl healthcheck`.
+  - `DATABASE_PATH` is deliberately not set in the image. Its default is `/app/data/app.db` anyway, and setting it would hide a Python-era `SQLALCHEMY_DATABASE_URI` pointing elsewhere.
+  - `make docker` builds the image; `make ffmpeg-matrix` builds only up to the matrix.
+- **ffmpeg build** (`docker/ffmpeg/build.sh`, component list in `docker/ffmpeg/components`, shared by the build and the matrix):
+  - ffmpeg 9.1, LAME 3.100 and libopus 1.6.1, each SHA-256-checked and fetched over HTTPS only. Alpine ships no static lame/opus, so both are built from source.
+  - Differences from the flag list above:
+    - `--enable-pthreads` (ffmpeg 9.1 builds no `ffmpeg` program without threads);
+    - `--enable-zlib` with `zlib-static` (the PNG codec needs it);
+    - the thumbnail demuxers are named `image_webp_pipe`, `image_jpeg_pipe` and `image_png_pipe` (the names above would be silently ignored);
+    - added the `ffmetadata` demuxer (chapters), the `mjpeg2jpeg` and `setts` bitstream filters (yt-dlp checks `-bsfs` for `setts`), `subrip` instead of `srt`, and the `ac3` and `vp8` parsers.
+  - The licences of LAME and Opus ship next to ffmpeg's; those of musl and zlib don't yet.
+- **Feature test matrix** (`docker/ffmpeg/test-matrix.sh`, 47 cases):
+  - Test media is made with Alpine's full ffmpeg.
+  - It runs yt-dlp's commands for every quality, container and audio format, plus subtitles, metadata, chapters, thumbnails and the HLS fixup.
+  - It asserts that only the `file` and `pipe` protocols exist and that an `http://` input fails.
+  - A dry run with the host's full ffmpeg 9.1 passed 46 of 47; the one failure was the no-network case, which a full build is expected to fail. The real run needs `docker build` (open item).
+- **Compose:** `docker-compose.example.yml` (hardened: `read_only`, tmpfs `/tmp`, `cap_drop: [ALL]`, `no-new-privileges`, `init: true`, file secret for the bootstrap password). `docker-compose.local.yml` builds from the checkout. `.dockerignore` excludes `.git`, databases and `.env` files in any folder (Vite would bake a `frontend/.env.local` into the bundle).
+- **Bootstrap password file:** `INITIAL_ADMIN_PASSWORD_FILE` naming a deleted file is no longer fatal. Other commands ignore it, and `serve` fails only while no admin exists. Before, deleting the file after the first start made `serve`, `healthcheck` and the CLI exit.
+- **Frontend (minimal adaptation; the redesign is phase 7):**
+  - `api.js`: same-origin `fetch` with the session cookie; errors as `{status, code, message, fields}`; one 401 handler. No token, refresh or CSRF header.
+  - `stores/auth.js`: setup status plus `/auth/me` at start; one-step login.
+  - `stores/jobs.js`: one `EventSource('/events')` per signed-in tab (in `App.vue`), with jittered back-off. Before reconnecting it checks `/auth/me`. On `session_revoked` it signs out only if `/auth/me` also fails: changing your own password rotates the cookie, so the old stream ends while the browser is still signed in.
+  - Downloads use `/jobs/{id}/files/{n}` or `/archive` through an `<a download>`.
+  - The destination picker lists `/destinations` (admins only) with the folder browser and "New folder". The admin user list, audit log and avatar crop use the new endpoints. A yt-dlp settings tab and an admin update banner are new.
+  - Removed: the 2FA, API-key and remote-machine screens and stores, the frontend's own Dockerfile and nginx config, and `utils/env.js`.
+  - CSP fixes: the favicon is a `data:` URL, there is no `blob:` preview, and the loading overlay CSS moved to `public/loading.css`.
+  - Not built here: npm would run third-party binaries. Building it and the browser checklist are open items.
+- **Upgrade test:** `TestUpgradeFromPythonVolume` (`internal/app`) lays out a Python-era volume:
+  - `data/app.db` at alembic `0014` with bcrypt hashes;
+  - `uploads/profile_images/2/me.jpg` with its row and a float crop;
+  - an old download.
+
+  It starts `Serve` on it twice. Both legacy users log in, wrong passwords give 401, the hashes are argon2id after the first run, the photo is imported with the truncated crop and served at 120 px, and the old download is untouched. The database comes from `00001_legacy_baseline.sql`, not from the Python app itself, so the README's Docker check on a copy of the real volume is still to do once.
+- **README** rewritten for the Go version: quick start, upgrade steps (what changes, backup, compose changes, a dry run on a copy, pinning the tag against auto-updaters), CLI, every setting, development and the security model.
+- **Not done from the CI list above:** staticcheck, govulncheck, gosec, the weekly rebuild, cosign and the SBOM. The publish workflow only passes `VERSION` now (it passed the unused `VITE_BACKEND_URL`), and it runs no Go tests before pushing an image.
+
 ---
 
 ## 8. Phased delivery
@@ -716,7 +755,7 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 | **4. Host destinations** ✅ | Destination config and startup checks, admin-only browse and mkdir, staging and atomic move, no-overwrite naming, playlist subfolders, role re-check before the move. | Fuzz tests on subfolder paths. A symlink pointing outside the root is refused. A cancel leaves the library untouched. A regular user gets 403, and a user demoted while the job waits gets a failed job. All covered by tests, including a user demoted *while yt-dlp runs*; see §3.6, "As built". |
 | **4b. yt-dlp manager** ✅ | Release listing (stable/nightly), asset selection, download + SHA-256 + signature check + smoke test, install/activate/rollback/pin, first-run setup with queued jobs held, nightly check, auto-update modes, admin banner + SSE events, `vortexdl ytdlp …` commands. | Against a fake GitHub server (`httptest`): a bad checksum, a bad signature, a binary that fails the smoke test and an oversized asset are each rejected and never activated. First run with no network keeps jobs queued and retries. A pinned version isn't auto-updated. All covered by tests in `internal/ytdlp/manager` (the size cap four ways), plus `TestJobsWaitForYtdlp`. Still to do once: install a real release with the real key and run a real job (see §3.5 and §7, "As built"). |
 | **5. Profile + admin + audit** ✅ | Image pipeline, admin endpoints, last-admin rule, typed audit. | Every mutating endpoint has an audit assertion. Enforced by the coverage check in `internal/httpapi` `TestMain`, with six documented exemptions (see §3.8, "As built"). |
-| **6. Cutover** | New Dockerfile (minimal static ffmpeg stage + feature test matrix, distroless runtime, yt-dlp `/tmp` check), minimal frontend adaptation (`api.js`, `stores/auth.js`, `stores/jobs.js` SSE + file endpoints, error shape; `DestinationSelector` + `RemoteFolderBrowser` repointed at `/destinations`; `RemoteMachinesSettings`, `ApiKeysSettings` and `TwoFactorSettings` removed; login form loses the code step), README. | Upgrade test: the old volume goes in, the Go image starts, and existing users log in. |
+| **6. Cutover** ✅ | New Dockerfile (minimal static ffmpeg stage + feature test matrix, distroless runtime, yt-dlp `/tmp` check), minimal frontend adaptation (`api.js`, `stores/auth.js`, `stores/jobs.js` SSE + file endpoints, error shape; `DestinationSelector` + `RemoteFolderBrowser` repointed at `/destinations`; `RemoteMachinesSettings`, `ApiKeysSettings` and `TwoFactorSettings` removed; login form loses the code step), README. | Upgrade test: the old volume goes in, the Go image starts, and existing users log in. Covered in process by `TestUpgradeFromPythonVolume` (see §7, "As built"). Still to do once: `docker build`, the ffmpeg matrix, a real yt-dlp on distroless, the README's upgrade check on a copy of the real volume, and the frontend build and browser checklist. |
 | **7. Frontend redesign** | Separate track. Generate the TS client from OpenAPI. | — |
 
 **Test strategy:**

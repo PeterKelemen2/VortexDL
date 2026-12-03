@@ -1,51 +1,64 @@
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useJobsStore } from '@/stores/jobs'
+import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
 import DownloadParams from '@/components/DownloadParams.vue'
 import DestinationSelector from '@/components/DestinationSelector.vue'
 import { Download, Loader2 } from 'lucide-vue-next'
 
 const store = useJobsStore()
+const auth = useAuthStore()
 const toast = useToast()
 
 const url = ref('')
 const submitting = ref(false)
 
 const PARAMS_KEY = 'dl_params'
-const DESTINATION_KEY = 'dl_destination'
+// Each admin's last destination choice (regular users always download to their device).
+const destinationKey = computed(() => `dl_destination:${auth.user?.id ?? 'anon'}`)
 
+// DownloadOptions in api/openapi.yaml. Unknown fields are rejected by the
+// server, so only these keys are ever sent.
 const defaultParams = () => ({
   quality: 'best',
   audio_format: 'mp3',
   container: 'auto',
   embed_subtitles: false,
   embed_metadata: false,
-  embed_music_metadata: false,
+  embed_thumbnail: false,
   allow_playlist: false,
-  write_thumbnail: false,
 })
 
 const defaultDestination = () => ({
-  destination_type: 'local',
-  remote_machine_id: null,
-  remote_subfolder: '',
+  destination: 'device',
+  subfolder: '',
 })
 
 function loadParams() {
+  const params = defaultParams()
   try {
-    const saved = localStorage.getItem(PARAMS_KEY)
-    if (saved) return { ...defaultParams(), ...JSON.parse(saved) }
+    const saved = JSON.parse(localStorage.getItem(PARAMS_KEY) || 'null')
+    if (saved && typeof saved === 'object') {
+      // Options saved by the old version: write_thumbnail and embed_music_metadata.
+      if (saved.write_thumbnail) saved.embed_thumbnail = true
+      if (saved.embed_music_metadata) saved.embed_metadata = true
+      for (const key of Object.keys(params)) {
+        if (key in saved) params[key] = saved[key]
+      }
+    }
   } catch {
     // ignore corrupt storage
   }
-  return defaultParams()
+  return params
 }
 
 function loadDestination() {
   try {
-    const saved = localStorage.getItem(DESTINATION_KEY)
-    if (saved) return { ...defaultDestination(), ...JSON.parse(saved) }
+    const saved = JSON.parse(localStorage.getItem(destinationKey.value) || 'null')
+    if (saved && typeof saved.destination === 'string') {
+      return { destination: saved.destination, subfolder: saved.subfolder || '' }
+    }
   } catch {
     // ignore corrupt storage
   }
@@ -70,8 +83,9 @@ watch(
 watch(
   destination,
   (val) => {
+    if (!auth.isAdmin) return
     try {
-      localStorage.setItem(DESTINATION_KEY, JSON.stringify({ ...val }))
+      localStorage.setItem(destinationKey.value, JSON.stringify({ ...val }))
     } catch {
       // storage full or unavailable
     }
@@ -82,6 +96,10 @@ watch(
 function resetForm() {
   // Only clear the URL; params and destination are intentionally kept.
   url.value = ''
+}
+
+function normalizeSubfolder(value) {
+  return (value || '').trim().replace(/^\/+|\/+$/g, '')
 }
 
 async function submit() {
@@ -101,28 +119,30 @@ async function submit() {
     toast.error('Only http and https URLs are supported')
     return
   }
-  if (
-    (destination.destination_type === 'remote' || destination.destination_type === 'both') &&
-    !destination.remote_machine_id
-  ) {
-    toast.error('Select a remote machine')
-    return
+
+  const payload = {
+    url: trimmed,
+    options: { ...params },
+    destination: 'device',
+  }
+  // Host destinations are admin-only; the server re-checks this.
+  if (auth.isAdmin && destination.destination && destination.destination !== 'device') {
+    payload.destination = destination.destination
+    const subfolder = normalizeSubfolder(destination.subfolder)
+    if (subfolder) payload.subfolder = subfolder
   }
 
   submitting.value = true
   try {
-    const payload = {
-      url: trimmed,
-      ...params,
-      destination_type: destination.destination_type,
-      remote_machine_id: destination.remote_machine_id,
-      remote_subfolder: destination.remote_subfolder || null,
-    }
     await store.startDownload(payload)
     toast.success('Download queued')
     resetForm()
   } catch (e) {
-    toast.error(e.message || 'Failed to queue download')
+    if (e.fields) {
+      toast.error(Object.values(e.fields).join(' ') || e.message)
+    } else {
+      toast.error(e.message || 'Failed to queue download')
+    }
   } finally {
     submitting.value = false
   }
@@ -145,7 +165,7 @@ async function submit() {
 
     <DownloadParams v-model="params" />
 
-    <DestinationSelector v-model="destination" />
+    <DestinationSelector v-if="auth.isAdmin" v-model="destination" />
 
     <button
       type="submit"

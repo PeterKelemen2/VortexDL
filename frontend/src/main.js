@@ -2,12 +2,29 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
+import { setUnauthorizedHandler } from './utils/api'
+import { useAuthStore } from './stores/auth'
 import './style.css'
 
 const app = createApp(App)
 
 app.use(createPinia())
 app.use(router)
+
+// A 401 from a session call, or the SSE `session_revoked` event: the session
+// is gone. Forget the user and go to the login page.
+setUnauthorizedHandler(() => {
+  const auth = useAuthStore()
+  if (!auth.user) return
+  auth.clearSession()
+  const current = router.currentRoute.value
+  if (!current.meta.guestOnly) {
+    router.push({
+      name: 'login',
+      query: current.meta.requiresAuth && current.fullPath !== '/' ? { redirect: current.fullPath } : undefined,
+    })
+  }
+})
 
 // Wait for the initial navigation (and its beforeEach guards, which include
 // auth.init()) to complete before mounting. Without this, Vue renders the app

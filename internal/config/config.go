@@ -11,6 +11,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -76,6 +77,11 @@ type BootstrapAdmin struct {
 	Username string
 	Email    string
 	Password string
+	// PasswordFileMissing is set when INITIAL_ADMIN_PASSWORD_FILE names a
+	// file that doesn't exist. Admins often delete it once the account
+	// exists, so this only matters while no admin exists yet; `serve`
+	// checks that, and other commands ignore the bootstrap settings.
+	PasswordFileMissing bool
 }
 
 // Enabled reports whether any INITIAL_ADMIN_* variable is set.
@@ -88,7 +94,7 @@ func (b BootstrapAdmin) Validate() error {
 	if !b.Enabled() {
 		return nil
 	}
-	if b.Username == "" || b.Password == "" {
+	if b.Username == "" || b.Password == "" && !b.PasswordFileMissing {
 		return errors.New("INITIAL_ADMIN_USERNAME and INITIAL_ADMIN_PASSWORD_FILE (or INITIAL_ADMIN_PASSWORD) must both be set to create the initial admin")
 	}
 	return nil
@@ -250,7 +256,14 @@ func Load(getenv func(string) string) (Config, error) {
 	c.Bootstrap = BootstrapAdmin{
 		Username: r.str("INITIAL_ADMIN_USERNAME", ""),
 		Email:    r.str("INITIAL_ADMIN_EMAIL", ""),
-		Password: r.str("INITIAL_ADMIN_PASSWORD", ""),
+	}
+	if f := getenv("INITIAL_ADMIN_PASSWORD_FILE"); f != "" && getenv("INITIAL_ADMIN_PASSWORD") == "" {
+		if _, err := os.Stat(f); errors.Is(err, fs.ErrNotExist) {
+			c.Bootstrap.PasswordFileMissing = true
+		}
+	}
+	if !c.Bootstrap.PasswordFileMissing {
+		c.Bootstrap.Password = r.str("INITIAL_ADMIN_PASSWORD", "")
 	}
 	if getenv("INITIAL_ADMIN_PASSWORD") != "" {
 		c.warn("INITIAL_ADMIN_PASSWORD is deprecated because environment variables are easy to leak; use INITIAL_ADMIN_PASSWORD_FILE")
@@ -266,7 +279,8 @@ func Load(getenv func(string) string) (Config, error) {
 	c.loadYtdlp(&r)
 	c.loadAvatars(&r)
 
-	for _, name := range []string{"JWT_SECRET", "JWT_ISSUER", "JWT_AUDIENCE", "JWT_ALGORITHM", "COOKIE_SAMESITE", "CORS_ORIGINS", "RATE_LIMIT_REFRESH"} {
+	for _, name := range []string{"JWT_SECRET", "JWT_ISSUER", "JWT_AUDIENCE", "JWT_ALGORITHM", "COOKIE_SAMESITE", "CORS_ORIGINS", "RATE_LIMIT_REFRESH",
+		"REMOTE_SECRET_KEY", "SSH_CONNECT_TIMEOUT", "REMOTE_BROWSE_MAX_ENTRIES", "APP_VERSION"} {
 		if getenv(name) != "" {
 			c.warn(name + " is no longer used and can be removed")
 		}

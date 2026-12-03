@@ -1,20 +1,34 @@
+# Local test of an image built from this checkout:
+#   make docker                        # or: docker compose -f docker-compose.local.yml build
+#   mkdir -p test-data test-downloads
+#   docker compose -f docker-compose.local.yml up
+# Then open http://localhost:8080 and register: the first user becomes admin.
+#
+# Optional settings go in test.env (git-ignored), for example SMTP_* or
+# INITIAL_ADMIN_*.
 services:
   vortex-dl:
-    image: vortex-dl-test
+    image: vortex-dl:local
+    build: .
+    # Your own UID:GID, so the test folders stay writable for you and the
+    # container. Change it if `id -u` / `id -g` isn't 1000.
+    user: "1000:1000"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     env_file:
-      - test.env
+      - path: test.env
+        required: false
+    environment:
+      DESTINATIONS: "Downloads=/downloads"
+      LOG_FORMAT: text
+      LOG_LEVEL: debug
     volumes:
       - ./test-data:/app/data
-      - ./test-uploads:/app/uploads
-      - ./test-downloads:/app/downloads
+      - ./test-downloads:/downloads
     ports:
-      - "8080:80"
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-
-volumes: {}
+      - "8080:8080"

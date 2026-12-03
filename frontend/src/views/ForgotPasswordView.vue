@@ -1,9 +1,11 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { api } from '@/utils/api'
+import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
 import TextInput from '@/components/TextInput.vue'
 
+const auth = useAuthStore()
 const toast = useToast()
 const email = ref('')
 const loading = ref(false)
@@ -14,9 +16,9 @@ const canSubmit = computed(() => !loading.value && /.+@.+\..+/.test(email.value)
 async function onSubmit() {
   loading.value = true
   try {
-    const res = await api.requestPasswordReset(email.value.trim())
+    await api.requestPasswordReset(email.value.trim())
     submitted.value = true
-    toast.success(res?.msg || 'If that email exists, a reset link has been sent.')
+    toast.success('If that email exists, a reset link has been sent.')
   } catch (e) {
     toast.error(e.message || 'Something went wrong. Please try again.')
   } finally {
@@ -32,7 +34,15 @@ async function onSubmit() {
     <div class="card">
       <h2>Forgot password</h2>
 
-      <div v-if="submitted" class="space-y-5 text-center">
+      <div v-if="!auth.setup.email_enabled" class="space-y-5 text-center">
+        <p class="text-slate-600 dark:text-slate-300">
+          Password reset by email isn't available on this server. Ask an administrator to set a
+          new password for you.
+        </p>
+        <router-link to="/login" class="text-blue-600 hover:underline">Back to login</router-link>
+      </div>
+
+      <div v-else-if="submitted" class="space-y-5 text-center">
         <p class="text-slate-600 dark:text-slate-300">
           If an account exists for <span class="font-medium">{{ email }}</span
           >, we've sent a password reset link. Please check your inbox.
