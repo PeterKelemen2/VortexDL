@@ -481,30 +481,91 @@ Write the contract down as `api/openapi.yaml` in phase 1. The redesigned fronten
 ```dockerfile
 FROM node:22-alpine AS web        # npm ci && npm run build → /web/dist
 FROM golang:1.2x AS build         # COPY --from=web dist → web/dist ; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(cat VERSION)"
-FROM debian:stable-slim           # ffmpeg + tini + ca-certificates; yt-dlp is NOT bundled (installed at runtime, §3.10); no python, no nginx, no curl
+FROM alpine:3 AS ffmpeg           # minimal static ffmpeg + ffprobe (see "Minimal ffmpeg" below); pinned FFMPEG_VERSION, source sha256-verified
+FROM gcr.io/distroless/cc-debian12:nonroot   # glibc for the yt-dlp standalone build; no shell, no package manager
+COPY --from=build  /out/vortexdl        /usr/local/bin/vortexdl
+COPY --from=ffmpeg /out/ffmpeg /out/ffprobe /usr/local/bin/
+COPY --from=ffmpeg /out/FFMPEG-LICENSE /out/ffmpeg-configure.txt /usr/share/licenses/ffmpeg/
 USER 10001                        # default only; override with compose `user:` to match the media folders' owner
 EXPOSE 8080
-ENTRYPOINT ["tini","--","/usr/local/bin/vortexdl"]
+ENTRYPOINT ["/usr/local/bin/vortexdl"]
 CMD ["serve"]
 HEALTHCHECK CMD ["/usr/local/bin/vortexdl","healthcheck"]
 ```
 
-- **ffmpeg stays in the image.** yt-dlp needs it for:
-  - merging separate video and audio streams, which is how sites serve anything above about 720p;
-  - audio-only conversion (mp3, flac, …);
-  - mp4/mkv/webm containers;
-  - embedding subtitles, metadata and thumbnails.
+The runtime image contains only the Go binary, a static ffmpeg/ffprobe pair, CA certificates and glibc. yt-dlp isn't bundled; it is installed at runtime (§3.10). There's no Python, nginx, curl, shell or package manager. `docker exec … vortexdl user set-password` still works, because it runs the binary directly and needs no shell.
 
-  Unlike yt-dlp, it rarely needs urgent updates, so the weekly image rebuild is enough.
+### Minimal ffmpeg
+
+yt-dlp needs ffmpeg (and ffprobe) for:
+- merging separate video and audio streams, which is how sites serve anything above about 720p;
+- audio-only conversion (mp3, aac, flac, opus, wav);
+- mp4/mkv/webm containers;
+- embedding subtitles, metadata and thumbnails;
+- repairing HLS downloads.
+
+A stock build carries hundreds of codecs and, through Debian packages, X11/SDL/audio-server dependencies that this app never uses. The image therefore builds its own:
+
+| Option | Rough size (ffmpeg + ffprobe) | |
+|---|---|---|
+| **Custom minimal static build** | about 10–20 MB | **chosen** |
+| Prebuilt full static build (johnvansickle, yt-dlp `FFmpeg-Builds`) | about 80–150 MB | fallback if the custom build gets in the way |
+| Debian `apt install ffmpeg` | a few hundred MB with dependencies | rejected |
+
+These sizes are estimates; measure the real ones in phase 6 and record them in §9.
+
+Why the minimal build fits:
+1. **The app never encodes video.** Every video option only copies the streams into a new container. The only encoding is audio, subtitles and thumbnails, so x264, x265, libvpx and the hardware encoders (most of ffmpeg's size) are left out.
+2. **Networking is compiled out.** yt-dlp does all fetching itself through the SSRF-guarded proxy (§3.5, `--downloader native`). With `--disable-network`, ffmpeg physically can't reach the network, so it can't become a way around the SSRF guard.
+3. **It's fully static** (musl, built in an Alpine stage), so it runs on any base image.
+
+Configure flags. This list is a starting point; the test matrix below is what proves it complete:
+```
+--disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug
+--enable-small --enable-static --disable-shared --extra-ldflags=-static
+--enable-ffmpeg --enable-ffprobe --disable-ffplay
+--enable-libmp3lame --enable-libopus
+--enable-protocol=file,pipe
+--enable-demuxer=mov,matroska,mp3,aac,ogg,flac,wav,mpegts,image2,webp_pipe,jpeg_pipe,png_pipe,webvtt,srt,ass
+--enable-muxer=mp4,ipod,mov,matroska,webm,mp3,adts,ogg,opus,flac,wav,image2,webvtt,srt,ass
+--enable-decoder=aac,mp3,opus,vorbis,flac,pcm_s16le,webp,mjpeg,png,webvtt,srt,ass,mov_text
+--enable-encoder=libmp3lame,aac,flac,libopus,pcm_s16le,mjpeg,png,mov_text,webvtt,srt,ass
+--enable-parser=aac,h264,hevc,vp9,av1,opus,vorbis,mpegaudio,flac,mjpeg,png,webp
+--enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,vp9_superframe,extract_extradata
+--enable-filter=aresample,aformat,anull,null,scale,format,copy
+```
+- `mpegts` and `aac_adtstoasc` repair HLS downloads into a proper mp4.
+- `webp`, `scale`, `mjpeg` and `png` convert WebP thumbnails into a format that mp3 and mp4 can embed.
+
+**Feature test matrix (CI, blocks the build).** A component missing from the build would otherwise break a download option without any error until a user hits it. So:
+1. CI generates small test media with a full ffmpeg: separate H.264, VP9 and AV1 video streams, separate AAC and Opus audio streams, an HLS-style `.ts` file, WebVTT/SRT subtitles and a WebP thumbnail.
+2. It runs every option the app offers through the minimal build, in the image, with the same postprocessor commands yt-dlp issues:
+   - each quality and container (`mp4`, `mkv`, `webm`, `auto`);
+   - each audio format;
+   - embedded subtitles, metadata and chapters, and the thumbnail;
+   - the HLS fixup.
+3. It checks the outputs with ffprobe (streams present, codecs copied, cover art attached). Any failure fails the image build.
+
+When the ffmpeg version changes, the matrix runs again before the new build is accepted.
+
+**Cost.**
+- Compiling ffmpeg takes a few minutes. The stage is cached and only rebuilds when `FFMPEG_VERSION` or the flags change.
+- **Licensing:** with libmp3lame and libopus the build stays LGPL. The image ships ffmpeg's license and the exact configure line in `/usr/share/licenses/ffmpeg/`. The README links to the matching ffmpeg source release.
+
+### Runtime notes
+
 - Migrations run at the start of `serve` (`MIGRATE_ON_START=true` by default) and through `vortexdl migrate`.
-- **tini** reaps the ffmpeg grandchildren that the yt-dlp processes orphan.
-- The container can run with `read_only: true` plus a tmpfs `/tmp`, the data volume and the destination mounts.
+- **Zombie processes:** yt-dlp can leave orphaned ffmpeg child processes. Distroless has no tini, so the compose file sets `init: true`, and Docker's built-in init cleans them up. As a safety net, the app also marks itself a child subreaper (`PR_SET_CHILD_SUBREAPER`) and collects any orphans, so a plain `docker run` without `--init` also stays clean.
+- The container can run with `read_only: true`, plus the data volume, the destination mounts and a tmpfs `/tmp`.
+- **Check in the phase 6 test run (`/tmp` and yt-dlp):** the yt-dlp standalone build may unpack itself into a temp folder at every start. Docker mounts a tmpfs `/tmp` as `noexec` by default, which would stop yt-dlp from running. If that's the case, the app sets `TMPDIR=/app/data/tmp` (on the data volume) for yt-dlp, or uses yt-dlp's unpacked (onedir) build if one is published for Linux. The same test confirms that the yt-dlp build runs on distroless `cc` (for example, that it doesn't need a system zlib).
 - Example compose:
   ```yaml
   services:
     vortex-dl:
       image: ghcr.io/peterkelemen2/vortex-dl:latest
       user: "1000:1000"                      # owner of /srv/media on the host
+      init: true                             # reaps orphaned ffmpeg processes (distroless has no tini)
+      read_only: true
       environment:
         DESTINATIONS: "Videos=/media/videos,Music=/media/music"
         INITIAL_ADMIN_USERNAME: admin
@@ -523,7 +584,7 @@ HEALTHCHECK CMD ["/usr/local/bin/vortexdl","healthcheck"]
 - The listening port is 8080, not 80, so the container needs no privileged-port tricks.
 - CI:
   - `go test -race`, `staticcheck`, `govulncheck`, `gosec`.
-  - A **weekly scheduled rebuild** picks up ffmpeg and base-image security updates. yt-dlp updates itself at runtime.
+  - A **weekly scheduled rebuild** picks up base-image security updates. The ffmpeg stage rebuilds only when `FFMPEG_VERSION` is bumped (Renovate or Dependabot can open that PR), and the feature test matrix must pass. yt-dlp updates itself at runtime.
   - A cosign signature and an SBOM come from `docker/build-push-action`.
 
 ---
@@ -539,7 +600,7 @@ HEALTHCHECK CMD ["/usr/local/bin/vortexdl","healthcheck"]
 | **4. Host destinations** | Destination config and startup checks, admin-only browse and mkdir, staging and atomic move, no-overwrite naming, playlist subfolders, role re-check before the move. | Fuzz tests on subfolder paths. A symlink pointing outside the root is refused. A cancel leaves the library untouched. A regular user gets 403, and a user demoted while the job waits gets a failed job. |
 | **4b. yt-dlp manager** | Release listing (stable/nightly), asset selection, download + SHA-256 + signature check + smoke test, install/activate/rollback/pin, first-run setup with queued jobs held, nightly check, auto-update modes, admin banner + SSE events, `vortexdl ytdlp …` commands. | Against a fake GitHub server (`httptest`): a bad checksum, a bad signature, a binary that fails the smoke test and an oversized asset are each rejected and never activated. First run with no network keeps jobs queued and retries. A pinned version isn't auto-updated. |
 | **5. Profile + admin + audit** | Image pipeline, admin endpoints, last-admin rule, typed audit. | Every mutating endpoint has an audit assertion. |
-| **6. Cutover** | Legacy-secrets migration, new Dockerfile, minimal frontend adaptation (`api.js`, `stores/auth.js`, `stores/jobs.js` SSE + file endpoints, error shape; `DestinationSelector` + `RemoteFolderBrowser` repointed at `/destinations`; `RemoteMachinesSettings` and `ApiKeysSettings` removed), README. | Upgrade test: the old volume goes in, the Go image starts, and existing users log in. |
+| **6. Cutover** | Legacy-secrets migration, new Dockerfile (minimal static ffmpeg stage + feature test matrix, distroless runtime, yt-dlp `/tmp` check), minimal frontend adaptation (`api.js`, `stores/auth.js`, `stores/jobs.js` SSE + file endpoints, error shape; `DestinationSelector` + `RemoteFolderBrowser` repointed at `/destinations`; `RemoteMachinesSettings` and `ApiKeysSettings` removed), README. | Upgrade test: the old volume goes in, the Go image starts, and existing users log in. |
 | **7. Frontend redesign** | Separate track. Generate the TS client from OpenAPI. | — |
 
 **Test strategy:**
@@ -555,7 +616,7 @@ HEALTHCHECK CMD ["/usr/local/bin/vortexdl","healthcheck"]
 
 | | Today | Go |
 |---|---|---|
-| Image size | Python + nginx + supervisor + ffmpeg + yt-dlp | static binary + ffmpeg (yt-dlp downloaded at first run; expect a noticeably smaller image, measure in phase 6) |
+| Image size | Debian + Python + nginx + supervisor + full ffmpeg + yt-dlp | distroless `cc` + static Go binary + minimal static ffmpeg/ffprobe; yt-dlp downloaded at first run. Expected to be a fraction of today's image; measure in phase 6. |
 | Idle memory | uvicorn + nginx + Python yt-dlp import | single Go process, yt-dlp only while jobs run |
 | Queries per authed request | 3–4 | 1 |
 | DB writes per download | 1 per progress tick (many/s) | about 3 (claim, finish, plus a cancel if any) |
@@ -576,6 +637,6 @@ HEALTHCHECK CMD ["/usr/local/bin/vortexdl","healthcheck"]
 | 5 | Remote delivery | SSH/SFTP is removed. | §3.6 |
 | 6 | yt-dlp | Not bundled. Downloaded and verified on first run. Nightly check at midnight, admin banner with the version change (old → new), version picker with rollback and pinning, auto-update modes `notify` (default), `install` and `off`. | §3.10 |
 | 7 | API keys | Removed. The browser session is the only credential, and server-side scripting goes through the CLI. | §3.4 |
-| 8 | ffmpeg | Bundled in the image, not managed at runtime. | §7 |
+| 8 | ffmpeg | Bundled in the image, not managed at runtime. It's a **custom minimal static build**: only the components the app's options use, no video encoders, networking compiled out. A CI feature test matrix guards it. The runtime base image is distroless `cc`. | §7 |
 
 Defaults that are set but easy to change: device downloads are kept 24 h, each user may leave 20 GiB waiting, and `COOKIE_SECURE=auto`.
