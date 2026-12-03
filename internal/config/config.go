@@ -57,6 +57,7 @@ type Config struct {
 	RateLimits RateLimits
 
 	Downloads Downloads
+	Ytdlp     Ytdlp
 
 	// Warnings are non-fatal problems to log once the logger exists.
 	Warnings []string
@@ -180,6 +181,23 @@ type Downloads struct {
 	Umask int
 }
 
+// Ytdlp configures the yt-dlp version manager (plan §3.10). It is off
+// when Downloads.YtdlpPath is set.
+type Ytdlp struct {
+	// Dir holds the installed versions (YTDLP_DIR).
+	Dir string
+	// ReleasesURL is GitHub's API (YTDLP_RELEASES_URL; for tests and mirrors).
+	ReleasesURL string
+	// MaxBytes caps one binary download (YTDLP_MAX_BYTES).
+	MaxBytes int64
+	// Asset overrides the CPU-based choice of release asset (YTDLP_ASSET).
+	Asset string
+	// CheckTime is the nightly update check, "HH:MM" local time.
+	CheckTime string
+	// GitHubToken raises GitHub's API rate limit.
+	GitHubToken string
+}
+
 // Destination is a named host folder.
 type Destination struct {
 	Name string
@@ -244,6 +262,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c.loadEmail(&r)
 	c.loadRateLimits(&r)
 	c.loadDownloads(&r)
+	c.loadYtdlp(&r)
 
 	for _, name := range []string{"JWT_SECRET", "JWT_ISSUER", "JWT_AUDIENCE", "JWT_ALGORITHM", "COOKIE_SAMESITE", "CORS_ORIGINS", "RATE_LIMIT_REFRESH"} {
 		if getenv(name) != "" {
@@ -438,6 +457,47 @@ func (c *Config) loadDownloads(r *reader) {
 		c.warn("DOWNLOAD_DIR is no longer used: files from the Python version stay where they are, and new device downloads go to DEVICE_DOWNLOAD_DIR (" + d.DeviceDir + ")")
 	}
 	c.Downloads = d
+}
+
+func (c *Config) loadYtdlp(r *reader) {
+	y := Ytdlp{
+		Dir:         r.str("YTDLP_DIR", filepath.Join(filepath.Dir(c.DatabasePath), "yt-dlp")),
+		ReleasesURL: strings.TrimRight(r.str("YTDLP_RELEASES_URL", "https://api.github.com"), "/"),
+		MaxBytes:    r.size("YTDLP_MAX_BYTES", 200<<20),
+		Asset:       r.str("YTDLP_ASSET", ""),
+		CheckTime:   r.str("YTDLP_CHECK_TIME", "00:00"),
+		GitHubToken: r.str("GITHUB_TOKEN", ""),
+	}
+	if abs, err := filepath.Abs(y.Dir); err != nil {
+		r.fail(fmt.Errorf("YTDLP_DIR: %w", err))
+	} else {
+		y.Dir = abs
+	}
+	if u, err := url.Parse(y.ReleasesURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		r.fail(fmt.Errorf("YTDLP_RELEASES_URL must be an http(s) URL, got %q", y.ReleasesURL))
+	}
+	if y.MaxBytes == 0 {
+		r.fail(errors.New("YTDLP_MAX_BYTES must be greater than 0"))
+	}
+	if y.Asset != "" && !validAssetName(y.Asset) {
+		r.fail(fmt.Errorf("YTDLP_ASSET must be a release file name such as yt-dlp_linux, got %q", y.Asset))
+	}
+	if _, err := time.Parse("15:04", y.CheckTime); err != nil || len(y.CheckTime) != 5 {
+		r.fail(fmt.Errorf("YTDLP_CHECK_TIME must be HH:MM (24-hour), got %q", y.CheckTime))
+	}
+	c.Ytdlp = y
+}
+
+func validAssetName(s string) bool {
+	if len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return s != "." && s != ".."
 }
 
 type reader struct {

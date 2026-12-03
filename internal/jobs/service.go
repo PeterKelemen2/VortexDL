@@ -203,9 +203,32 @@ func (s *Service) Create(ctx context.Context, req Requester, r CreateRequest) (V
 		return View{}, err
 	}
 	s.signal()
-	v := view(j, nil, nil, s.now())
+	v := s.waitStage(ctx, view(j, nil, nil, s.now()))
 	s.hub.Publish(j.UserID, EventJobUpdate, v)
 	return v, nil
+}
+
+// ytdlpReady reports whether a yt-dlp binary is there to run jobs. Only a
+// locator that implements ytdlp.Readier (the version manager) can say no.
+func (s *Service) ytdlpReady(ctx context.Context) bool {
+	r, ok := s.locator.(ytdlp.Readier)
+	return !ok || r.Ready(ctx)
+}
+
+// waitStage shows a queued job as waiting_for_ytdlp while no yt-dlp version
+// is installed yet.
+func (s *Service) waitStage(ctx context.Context, v View) View {
+	if v.Stage == StageQueued && !s.ytdlpReady(ctx) {
+		v.Stage = StageWaitingYtdlp
+	}
+	return v
+}
+
+// WakeAll wakes every idle worker, for example when yt-dlp becomes ready.
+func (s *Service) WakeAll() {
+	for range cap(s.wake) {
+		s.signal()
+	}
 }
 
 // signal wakes one idle worker.
@@ -245,9 +268,19 @@ func (s *Service) List(ctx context.Context, userID int64, status string, page, p
 		return nil, 0, err
 	}
 	now := s.now()
+	waiting := false
+	for _, j := range rows {
+		if j.Status == store.JobQueued {
+			waiting = !s.ytdlpReady(ctx)
+			break
+		}
+	}
 	out := make([]View, len(rows))
 	for i, j := range rows {
 		out[i] = view(j, files[j.ID], s.liveState(j.ID), now)
+		if waiting && out[i].Stage == StageQueued {
+			out[i].Stage = StageWaitingYtdlp
+		}
 	}
 	return out, total, nil
 }
@@ -266,7 +299,7 @@ func (s *Service) viewOf(ctx context.Context, j store.Job) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	return view(j, files[j.ID], s.liveState(j.ID), s.now()), nil
+	return s.waitStage(ctx, view(j, files[j.ID], s.liveState(j.ID), s.now())), nil
 }
 
 func notFound(err error) error {
@@ -339,7 +372,7 @@ func (s *Service) Retry(ctx context.Context, req Requester, id int64) (View, err
 		return View{}, notFound(err)
 	}
 	s.signal()
-	v := view(j, nil, nil, s.now())
+	v := s.waitStage(ctx, view(j, nil, nil, s.now()))
 	s.hub.Publish(req.UserID, EventJobUpdate, v)
 	return v, nil
 }

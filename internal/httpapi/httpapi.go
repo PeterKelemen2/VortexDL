@@ -15,6 +15,7 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/jobs"
 	"github.com/PeterKelemen2/VortexDL/internal/mail"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
+	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/manager"
 )
 
 // Pinger checks that the database answers.
@@ -43,6 +44,9 @@ type Deps struct {
 	// leaves them out.
 	Jobs *jobs.Service
 	Hub  *events.Hub
+
+	// Ytdlp serves /admin/ytdlp*; nil leaves those routes out.
+	Ytdlp *manager.Manager
 }
 
 // AuthSettings are the account-related settings handlers need.
@@ -131,6 +135,9 @@ func (h *handlers) routes(mux *http.ServeMux) {
 
 	if h.deps.Jobs != nil && h.deps.Hub != nil {
 		h.jobRoutes(mux)
+	}
+	if h.deps.Ytdlp != nil {
+		h.ytdlpRoutes(mux)
 	}
 }
 

@@ -202,7 +202,7 @@ web/                     //go:embed dist (built SPA)
   - Metadata comes from `--print-to-file after_move:%(.{id,title,…})j <staging>.jsonl`. `--print` itself is not used, because it implies `--quiet`, which would hide the progress and the max-filesize message.
   - The job's files are found by scanning the staging folder after a successful exit (temporary `.part`/`.ytdl` files excluded), so every playlist entry is tracked even if a metadata line is missing.
   - yt-dlp runs with a minimal environment (none of the server's variables, so no secrets), in its own process group (a cancel kills ffmpeg too), with `Pdeathsig` (it dies with the server) and at niceness 10. `RLIMIT_AS` is not set.
-  - Until the version manager (phase 4b) exists, the binary is `YTDLP_PATH`, or `yt-dlp` on `PATH`.
+  - The binary comes from the version manager (§3.10). With `YTDLP_PATH` set, that binary is used as it is; `yt-dlp` on `PATH` is no longer looked up.
   - **Still to check against a real yt-dlp** (the tests use a fake script): `--no-plugin-dirs` is accepted, the `%(.{…})j` print, the progress template fields, the `%(playlist_index&{:03d} - |)s` output template, and that the max-filesize message still appears on stdout.
 - yt-dlp writes into a **per-job staging directory**. Two jobs can't collide (fixes B4), and every file is tracked, including playlist entries (fixes B3). When the job finishes, the files go to one of two targets:
   - **Device** (every user): the files stay in the user's private download area until the browser fetches them. See "Device downloads" below.
@@ -399,6 +399,20 @@ The image does **not** contain yt-dlp. The app downloads it on first run, keeps 
 - Each check, install, activate, rollback and auto-update writes an audit row, recording the from and to versions and whether a person or the scheduler did it.
 - Install runs as a single background task. A second request while one is running returns `409`.
 
+**As built (phase 4b):**
+- **State** lives in the `settings` table (migration `00005`, JSON values): `ytdlp.state` (active, previous, pinned, channel, auto-update mode, latest, last check), `ytdlp.releases.<channel>` (the cached release list) and `ytdlp.dismissed.<user id>` (each admin's dismissal). The server and the `vortexdl ytdlp` commands share it, so a version activated from the CLI is used by the server's next job without a restart. Jobs resolve the binary from this state when they start.
+- **Locking:** an install holds a non-blocking `flock` on `YTDLP_DIR/.lock` while it downloads and verifies, so the server and the CLI never install at the same time (`install_in_progress`). The install keeps the lock through activation, and activating an installed version takes it too (waiting up to 3 s), so a cleanup can't remove the version being activated. Activating while a download runs therefore returns `409 install_in_progress`.
+- **Verification order:** `SHA2-256SUMS` and its signature are fetched and checked first, so a bad signature stops the install before the large download. The binary is downloaded into `YTDLP_DIR/.install-*`, which is only renamed to `YTDLP_DIR/<version>/` after the checksum and the `--version` smoke test pass; nothing unverified ever sits at a version path. The embedded key is pinned by its fingerprint (`AC0CBBE6848D6A873464AF4E57CF65933B5A7581`); a test verifies the real `SHA2-256SUMS.sig` of release 2026.11.23 with it.
+- **Downloads** go only to `github.com`, `api.github.com` and `*.githubusercontent.com` over HTTPS (redirects included), at most 5 redirects, capped at `YTDLP_MAX_BYTES` both by the listed size and while streaming. With a custom `YTDLP_RELEASES_URL` (tests, mirrors), that host is also allowed, and plain HTTP with it.
+- **Latest** is the newest release that has an asset for this CPU. armv7 has only a zipped build, so it gets `no_asset_for_arch` and needs `YTDLP_PATH`. The release list cache is used for 1 h; if GitHub can't be reached, a stale cache is used rather than nothing.
+- **First run:** the scheduler installs `latest` and retries with back-off from 1 min, doubling up to 1 h. An admin's Retry (`POST /admin/ytdlp/install {version: latest}`) runs at once and wakes the scheduler. Workers don't claim jobs while no version is active; queued jobs show the stage `waiting_for_ytdlp`, and activation wakes the workers. The `off` mode stops update checks only, not the first-run install.
+- **Checks:** at startup if the last successful check is more than 24 h old, then daily at `YTDLP_CHECK_TIME` (default `00:00`, local time from `TZ`) plus 0–15 min. A failed scheduled check is retried after 1 h. Changing the channel forgets the latest version and checks the new channel at once; a check that was fetching the old channel at that moment starts again with the new one. A reschedule (settings change, activation) keeps that night's planned check time. The release lookup of an install, the first-run one included, times out after 1 min. Failed checks are audited too (`ok: false`). `last_checked_at` is the last successful check.
+- **Cleanup** after each activation and each scheduled check keeps only the active and previous versions, plus any version a running job uses (the standalone build reads its own file while it runs), any version newer than the active one (installed for later), and anything changed in the last 24 h. Leftover `.install-*` folders are removed.
+- **Dismissing the banner** is a display preference per admin and is not audited.
+- **Audit actions:** `ytdlp.checked`, `ytdlp.installed`, `ytdlp.install_failed`, `ytdlp.activated` (from, to, pinned) and `ytdlp.settings_changed`; actor `user`, `cli` or `scheduler`.
+- **Settings:** `YTDLP_DIR` (default `<data dir>/yt-dlp`), `YTDLP_RELEASES_URL` (default `https://api.github.com`), `YTDLP_MAX_BYTES` (`200MiB`), `YTDLP_ASSET`, `YTDLP_CHECK_TIME` (`HH:MM`), `GITHUB_TOKEN`; all accept `*_FILE`. `GITHUB_TOKEN` is sent only to `api.github.com`, never to a custom `YTDLP_RELEASES_URL`. A mirror's release-note link is dropped unless it is an http(s) URL.
+- **CLI exit codes** for `vortexdl ytdlp`: 2 for an unknown release or a version that isn't installed, 4 while another install runs, 5 when `YTDLP_PATH` turns the manager off, 64 for wrong arguments, 1 for a failed verification. `vortexdl ytdlp use latest` activates the latest checked version and removes the pin.
+
 ---
 
 ## 4. Password seeding and user-admin CLI (runs in Docker)
@@ -413,10 +427,10 @@ vortexdl user set-password  --username NAME [--password-stdin | --generate]
 vortexdl user set-role      --username NAME --role admin|user
 vortexdl user revoke-sessions --username NAME
 vortexdl user list          [--json]
-vortexdl ytdlp status                                             # active / installed / latest / auto-update mode
-vortexdl ytdlp list         [--channel stable|nightly]
-vortexdl ytdlp install      [VERSION|latest] [--activate]
-vortexdl ytdlp use          VERSION                               # activate an installed version (pins it if older than latest)
+vortexdl ytdlp status       [--json]                              # active / installed / latest / auto-update mode
+vortexdl ytdlp list         [--channel stable|nightly] [--json]
+vortexdl ytdlp install      [VERSION|latest] [--activate] [--channel stable|nightly]
+vortexdl ytdlp use          VERSION|latest                        # activate an installed version (pins it if older than latest)
 vortexdl ytdlp check                                              # run the update check now
 vortexdl migrate            [--status]
 vortexdl healthcheck                                              # used by Docker HEALTHCHECK (no curl in image)
@@ -447,10 +461,10 @@ Details:
   |---|---|
   | 0 | OK |
   | 1 | Any other error |
-  | 2 | User not found |
+  | 2 | User not found, or a yt-dlp release or installed version not found |
   | 3 | Password breaks the policy |
-  | 4 | Database locked by another process past the 5 s timeout |
-  | 5 | Refused by a safety rule (last admin) |
+  | 4 | Database locked by another process past the 5 s timeout, or another yt-dlp install running |
+  | 5 | Refused by a safety rule (last admin), or a `ytdlp` command while `YTDLP_PATH` turns the manager off |
   | 64 | Wrong arguments |
 - **The user commands refuse an unmigrated database.** They tell you to run `vortexdl migrate`. In Docker this never comes up, because `serve` migrates on start.
 - `--generate` prints **only** the password on stdout; messages go to stderr. So `PW=$(docker exec … --generate)` captures just the password.
@@ -605,6 +619,11 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 - **Zombie processes:** yt-dlp can leave orphaned ffmpeg child processes. Distroless has no tini, so the compose file sets `init: true`, and Docker's built-in init cleans them up. As a safety net, the app also marks itself a child subreaper (`PR_SET_CHILD_SUBREAPER`) and collects any orphans, so a plain `docker run` without `--init` also stays clean.
 - The container can run with `read_only: true`, plus the data volume, the destination mounts and a tmpfs `/tmp`.
 - **Check in the phase 6 test run (`/tmp` and yt-dlp):** the yt-dlp standalone build may unpack itself into a temp folder at every start. Docker mounts a tmpfs `/tmp` as `noexec` by default, which would stop yt-dlp from running. If that's the case, the app sets `TMPDIR=/app/data/tmp` (on the data volume) for yt-dlp, or uses yt-dlp's unpacked (onedir) build if one is published for Linux. The same test confirms that the yt-dlp build runs on distroless `cc` (for example, that it doesn't need a system zlib).
+- **As built (subreaper and `/tmp`, done together with phase 4b):**
+  - `serve` becomes a child subreaper (`PR_SET_CHILD_SUBREAPER`; as PID 1 it reaps anyway). On `SIGCHLD`, and every 30 s, it scans `/proc` for zombie children and reaps those that `os/exec` didn't start. Every process the server starts goes through `internal/reaper`, which records its PID under the same lock the scan takes, so the reaper never takes a child that `os/exec` still has to `Wait` for.
+  - Every yt-dlp process, including `--version`, gets its own `TMPDIR` (`vortexdl-ytdlp-*`), deleted when the process ends. The standalone build unpacks itself there at every start, and a canceled job's SIGKILL would otherwise leave tens of MB behind each time. These go under a per-instance folder, `$TMPDIR/vortexdl-<uid>-<hash of the data folder>` (0700, owned by the app's user; a folder or link someone else planted there is not used). The server deletes crash leftovers in it at startup; `vortexdl ytdlp` commands use the same folder but don't clean it, because a server may be running jobs next to them.
+  - If the temp folder is on a `noexec` mount (`statfs` `ST_NOEXEC`, the Docker tmpfs default) or can't be written (a read-only root filesystem without a tmpfs), these folders go under `<data dir>/tmp` instead, and the log says so. If that is `noexec` too, a warning says to point `TMPDIR` at a folder that allows running programs; the smoke test then fails with `exec_not_permitted`.
+  - Not checked yet, because it needs the real yt-dlp: that the standalone build really unpacks into `TMPDIR`, and that it runs on distroless `cc`. yt-dlp also publishes `yt-dlp_linux.zip`, an unpacked (onedir) build that needs no temp folder; switching to it is an option if the onefile build causes trouble.
 - Example compose:
   ```yaml
   services:
@@ -645,7 +664,7 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 | **2. Auth** ✅ | First-user setup, `POST /admin/users`, sessions (`COOKIE_SECURE=auto`), login, throttling, trusted proxies, CrossOriginProtection, sessions UI endpoints, email verify/reset, legacy password verifier. | Auth integration tests pass (`internal/httpapi/auth_test.go`, real handler stack + cookie jar). The old frontend's login change moved to phase 6, where `api.js` and `stores/auth.js` are adapted anyway. |
 | **3. Jobs + device downloads** ✅ | DB queue, yt-dlp runner, egress guard, cancel, events hub, SSE, device download area, file and zip serving, retention, quota, free-space check, janitor. | Fake yt-dlp script tests. The SSRF test suite blocks every listed range. Expired files are removed. A user over quota is refused. All four are covered by tests. Still to do once: one run against a real yt-dlp (see §3.5, "As built"). The child subreaper from §7 moves to phase 6: until then, run the container with `init: true`. |
 | **4. Host destinations** ✅ | Destination config and startup checks, admin-only browse and mkdir, staging and atomic move, no-overwrite naming, playlist subfolders, role re-check before the move. | Fuzz tests on subfolder paths. A symlink pointing outside the root is refused. A cancel leaves the library untouched. A regular user gets 403, and a user demoted while the job waits gets a failed job. All covered by tests, including a user demoted *while yt-dlp runs*; see §3.6, "As built". |
-| **4b. yt-dlp manager** | Release listing (stable/nightly), asset selection, download + SHA-256 + signature check + smoke test, install/activate/rollback/pin, first-run setup with queued jobs held, nightly check, auto-update modes, admin banner + SSE events, `vortexdl ytdlp …` commands. | Against a fake GitHub server (`httptest`): a bad checksum, a bad signature, a binary that fails the smoke test and an oversized asset are each rejected and never activated. First run with no network keeps jobs queued and retries. A pinned version isn't auto-updated. |
+| **4b. yt-dlp manager** ✅ | Release listing (stable/nightly), asset selection, download + SHA-256 + signature check + smoke test, install/activate/rollback/pin, first-run setup with queued jobs held, nightly check, auto-update modes, admin banner + SSE events, `vortexdl ytdlp …` commands. | Against a fake GitHub server (`httptest`): a bad checksum, a bad signature, a binary that fails the smoke test and an oversized asset are each rejected and never activated. First run with no network keeps jobs queued and retries. A pinned version isn't auto-updated. All covered by tests in `internal/ytdlp/manager` (the size cap four ways), plus `TestJobsWaitForYtdlp`. Still to do once: install a real release with the real key and run a real job (see §3.5 and §7, "As built"). |
 | **5. Profile + admin + audit** | Image pipeline, admin endpoints, last-admin rule, typed audit. | Every mutating endpoint has an audit assertion. |
 | **6. Cutover** | New Dockerfile (minimal static ffmpeg stage + feature test matrix, distroless runtime, yt-dlp `/tmp` check), minimal frontend adaptation (`api.js`, `stores/auth.js`, `stores/jobs.js` SSE + file endpoints, error shape; `DestinationSelector` + `RemoteFolderBrowser` repointed at `/destinations`; `RemoteMachinesSettings`, `ApiKeysSettings` and `TwoFactorSettings` removed; login form loses the code step), README. | Upgrade test: the old volume goes in, the Go image starts, and existing users log in. |
 | **7. Frontend redesign** | Separate track. Generate the TS client from OpenAPI. | — |

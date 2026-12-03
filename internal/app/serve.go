@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/PeterKelemen2/VortexDL/internal/auth"
@@ -19,6 +20,7 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/jobs"
 	"github.com/PeterKelemen2/VortexDL/internal/library"
 	"github.com/PeterKelemen2/VortexDL/internal/mail"
+	"github.com/PeterKelemen2/VortexDL/internal/reaper"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
 	"github.com/PeterKelemen2/VortexDL/internal/version"
@@ -86,12 +88,34 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		log.Info("no TRUSTED_PROXIES: client IPs are the connection peers and X-Forwarded-* headers are ignored")
 	}
 
+	reaperCtx, stopReaper := context.WithCancel(context.Background())
+	defer stopReaper()
+	if reaper.Enable(reaperCtx, log) {
+		log.Debug("child subreaper enabled")
+	}
+	SetupYtdlpTemp(filepath.Dir(st.Path), log, true)
+
 	hub := events.NewHub()
-	jobSvc, closeJobs, err := startJobs(ctx, st, cfg.Downloads, hub, log)
+	ytdlpMgr, err := NewYtdlpManager(cfg, st, hub, log)
+	if err != nil {
+		return err
+	}
+	jobSvc, closeJobs, err := startJobs(ctx, st, cfg.Downloads, hub, ytdlpMgr, log)
 	if err != nil {
 		return err
 	}
 	defer closeJobs()
+	ytdlpMgr.OnReady(jobSvc.WakeAll)
+	mgrCtx, stopMgr := context.WithCancel(context.Background())
+	defer func() {
+		stopMgr()
+		waitCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := ytdlpMgr.Wait(waitCtx); err != nil {
+			log.Warn("shutdown: the yt-dlp manager did not stop in time", "err", err)
+		}
+	}()
+	ytdlpMgr.Start(mgrCtx)
 
 	janitorCtx, stopJanitor := context.WithCancel(context.Background())
 	defer stopJanitor()
@@ -121,8 +145,9 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 				PasswordResetTTL:         cfg.PasswordResetTTL,
 				CookieSecure:             cfg.CookieSecure,
 			},
-			Jobs: jobSvc,
-			Hub:  hub,
+			Jobs:  jobSvc,
+			Hub:   hub,
+			Ytdlp: ytdlpMgr,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
@@ -185,7 +210,7 @@ func bootstrapAdmin(ctx context.Context, svc *users.Service, b config.BootstrapA
 
 // startJobs starts the egress proxy and the job workers. The returned
 // function stops both.
-func startJobs(ctx context.Context, st *store.Store, cfg config.Downloads, hub *events.Hub, log *slog.Logger) (*jobs.Service, func(), error) {
+func startJobs(ctx context.Context, st *store.Store, cfg config.Downloads, hub *events.Hub, locator ytdlp.Locator, log *slog.Logger) (*jobs.Service, func(), error) {
 	proxy, err := egress.New(cfg.AllowPrivateTargets, log)
 	if err != nil {
 		return nil, nil, err
@@ -198,11 +223,14 @@ func startJobs(ctx context.Context, st *store.Store, cfg config.Downloads, hub *
 		proxy.Close()
 		return nil, nil, err
 	}
-	locator := &ytdlp.StaticLocator{Path: cfg.YtdlpPath}
 	if bin, err := locator.Locate(ctx); err != nil {
-		log.Warn("yt-dlp not found: downloads will fail until it is installed", "err", err)
+		if cfg.YtdlpPath != "" {
+			log.Warn("yt-dlp not found at YTDLP_PATH: downloads will fail until it is there", "err", err)
+		} else {
+			log.Info("no yt-dlp version installed yet: jobs wait until the first-run install finishes")
+		}
 	} else {
-		log.Info("yt-dlp found", "path", bin.Path, "version", bin.Version)
+		log.Info("yt-dlp ready", "path", bin.Path, "version", bin.Version)
 	}
 	svc := jobs.New(st, cfg, hub, locator, proxy, lib, log)
 	if err := svc.Start(ctx); err != nil {

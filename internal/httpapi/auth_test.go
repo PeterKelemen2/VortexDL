@@ -33,6 +33,8 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/store/storetest"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
+	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/manager"
+	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/manager/managertest"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/ytdlptest"
 )
 
@@ -67,6 +69,10 @@ type stackOpts struct {
 	dbPath         string
 	jobs           bool
 	downloads      func(*config.Downloads)
+	// ytdlpGH turns on the yt-dlp manager, with releases from this fake
+	// GitHub; ytdlpPath turns on an unmanaged one instead.
+	ytdlpGH   *managertest.Server
+	ytdlpPath string
 }
 
 type stack struct {
@@ -78,6 +84,7 @@ type stack struct {
 	jobs   *jobs.Service
 	hub    *events.Hub
 	cfg    config.Downloads
+	ytdlp  *manager.Manager
 }
 
 func newStack(t *testing.T, o stackOpts) *stack {
@@ -144,6 +151,28 @@ func newStack(t *testing.T, o stackOpts) *stack {
 		})
 		s.jobs, s.hub = jobSvc, hub
 	}
+	switch {
+	case o.ytdlpGH != nil:
+		if hub == nil {
+			hub = events.NewHub()
+			s.hub = hub
+		}
+		m, err := manager.New(manager.Config{
+			Dir: filepath.Join(t.TempDir(), "yt-dlp"), ReleasesURL: o.ytdlpGH.URL, KeyRing: o.ytdlpGH.KeyRing, Arch: "amd64",
+		}, st, hub, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Background installs finish before the database closes.
+		t.Cleanup(func() {
+			c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = m.Wait(c)
+		})
+		s.ytdlp = m
+	case o.ytdlpPath != "":
+		s.ytdlp = manager.NewUnmanaged(o.ytdlpPath)
+	}
 	h := New(Deps{
 		DB: st, Log: log, Version: "test", Static: fstest.MapFS{},
 		Users:    users.NewService(st),
@@ -164,8 +193,9 @@ func newStack(t *testing.T, o stackOpts) *stack {
 			Accounts:          auth.NewBackoff(),
 			Download:          auth.NewLimiter(100, time.Minute, o.rateLimits),
 		},
-		Jobs: jobSvc,
-		Hub:  hub,
+		Jobs:  jobSvc,
+		Hub:   hub,
+		Ytdlp: s.ytdlp,
 	})
 
 	s.srv = httptest.NewServer(h)

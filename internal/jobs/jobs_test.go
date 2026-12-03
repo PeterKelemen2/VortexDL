@@ -563,3 +563,44 @@ func TestLegacyJobView(t *testing.T) {
 		t.Fatalf("legacy job: %+v", v)
 	}
 }
+
+// gatedLocator is a locator that has no binary until opened, like the
+// yt-dlp manager on first run.
+type gatedLocator struct {
+	ytdlp.StaticLocator
+	ready atomic.Bool
+}
+
+func (g *gatedLocator) Ready(context.Context) bool { return g.ready.Load() }
+
+func TestJobsWaitForYtdlp(t *testing.T) {
+	e := newEnv(t, nil)
+	gate := &gatedLocator{StaticLocator: ytdlp.StaticLocator{Path: e.fake}}
+	e.svc.locator = gate
+	e.start()
+
+	v := e.create("https://media.example/ok", ytdlp.Options{})
+	if v.Stage != StageWaitingYtdlp {
+		t.Fatalf("stage on create = %q, want %s", v.Stage, StageWaitingYtdlp)
+	}
+	// The workers must leave the job alone while yt-dlp isn't ready.
+	time.Sleep(200 * time.Millisecond)
+	got, err := e.svc.Get(context.Background(), e.userID, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "queued" || got.Stage != StageWaitingYtdlp {
+		t.Fatalf("while not ready: status %s stage %s", got.Status, got.Stage)
+	}
+	list, _, err := e.svc.List(context.Background(), e.userID, "", 1, 20)
+	if err != nil || len(list) != 1 || list[0].Stage != StageWaitingYtdlp {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+
+	gate.ready.Store(true)
+	e.svc.WakeAll()
+	done := e.wait(v.ID, terminal)
+	if done.Status != "finished" {
+		t.Fatalf("after ready: %+v", done)
+	}
+}

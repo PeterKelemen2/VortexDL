@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/PeterKelemen2/VortexDL/internal/reaper"
 )
 
 // RunConfig describes one yt-dlp run.
@@ -179,8 +181,13 @@ var ErrStart = errors.New("yt-dlp could not be started")
 // Run runs yt-dlp until it exits or ctx is canceled. Canceling ctx kills
 // yt-dlp and every process it started (ffmpeg).
 func Run(ctx context.Context, c RunConfig, onProgress func(Progress)) (Result, error) {
+	tmp, cleanTmp, err := runTempDir()
+	if err != nil {
+		return Result{}, fmt.Errorf("%w: %v", ErrStart, err)
+	}
+	defer cleanTmp()
 	cmd := exec.CommandContext(ctx, c.Binary, Args(c)...)
-	cmd.Env = c.Env
+	cmd.Env = withTempDir(c.Env, tmp)
 	cmd.Dir = c.Dir
 	cmd.Stdin = nil
 	setupProcess(cmd)
@@ -195,9 +202,10 @@ func Run(ctx context.Context, c RunConfig, onProgress func(Progress)) (Result, e
 	if err != nil {
 		return Result{}, err
 	}
-	if err := cmd.Start(); err != nil {
+	if err := reaper.Start(cmd); err != nil {
 		return Result{}, fmt.Errorf("%w: %v", ErrStart, err)
 	}
+	defer reaper.Done(cmd)
 	lowerPriority(cmd)
 
 	var res Result

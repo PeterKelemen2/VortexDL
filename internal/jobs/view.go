@@ -64,6 +64,7 @@ type ErrorView struct {
 // Stages (JobStage in the API).
 const (
 	StageQueued         = "queued"
+	StageWaitingYtdlp   = "waiting_for_ytdlp"
 	StageDownloading    = ytdlp.StageDownloading
 	StagePostprocessing = ytdlp.StagePostprocessing
 	StageMoving         = "moving"

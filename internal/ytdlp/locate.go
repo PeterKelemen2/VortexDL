@@ -1,6 +1,7 @@
 package ytdlp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/PeterKelemen2/VortexDL/internal/reaper"
 )
 
 // ErrUnavailable means no usable yt-dlp binary was found.
@@ -69,15 +72,28 @@ func (l *StaticLocator) Locate(ctx context.Context) (Binary, error) {
 func Version(ctx context.Context, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "--version")
-	cmd.Env = Env(os.TempDir())
-	out, err := cmd.Output()
+	tmp, cleanTmp, err := runTempDir()
 	if err != nil {
+		return "", err
+	}
+	defer cleanTmp()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.Env = withTempDir(Env(os.TempDir()), tmp)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := reaper.Run(cmd); err != nil {
 		return "", fmt.Errorf("%s --version: %w", path, err)
 	}
-	v := strings.TrimSpace(string(out))
+	v := strings.TrimSpace(out.String())
 	if v == "" || len(v) > 64 || strings.IndexFunc(v, func(r rune) bool { return !unicode.IsPrint(r) || unicode.IsSpace(r) }) >= 0 {
 		return "", fmt.Errorf("%s --version printed %q, not a version", path, v)
 	}
 	return v, nil
+}
+
+// Readier is implemented by locators that may not have a binary yet (the
+// version manager on first run). Workers don't take jobs while Ready is
+// false.
+type Readier interface {
+	Ready(ctx context.Context) bool
 }

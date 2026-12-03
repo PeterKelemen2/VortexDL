@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/PeterKelemen2/VortexDL/internal/audit"
+	"github.com/PeterKelemen2/VortexDL/internal/config"
 	"github.com/PeterKelemen2/VortexDL/internal/password"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
@@ -101,24 +102,34 @@ func requireFlag(name, value string) error {
 // openForUsers opens the database and refuses to work on an unmigrated
 // schema. Migrating is a deliberate step: `vortexdl migrate`, or starting the server.
 func openForUsers(ctx context.Context, env Env) (*store.Store, *users.Service, error) {
-	cfg, err := loadConfig(env)
+	_, st, err := openMigrated(ctx, env)
 	if err != nil {
 		return nil, nil, err
 	}
+	return st, users.NewService(st), nil
+}
+
+// openMigrated loads the configuration and opens the database, refusing an
+// unmigrated schema.
+func openMigrated(ctx context.Context, env Env) (config.Config, *store.Store, error) {
+	cfg, err := loadConfig(env)
+	if err != nil {
+		return cfg, nil, err
+	}
 	st, err := store.Open(ctx, cfg.DatabasePath)
 	if err != nil {
-		return nil, nil, err
+		return cfg, nil, err
 	}
 	pending, err := st.HasPendingMigrations(ctx)
 	if err != nil {
 		st.Close()
-		return nil, nil, err
+		return cfg, nil, err
 	}
 	if pending {
 		st.Close()
-		return nil, nil, fmt.Errorf("the database at %s needs migrating first: run `vortexdl migrate` (the server also does this on start)", st.Path)
+		return cfg, nil, fmt.Errorf("the database at %s needs migrating first: run `vortexdl migrate` (the server also does this on start)", st.Path)
 	}
-	return st, users.NewService(st), nil
+	return cfg, st, nil
 }
 
 type passwordFlags struct {

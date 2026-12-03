@@ -115,6 +115,17 @@ func (s *Service) worker(ctx context.Context, n int) {
 		if ctx.Err() != nil {
 			return
 		}
+		if !s.ytdlpReady(ctx) {
+			// No yt-dlp yet (first run): leave the jobs queued. The
+			// manager wakes the workers when a version becomes active.
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.wake:
+			case <-time.After(idlePoll):
+			}
+			continue
+		}
 		j, err := store.ClaimJob(ctx, s.st.W, store.NewTime(s.now()))
 		if errors.Is(err, store.ErrNotFound) {
 			select {

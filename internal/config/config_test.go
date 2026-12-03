@@ -267,3 +267,49 @@ func TestDestinationSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestYtdlpSettings(t *testing.T) {
+	c, err := Load(env(map[string]string{"DATABASE_PATH": "/data/app.db"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	y := c.Ytdlp
+	if y.Dir != "/data/yt-dlp" || y.ReleasesURL != "https://api.github.com" || y.MaxBytes != 200<<20 ||
+		y.Asset != "" || y.CheckTime != "00:00" || y.GitHubToken != "" {
+		t.Fatalf("defaults: %+v", y)
+	}
+
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("ghp_secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err = Load(env(map[string]string{
+		"YTDLP_DIR":          "/opt/yt-dlp",
+		"YTDLP_RELEASES_URL": "http://127.0.0.1:9999/",
+		"YTDLP_MAX_BYTES":    "50MB",
+		"YTDLP_ASSET":        "yt-dlp_linux_aarch64",
+		"YTDLP_CHECK_TIME":   "03:30",
+		"GITHUB_TOKEN_FILE":  tokenFile,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	y = c.Ytdlp
+	if y.Dir != "/opt/yt-dlp" || y.ReleasesURL != "http://127.0.0.1:9999" || y.MaxBytes != 50e6 ||
+		y.Asset != "yt-dlp_linux_aarch64" || y.CheckTime != "03:30" || y.GitHubToken != "ghp_secret" {
+		t.Fatalf("parsed: %+v", y)
+	}
+
+	for name, bad := range map[string]map[string]string{
+		"url":        {"YTDLP_RELEASES_URL": "ftp://example.com"},
+		"no host":    {"YTDLP_RELEASES_URL": "https://"},
+		"max bytes":  {"YTDLP_MAX_BYTES": "0"},
+		"asset path": {"YTDLP_ASSET": "../yt-dlp"},
+		"time":       {"YTDLP_CHECK_TIME": "25:00"},
+		"time form":  {"YTDLP_CHECK_TIME": "3:30"},
+	} {
+		if _, err := Load(env(bad)); err == nil {
+			t.Errorf("%s: %v accepted", name, bad)
+		}
+	}
+}

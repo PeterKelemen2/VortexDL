@@ -32,13 +32,20 @@ const (
 
 	DestinationFolderCreated  = "destination.folder_created"
 	JobCompletedToDestination = "job.completed_to_destination"
+
+	YtdlpChecked         = "ytdlp.checked"
+	YtdlpInstalled       = "ytdlp.installed"
+	YtdlpInstallFailed   = "ytdlp.install_failed"
+	YtdlpActivated       = "ytdlp.activated"
+	YtdlpSettingsChanged = "ytdlp.settings_changed"
 )
 
 // Actor types.
 const (
-	ActorUser   = "user"
-	ActorCLI    = "cli"
-	ActorSystem = "system"
+	ActorUser      = "user"
+	ActorCLI       = "cli"
+	ActorSystem    = "system"
+	ActorScheduler = "scheduler"
 )
 
 // Actor is who performed an action.
@@ -55,6 +62,9 @@ var CLI = Actor{Type: ActorCLI}
 // System is the actor for actions the server takes by itself, such as
 // creating the initial admin from environment variables.
 var System = Actor{Type: ActorSystem}
+
+// Scheduler is the actor for timed background work (nightly yt-dlp checks).
+var Scheduler = Actor{Type: ActorScheduler}
 
 // Event is one action to record.
 type Event struct {

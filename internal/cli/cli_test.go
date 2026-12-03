@@ -21,6 +21,8 @@ type harness struct {
 	// prompts answers ReadSecret calls in order. A nil slice means stdin is
 	// not a terminal.
 	prompts []string
+	// env holds environment variables besides DATABASE_PATH.
+	env map[string]string
 }
 
 type result struct {
@@ -33,15 +35,10 @@ func (h *harness) run(stdin string, args ...string) result {
 	var out, errb bytes.Buffer
 	prompts := h.prompts
 	env := Env{
-		Stdin:  strings.NewReader(stdin),
-		Stdout: &out,
-		Stderr: &errb,
-		Getenv: func(k string) string {
-			if k == "DATABASE_PATH" {
-				return h.dbPath
-			}
-			return ""
-		},
+		Stdin:           strings.NewReader(stdin),
+		Stdout:          &out,
+		Stderr:          &errb,
+		Getenv:          h.getenv,
 		StdinIsTerminal: func() bool { return prompts != nil },
 		ReadSecret: func(string) (string, error) {
 			if len(prompts) == 0 {
@@ -54,6 +51,13 @@ func (h *harness) run(stdin string, args ...string) result {
 	}
 	code := Run(context.Background(), args, env)
 	return result{code, out.String(), errb.String()}
+}
+
+func (h *harness) getenv(k string) string {
+	if k == "DATABASE_PATH" {
+		return h.dbPath
+	}
+	return h.env[k]
 }
 
 func (h *harness) mustRun(stdin string, args ...string) result {

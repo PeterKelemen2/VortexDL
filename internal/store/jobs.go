@@ -356,3 +356,21 @@ func KeptDeviceJobs(ctx context.Context, q Querier) (map[int64]map[int64]bool, e
 	}
 	return out, rows.Err()
 }
+
+// RunningYtdlpVersions returns the yt-dlp versions that running jobs use.
+func RunningYtdlpVersions(ctx context.Context, q Querier) (map[string]bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT ytdlp_version FROM jobs WHERE status = 'running' AND ytdlp_version IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out[v] = true
+	}
+	return out, rows.Err()
+}

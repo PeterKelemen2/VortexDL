@@ -22,16 +22,17 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
 	"github.com/PeterKelemen2/VortexDL/internal/version"
+	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/manager"
 )
 
 // Exit codes. They are part of the CLI's interface: scripts may depend on them.
 const (
 	ExitOK       = 0
 	ExitError    = 1
-	ExitNotFound = 2  // the named user doesn't exist
+	ExitNotFound = 2  // the named user, release or installed version doesn't exist
 	ExitPolicy   = 3  // the password breaks the policy
-	ExitBusy     = 4  // the database stayed locked past the busy timeout
-	ExitRefused  = 5  // a safety rule refused the change (last admin)
+	ExitBusy     = 4  // the database stayed locked, or another yt-dlp install is running
+	ExitRefused  = 5  // a safety rule refused the change (last admin; yt-dlp manager off)
 	ExitUsage    = 64 // wrong arguments (EX_USAGE)
 )
 
@@ -77,6 +78,7 @@ Commands:
   serve          Run the web server (default in the Docker image)
   migrate        Apply database migrations (--status to list them)
   user           Manage accounts: create, set-password, set-role, revoke-sessions, list
+  ytdlp          Manage yt-dlp versions: status, list, install, use, check
   healthcheck    Exit 0 if the local server answers /health (used by Docker)
   version        Print the version
 
@@ -98,6 +100,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = cmdMigrate(ctx, rest, env)
 	case "user":
 		err = cmdUser(ctx, rest, env)
+	case "ytdlp":
+		err = cmdYtdlp(ctx, rest, env)
 	case "healthcheck":
 		err = cmdHealthcheck(ctx, rest, env)
 	case "version", "--version":
@@ -123,8 +127,16 @@ func report(err error, env Env) int {
 		code = ExitUsage
 	case errors.Is(err, errHelpShown):
 		return ExitOK
-	case errors.Is(err, users.ErrNotFound):
+	case errors.Is(err, users.ErrNotFound),
+		errors.Is(err, manager.ErrVersionNotFound),
+		errors.Is(err, manager.ErrNotInstalled):
 		code = ExitNotFound
+	case errors.Is(err, manager.ErrInstallInProgress), isManagerCode(err, "install_in_progress"):
+		code = ExitBusy
+	case errors.Is(err, manager.ErrUnmanaged):
+		code = ExitRefused
+	case errors.Is(err, manager.ErrInvalid):
+		code = ExitUsage
 	case errors.As(err, &pe):
 		code = ExitPolicy
 	case errors.Is(err, users.ErrLastAdmin):
