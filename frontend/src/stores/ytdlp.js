@@ -1,4 +1,4 @@
-import { defineStore } from 'pinia'
+import { defineStore } from '@/stores/defineStore'
 import { ref, computed } from 'vue'
 import { api } from '@/utils/api'
 import { useAuthStore } from '@/stores/auth'
@@ -7,7 +7,7 @@ import { useToast } from '@/composables/useToast'
 // yt-dlp version manager state (admins only). Live updates arrive over SSE
 // (`ytdlp_install`, `ytdlp_update_available`, `ytdlp_updated`), dispatched
 // here by the jobs store, which owns the EventSource.
-export const useYtdlpStore = defineStore('ytdlp', () => {
+export const useYtdlpStore = defineStore(() => {
   const auth = useAuthStore()
   const toast = useToast()
 

@@ -1,4 +1,4 @@
-import { defineStore } from 'pinia'
+import { defineStore } from '@/stores/defineStore'
 import { ref } from 'vue'
 import { api, notifyUnauthorized } from '@/utils/api'
 import { useAuthStore } from '@/stores/auth'
@@ -18,7 +18,7 @@ function triggerDownload(url) {
   a.remove()
 }
 
-export const useJobsStore = defineStore('jobs', () => {
+export const useJobsStore = defineStore(() => {
   const auth = useAuthStore()
   const toast = useToast()
 

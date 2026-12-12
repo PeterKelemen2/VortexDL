@@ -1,5 +1,4 @@
 import { createApp } from 'vue'
-import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import { setUnauthorizedHandler } from './utils/api'
@@ -8,7 +7,6 @@ import './style.css'
 
 const app = createApp(App)
 
-app.use(createPinia())
 app.use(router)
 
 // A 401 from a session call, or the SSE `session_revoked` event: the session

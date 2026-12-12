@@ -1,10 +1,10 @@
-import { defineStore } from 'pinia'
+import { defineStore } from '@/stores/defineStore'
 import { ref, computed } from 'vue'
 import { api } from '@/utils/api'
 
 // Session state. The session itself is an HttpOnly cookie that JS never sees:
 // `GET /auth/me` answers whether one exists.
-export const useAuthStore = defineStore('auth', () => {
+export const useAuthStore = defineStore(() => {
   const user = ref(null)
   const initialized = ref(false)
   // GET /auth/setup: { needs_setup }
