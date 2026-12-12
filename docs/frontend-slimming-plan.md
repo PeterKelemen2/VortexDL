@@ -1,6 +1,25 @@
 # Frontend slimming plan
 
-Status: agreed, not started · 2026-12-12 · based on `go-rewrite` @ `bb10b78`
+Status: done · 2026-12-13 · items 1–5 are commits `78ee6df` to `a59c5d5` on `go-rewrite`
+
+## Result
+
+| What | Before | After |
+|---|---|---|
+| JS that the first page loads | 272 kB, 90 kB gzipped | 185 kB, 67 kB gzipped |
+| Settings and its tabs | in the first bundle | separate chunks, 0.3–22 kB each, loaded when opened |
+| CSS | 48 kB, 10.7 kB gzipped | 47 kB, 10.6 kB gzipped |
+| `node_modules` (`npm ci`) | 159 MB | 109 MB |
+| `node_modules` in the Docker build | 159 MB | 71 MB (`npm ci --omit=dev`, see item 6) |
+| Runtime dependencies | vue, vue-router, pinia, lucide-vue-next | vue, vue-router |
+
+Notes on what changed from the plan:
+
+- Item 3: the redesign had already replaced the favicon code, so only the icons were left. The app now uses 48 icons. `CircleAlert` and `TriangleAlert` became their aliases `AlertCircle` and `AlertTriangle`.
+- Item 4: `src/stores/defineStore.js` makes each store in a detached effect scope, as Pinia did. Without that, a store's computeds stop when the component that first used the store unmounts.
+- Item 6 (added): Vite, its Vue plugin and Tailwind moved to `dependencies`. `devDependencies` holds only oxlint and oxfmt, so the Docker build skips them with `npm ci --omit=dev`.
+
+The rest of the JS is the Vue runtime and vue-router, which stay (see Constraints).
 
 Goal: fewer dependencies, and less JavaScript for the browser to load at startup. Each item below can be done and committed on its own.
 
