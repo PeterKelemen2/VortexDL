@@ -36,16 +36,16 @@ async function onSubmit() {
 
       <div v-if="!auth.setup.email_enabled" class="space-y-5 text-center">
         <p class="text-slate-600 dark:text-slate-300">
-          Password reset by email isn't available on this server. Ask an administrator to set a
-          new password for you.
+          Password reset by email isn't available on this server. Ask an administrator to set a new
+          password for you.
         </p>
         <router-link to="/login" class="text-blue-600 hover:underline">Back to login</router-link>
       </div>
 
       <div v-else-if="submitted" class="space-y-5 text-center">
         <p class="text-slate-600 dark:text-slate-300">
-          If an account exists for <span class="font-medium">{{ email }}</span
-          >, we've sent a password reset link. Please check your inbox.
+          If an account exists for <span class="font-medium">{{ email }}</span>, we've sent a
+          password reset link. Please check your inbox.
         </p>
         <router-link to="/login" class="text-blue-600 hover:underline">Back to login</router-link>
       </div>

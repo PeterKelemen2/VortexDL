@@ -398,8 +398,7 @@ async function updatePassword() {
   passwordSubmitting.value = true
   try {
     await api.changePassword(passwordForm.currentPassword, passwordForm.newPassword)
-    passwordSuccess.value =
-      'Password updated successfully. Your other sessions were signed out.'
+    passwordSuccess.value = 'Password updated successfully. Your other sessions were signed out.'
     passwordForm.currentPassword = ''
     passwordForm.newPassword = ''
     passwordForm.newPasswordConfirm = ''
@@ -528,8 +527,8 @@ async function updatePassword() {
             </p>
             <p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
               Update your account name or email address. Your current username is
-              <strong class="text-slate-700 dark:text-slate-200">{{ auth.user?.username }}</strong
-              >. Leave the email empty to remove it.
+              <strong class="text-slate-700 dark:text-slate-200">{{ auth.user?.username }}</strong>.
+              Leave the email empty to remove it.
             </p>
           </div>
           <div class="space-y-4">

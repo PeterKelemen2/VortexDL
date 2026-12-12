@@ -14,14 +14,44 @@ import { BRAND_NAME, BRAND_ICON } from '@/constants/branding'
 
 const routes = [
   { path: '/', name: 'home', component: HomeView, meta: { title: '', requiresAuth: true } },
-  { path: '/settings', name: 'settings', component: SettingsView, meta: { title: 'Settings', requiresAuth: true } },
+  {
+    path: '/settings',
+    name: 'settings',
+    component: SettingsView,
+    meta: { title: 'Settings', requiresAuth: true },
+  },
   { path: '/not-found', name: 'not-found', component: NotFoundView, meta: { title: 'Not Found' } },
   { path: '/forbidden', name: 'forbidden', component: ForbiddenView, meta: { title: 'Forbidden' } },
-  { path: '/register', name: 'register', component: RegisterView, meta: { title: 'Register', guestOnly: true } },
-  { path: '/login', name: 'login', component: LoginView, meta: { title: 'Login', guestOnly: true } },
-  { path: '/forgot-password', name: 'forgot-password', component: ForgotPasswordView, meta: { title: 'Forgot Password', guestOnly: true } },
-  { path: '/reset-password', name: 'reset-password', component: ResetPasswordView, meta: { title: 'Reset Password', guestOnly: true } },
-  { path: '/verify-email', name: 'verify-email', component: VerifyEmailView, meta: { title: 'Verify Email' } },
+  {
+    path: '/register',
+    name: 'register',
+    component: RegisterView,
+    meta: { title: 'Register', guestOnly: true },
+  },
+  {
+    path: '/login',
+    name: 'login',
+    component: LoginView,
+    meta: { title: 'Login', guestOnly: true },
+  },
+  {
+    path: '/forgot-password',
+    name: 'forgot-password',
+    component: ForgotPasswordView,
+    meta: { title: 'Forgot Password', guestOnly: true },
+  },
+  {
+    path: '/reset-password',
+    name: 'reset-password',
+    component: ResetPasswordView,
+    meta: { title: 'Reset Password', guestOnly: true },
+  },
+  {
+    path: '/verify-email',
+    name: 'verify-email',
+    component: VerifyEmailView,
+    meta: { title: 'Verify Email' },
+  },
   { path: '/:pathMatch(.*)*', redirect: '/not-found' },
 ]
 
@@ -32,7 +62,11 @@ const router = createRouter({
 
 // Only allow redirects to internal paths (no protocol-relative or external URLs).
 function resolveRedirect(redirectParam) {
-  if (typeof redirectParam === 'string' && redirectParam.startsWith('/') && !redirectParam.startsWith('//')) {
+  if (
+    typeof redirectParam === 'string' &&
+    redirectParam.startsWith('/') &&
+    !redirectParam.startsWith('//')
+  ) {
     return { path: redirectParam }
   }
   return { name: 'home' }
@@ -43,7 +77,12 @@ router.beforeEach(async (to) => {
   await auth.init()
 
   // First run: no user exists yet, so "login" means "create the admin account".
-  if (to.name === 'login' && !auth.isAuthenticated && auth.setup.needs_setup && auth.setup.registration_open) {
+  if (
+    to.name === 'login' &&
+    !auth.isAuthenticated &&
+    auth.setup.needs_setup &&
+    auth.setup.registration_open
+  ) {
     return { name: 'register' }
   }
 
@@ -73,9 +112,8 @@ router.beforeEach(async (to) => {
 setLucideFavicon(BRAND_ICON)
 
 router.afterEach((to) => {
-  const title = to.meta.title && typeof to.name === 'string' ?
-    `${to.meta.title} | ${BRAND_NAME}` :
-    BRAND_NAME
+  const title =
+    to.meta.title && typeof to.name === 'string' ? `${to.meta.title} | ${BRAND_NAME}` : BRAND_NAME
   document.title = title
 })
 

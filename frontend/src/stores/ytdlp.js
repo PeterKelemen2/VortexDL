@@ -19,9 +19,9 @@ export const useYtdlpStore = defineStore('ytdlp', () => {
     const s = status.value
     return Boolean(
       s?.managed &&
-        s.update_available &&
-        s.latest_version &&
-        s.dismissed_version !== s.latest_version,
+      s.update_available &&
+      s.latest_version &&
+      s.dismissed_version !== s.latest_version,
     )
   })
 

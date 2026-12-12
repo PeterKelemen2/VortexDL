@@ -116,7 +116,11 @@ const api = {
   verifyEmail: (token) =>
     request('/auth/verify-email', { method: 'POST', body: { token }, authRedirect: false }),
   requestPasswordReset: (email) =>
-    request('/auth/password-reset/request', { method: 'POST', body: { email }, authRedirect: false }),
+    request('/auth/password-reset/request', {
+      method: 'POST',
+      body: { email },
+      authRedirect: false,
+    }),
   resetPassword: (token, newPassword) =>
     request('/auth/password-reset', {
       method: 'POST',

@@ -123,7 +123,8 @@ const progress = computed(() => props.job.progress ?? { percent: 0 })
 const progressDetails = computed(() => {
   const p = progress.value
   const parts = []
-  if (p.playlist_index && p.playlist_count) parts.push(`item ${p.playlist_index} of ${p.playlist_count}`)
+  if (p.playlist_index && p.playlist_count)
+    parts.push(`item ${p.playlist_index} of ${p.playlist_count}`)
   if (p.downloaded_bytes != null && p.total_bytes) {
     parts.push(`${formatBytes(p.downloaded_bytes)} / ${formatBytes(p.total_bytes)}`)
   } else if (p.downloaded_bytes) {
@@ -137,9 +138,7 @@ const progressDetails = computed(() => {
 })
 
 const hostTarget = computed(() =>
-  isHost.value
-    ? [props.job.destination, props.job.subfolder].filter(Boolean).join('/')
-    : '',
+  isHost.value ? [props.job.destination, props.job.subfolder].filter(Boolean).join('/') : '',
 )
 
 async function cancel() {
@@ -196,8 +195,14 @@ function download() {
     class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4"
   >
     <div class="flex items-start gap-3">
-      <div class="shrink-0 w-16 h-12 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
-        <component :is="statusMeta.icon" class="w-5 h-5 text-slate-400" :class="statusMeta.spin ? 'animate-spin' : ''" />
+      <div
+        class="shrink-0 w-16 h-12 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
+      >
+        <component
+          :is="statusMeta.icon"
+          class="w-5 h-5 text-slate-400"
+          :class="statusMeta.spin ? 'animate-spin' : ''"
+        />
       </div>
 
       <div class="flex-1 min-w-0">
@@ -266,13 +271,17 @@ function download() {
             <HardDrive class="w-3 h-3 shrink-0" />
             <span class="truncate font-mono">{{ hostTarget }}</span>
           </span>
-          <span v-if="job.uploader" class="text-xs text-slate-400 truncate">{{ job.uploader }}</span>
+          <span v-if="job.uploader" class="text-xs text-slate-400 truncate">{{
+            job.uploader
+          }}</span>
         </div>
 
         <div v-if="isActive" class="mt-2">
           <div class="flex items-center justify-between gap-2 mb-1">
             <span class="text-xs text-slate-400">{{ progress.percent || 0 }}%</span>
-            <span v-if="progressDetails" class="text-xs text-slate-400 truncate">{{ progressDetails }}</span>
+            <span v-if="progressDetails" class="text-xs text-slate-400 truncate">{{
+              progressDetails
+            }}</span>
           </div>
           <div class="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <div

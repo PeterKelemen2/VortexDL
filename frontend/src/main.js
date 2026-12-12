@@ -21,7 +21,10 @@ setUnauthorizedHandler(() => {
   if (!current.meta.guestOnly) {
     router.push({
       name: 'login',
-      query: current.meta.requiresAuth && current.fullPath !== '/' ? { redirect: current.fullPath } : undefined,
+      query:
+        current.meta.requiresAuth && current.fullPath !== '/'
+          ? { redirect: current.fullPath }
+          : undefined,
     })
   }
 })

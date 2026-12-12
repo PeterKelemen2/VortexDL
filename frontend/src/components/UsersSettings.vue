@@ -489,7 +489,9 @@ onMounted(async () => {
                       </span>
                     </div>
                     <p class="text-xs text-slate-500 dark:text-slate-400">
-                      {{ user.active_sessions }} active session{{ user.active_sessions === 1 ? '' : 's' }}
+                      {{ user.active_sessions }} active session{{
+                        user.active_sessions === 1 ? '' : 's'
+                      }}
                       · last seen {{ formatDateTime(user.last_seen_at) }}
                     </p>
                     <div class="grid grid-cols-2 gap-2">
@@ -712,12 +714,7 @@ onMounted(async () => {
         </p>
 
         <div v-if="currentAction === 'editDetails'" class="space-y-4">
-          <TextInput
-            v-model="actionForm.username"
-            label="Username"
-            autocomplete="off"
-            required
-          />
+          <TextInput v-model="actionForm.username" label="Username" autocomplete="off" required />
           <TextInput
             v-model="actionForm.email"
             label="Email (empty removes it)"
@@ -778,8 +775,7 @@ onMounted(async () => {
           />
           <p class="text-sm text-slate-500 dark:text-slate-400">
             This action requires typing the exact username
-            <strong>{{ currentUser.username }}</strong
-            >.
+            <strong>{{ currentUser.username }}</strong>.
           </p>
         </div>
 
@@ -789,9 +785,10 @@ onMounted(async () => {
         >
           <p>New password for <strong>{{ currentUser.username }}</strong> (shown once):</p>
           <div class="flex items-center gap-2">
-            <code class="flex-1 select-all break-all rounded-lg bg-white dark:bg-slate-900 px-3 py-2 font-mono">{{
-              generatedPassword
-            }}</code>
+            <code
+              class="flex-1 select-all break-all rounded-lg bg-white dark:bg-slate-900 px-3 py-2 font-mono"
+              >{{ generatedPassword }}</code
+            >
             <button type="button" class="btn shrink-0" @click="copyGeneratedPassword">
               {{ copied ? 'Copied' : 'Copy' }}
             </button>
@@ -825,7 +822,9 @@ onMounted(async () => {
             type="button"
             :class="[
               'btn',
-              isDanger ? 'bg-red-600 hover:bg-red-700' : 'bg-primary text-white hover:bg-primary-dark',
+              isDanger
+                ? 'bg-red-600 hover:bg-red-700'
+                : 'bg-primary text-white hover:bg-primary-dark',
             ]"
             :disabled="actionSubmitting"
             @click="submitAction"
@@ -867,7 +866,12 @@ onMounted(async () => {
           </div>
           <div class="flex gap-4 text-sm text-slate-700 dark:text-slate-300">
             <label class="inline-flex items-center gap-2 cursor-pointer">
-              <input v-model="createForm.passwordMode" type="radio" value="generate" class="h-4 w-4" />
+              <input
+                v-model="createForm.passwordMode"
+                type="radio"
+                value="generate"
+                class="h-4 w-4"
+              />
               Generate a password
             </label>
             <label class="inline-flex items-center gap-2 cursor-pointer">
@@ -900,9 +904,10 @@ onMounted(async () => {
             once:
           </p>
           <div class="flex items-center gap-2">
-            <code class="flex-1 select-all break-all rounded-lg bg-white dark:bg-slate-900 px-3 py-2 font-mono">{{
-              generatedPassword
-            }}</code>
+            <code
+              class="flex-1 select-all break-all rounded-lg bg-white dark:bg-slate-900 px-3 py-2 font-mono"
+              >{{ generatedPassword }}</code
+            >
             <button type="button" class="btn shrink-0" @click="copyGeneratedPassword">
               {{ copied ? 'Copied' : 'Copy' }}
             </button>

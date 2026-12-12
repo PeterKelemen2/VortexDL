@@ -65,7 +65,10 @@ function openSettings() {
 </script>
 
 <template>
-  <div v-if="setupInProgress || setupFailed || store.bannerVisible" class="mx-auto max-w-6xl px-4 pt-4">
+  <div
+    v-if="setupInProgress || setupFailed || store.bannerVisible"
+    class="mx-auto max-w-6xl px-4 pt-4"
+  >
     <!-- First-run setup -->
     <div
       v-if="setupInProgress"

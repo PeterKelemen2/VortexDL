@@ -219,7 +219,9 @@ watch(
       </div>
     </div>
 
-    <div class="space-y-3 rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 shadow-sm">
+    <div
+      class="space-y-3 rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 shadow-sm"
+    >
       <div class="flex items-center justify-between gap-4">
         <p class="text-sm font-medium text-slate-900 dark:text-slate-100">Zoom</p>
         <span class="text-sm text-slate-500 dark:text-slate-400">{{ zoom.toFixed(1) }}×</span>

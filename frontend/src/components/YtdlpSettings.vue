@@ -172,7 +172,9 @@ onMounted(() => {
         class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
       >
         <div class="px-5 py-5 sm:px-8 border-b border-slate-200 dark:border-slate-800">
-          <p class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+          <p
+            class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
+          >
             Status
           </p>
         </div>
@@ -181,13 +183,15 @@ onMounted(() => {
             v-if="!status.managed"
             class="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm text-slate-600 dark:text-slate-300"
           >
-            yt-dlp is provided by the server configuration (<code>YTDLP_PATH</code>), so the
-            version manager is off.
+            yt-dlp is provided by the server configuration (<code>YTDLP_PATH</code>), so the version
+            manager is off.
           </p>
 
           <dl class="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[12rem_1fr]">
             <dt class="text-slate-500 dark:text-slate-400">State</dt>
-            <dd class="text-slate-900 dark:text-slate-100">{{ STATE_LABELS[status.state] || status.state }}</dd>
+            <dd class="text-slate-900 dark:text-slate-100">
+              {{ STATE_LABELS[status.state] || status.state }}
+            </dd>
             <dt class="text-slate-500 dark:text-slate-400">Active version</dt>
             <dd class="text-slate-900 dark:text-slate-100 font-mono">
               {{ status.active_version || '—' }}
@@ -214,7 +218,10 @@ onMounted(() => {
               <dd class="text-slate-900 dark:text-slate-100 font-mono">
                 {{ status.previous_version || '—' }}
                 <button
-                  v-if="status.previous_version && status.installed_versions?.includes(status.previous_version)"
+                  v-if="
+                    status.previous_version &&
+                    status.installed_versions?.includes(status.previous_version)
+                  "
                   type="button"
                   class="ml-2 text-xs font-sans text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-60"
                   :disabled="!!busy || installing"
@@ -224,10 +231,16 @@ onMounted(() => {
                 </button>
               </dd>
               <dt class="text-slate-500 dark:text-slate-400">Last check</dt>
-              <dd class="text-slate-900 dark:text-slate-100">{{ formatDateTime(status.last_checked_at) }}</dd>
+              <dd class="text-slate-900 dark:text-slate-100">
+                {{ formatDateTime(status.last_checked_at) }}
+              </dd>
               <dt class="text-slate-500 dark:text-slate-400">Next check</dt>
               <dd class="text-slate-900 dark:text-slate-100">
-                {{ status.next_check_at ? formatDateTime(status.next_check_at) : 'Scheduled checks are off' }}
+                {{
+                  status.next_check_at
+                    ? formatDateTime(status.next_check_at)
+                    : 'Scheduled checks are off'
+                }}
               </dd>
             </template>
           </dl>
@@ -288,7 +301,9 @@ onMounted(() => {
         class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
       >
         <div class="px-5 py-5 sm:px-8 border-b border-slate-200 dark:border-slate-800">
-          <p class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+          <p
+            class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
+          >
             Updates
           </p>
         </div>
@@ -334,7 +349,9 @@ onMounted(() => {
           class="px-5 py-5 sm:px-8 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3"
         >
           <div>
-            <p class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+            <p
+              class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
+            >
               Versions
             </p>
             <p v-if="releases" class="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
@@ -408,7 +425,9 @@ onMounted(() => {
                   :disabled="!!busy || installing"
                   @click="installVersion(release)"
                 >
-                  {{ installing && install?.version === release.version ? 'Installing…' : 'Install' }}
+                  {{
+                    installing && install?.version === release.version ? 'Installing…' : 'Install'
+                  }}
                 </button>
               </div>
             </li>

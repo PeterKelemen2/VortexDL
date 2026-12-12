@@ -12,8 +12,16 @@ export function usePasswordStrength(password, options = {}) {
   const strengthCriteria = computed(() => {
     const value = passwordRef.value || ''
     return [
-      { label: `At least ${minLength} characters`, valid: value.length >= minLength, mandatory: true },
-      { label: `At most ${maxLength} characters`, valid: value.length <= maxLength, mandatory: true },
+      {
+        label: `At least ${minLength} characters`,
+        valid: value.length >= minLength,
+        mandatory: true,
+      },
+      {
+        label: `At most ${maxLength} characters`,
+        valid: value.length <= maxLength,
+        mandatory: true,
+      },
       { label: 'An uppercase letter', valid: /[A-Z]/.test(value), mandatory: false },
       { label: 'A lowercase letter', valid: /[a-z]/.test(value), mandatory: false },
       { label: 'A number', valid: /\d/.test(value), mandatory: false },

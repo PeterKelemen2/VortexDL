@@ -180,7 +180,9 @@ async function submit() {
       {{ submitting ? 'Queuing…' : 'Start download' }}
     </button>
 
-    <label class="flex items-center gap-2.5 text-sm text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+    <label
+      class="flex items-center gap-2.5 text-sm text-slate-600 dark:text-slate-400 cursor-pointer select-none"
+    >
       <input
         type="checkbox"
         :checked="store.autoDownload"

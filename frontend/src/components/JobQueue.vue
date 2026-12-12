@@ -77,7 +77,10 @@ function next() {
       </div>
     </div>
 
-    <div v-if="totalPages > 1" class="flex items-center justify-between pt-3 mt-1 border-t border-slate-100 dark:border-slate-800 shrink-0">
+    <div
+      v-if="totalPages > 1"
+      class="flex items-center justify-between pt-3 mt-1 border-t border-slate-100 dark:border-slate-800 shrink-0"
+    >
       <button
         type="button"
         class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-sm disabled:opacity-40"

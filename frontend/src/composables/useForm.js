@@ -24,12 +24,8 @@ import { computed, reactive, ref, watch } from 'vue'
 export function useForm({ fields = {}, rules = {}, validateOnChange = true } = {}) {
   const initial = { ...fields }
   const values = reactive({ ...fields })
-  const errors = reactive(
-    Object.keys(fields).reduce((acc, key) => ((acc[key] = ''), acc), {}),
-  )
-  const touched = reactive(
-    Object.keys(fields).reduce((acc, key) => ((acc[key] = false), acc), {}),
-  )
+  const errors = reactive(Object.keys(fields).reduce((acc, key) => ((acc[key] = ''), acc), {}))
+  const touched = reactive(Object.keys(fields).reduce((acc, key) => ((acc[key] = false), acc), {}))
   const submitting = ref(false)
 
   function runRules(name) {
@@ -122,14 +118,10 @@ export const rules = {
     (message = 'Enter a valid email address') =>
     (value) =>
       !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || message,
-  minLength:
-    (length, message) =>
-    (value) =>
-      !value || String(value).length >= length || message || `Must be at least ${length} characters`,
-  maxLength:
-    (length, message) =>
-    (value) =>
-      !value || String(value).length <= length || message || `Must be at most ${length} characters`,
+  minLength: (length, message) => (value) =>
+    !value || String(value).length >= length || message || `Must be at least ${length} characters`,
+  maxLength: (length, message) => (value) =>
+    !value || String(value).length <= length || message || `Must be at most ${length} characters`,
   pattern:
     (regex, message = 'Invalid format') =>
     (value) =>

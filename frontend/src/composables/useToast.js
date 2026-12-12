@@ -28,7 +28,8 @@ export function useToast() {
     dismiss,
     show,
     success: (message, options = {}) => show(message, { ...options, type: 'success' }),
-    error: (message, options = {}) => show(message, { ...options, type: 'error', duration: options.duration ?? 6000 }),
+    error: (message, options = {}) =>
+      show(message, { ...options, type: 'error', duration: options.duration ?? 6000 }),
     info: (message, options = {}) => show(message, { ...options, type: 'info' }),
     warning: (message, options = {}) => show(message, { ...options, type: 'warning' }),
   }

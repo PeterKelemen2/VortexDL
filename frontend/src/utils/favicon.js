@@ -5,7 +5,7 @@ import { createApp, defineComponent, h } from 'vue'
 // not a blob: URL, because the CSP's img-src allows only 'self' and data:.
 export async function setLucideFavicon(lucideIcon, { color = 'white', size = 32 } = {}) {
   const wrapper = defineComponent({
-    render: () => h(lucideIcon, { size, color, strokeWidth: 2 })
+    render: () => h(lucideIcon, { size, color, strokeWidth: 2 }),
   })
 
   const app = createApp(wrapper)

@@ -114,11 +114,15 @@ watch(open, async (value) => {
 <template>
   <Modal v-model="open" :title="`Choose a folder in ${destination}`">
     <div class="space-y-4">
-      <div class="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 flex-wrap font-mono">
+      <div
+        class="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 flex-wrap font-mono"
+      >
         <button type="button" class="hover:underline" @click="browse('')">{{ destination }}</button>
         <template v-for="(crumb, idx) in breadcrumbs" :key="idx">
           <span>/</span>
-          <button type="button" class="hover:underline" @click="navigateTo(idx)">{{ crumb }}</button>
+          <button type="button" class="hover:underline" @click="navigateTo(idx)">
+            {{ crumb }}
+          </button>
         </template>
       </div>
 

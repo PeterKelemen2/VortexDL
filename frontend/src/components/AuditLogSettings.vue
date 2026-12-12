@@ -172,7 +172,9 @@ onMounted(load)
           {{ actorText(row) }}
           <span
             v-if="row.actor_type !== 'user' && (row.actor_username || row.actor_id != null)"
-            class="text-xs text-slate-400">({{ row.actor_type }})</span>
+            class="text-xs text-slate-400"
+            >({{ row.actor_type }})</span
+          >
         </template>
         <template #cell-target="{ row }">{{ targetText(row) }}</template>
         <template #cell-ip_address="{ value }">{{ value || '—' }}</template>

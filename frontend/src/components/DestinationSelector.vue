@@ -98,7 +98,8 @@ onMounted(async () => {
           </label>
           <select v-model="destination.destination" :class="selectClass">
             <option v-for="d in destinations" :key="d.name" :value="d.name" :disabled="!d.writable">
-              {{ d.name }} ({{ d.path }}) — {{ d.writable ? `${formatBytes(d.free_bytes)} free` : 'not writable' }}
+              {{ d.name }} ({{ d.path }}) —
+              {{ d.writable ? `${formatBytes(d.free_bytes)} free` : 'not writable' }}
             </option>
           </select>
         </div>
