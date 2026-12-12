@@ -1639,7 +1639,7 @@ components:
         message: { type: string }
     Job:
       type: object
-      required: [id, status, stage, url, options, destination, subfolder, progress, title, uploader, duration_seconds, source_url, files, files_expire_at, error, warnings, ytdlp_version, created_at, started_at, finished_at]
+      required: [id, status, stage, url, options, destination, subfolder, progress, title, uploader, duration_seconds, source_url, palette, files, files_expire_at, error, warnings, ytdlp_version, created_at, started_at, finished_at]
       additionalProperties: false
       properties:
         id: { type: integer }
@@ -1656,6 +1656,18 @@ components:
         source_url:
           type: [string, "null"]
           description: Canonical page URL that yt-dlp reported.
+        palette:
+          type: array
+          maxItems: 4
+          items: { type: string, pattern: "^#[0-9a-f]{6}$" }
+          description: |
+            Up to 4 colours from the video's thumbnail (the first entry's for
+            a playlist), the most representative first. Set while the job
+            runs, as soon as yt-dlp has saved the thumbnail (before the media
+            download starts), and sent in a `job_update` event. A retried
+            job keeps its palette until the new run reads a thumbnail. Empty
+            when unknown: before the thumbnail is read, when there is none or
+            it can't be read, and for jobs from before this field existed.
         files:
           type: array
           items: { $ref: "#/components/schemas/JobFile" }

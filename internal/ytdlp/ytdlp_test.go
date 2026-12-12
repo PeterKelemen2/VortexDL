@@ -2,6 +2,7 @@ package ytdlp_test
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -65,6 +66,22 @@ func TestArgs(t *testing.T) {
 	if joined = strings.Join(ytdlp.Args(c), " "); !strings.Contains(joined, "--merge-output-format mp4") || !strings.Contains(joined, "height<=720") {
 		t.Errorf("720p mp4: %s", joined)
 	}
+	if strings.Contains(joined, "--write-thumbnail") || strings.Contains(joined, "before_dl") {
+		t.Errorf("thumbnail options without a thumbnail folder: %s", joined)
+	}
+
+	c.ThumbnailDir = "/s/1%.thumb"
+	a = ytdlp.Args(c)
+	joined = strings.Join(a, " ")
+	for _, want := range []string{"--write-thumbnail", "--output thumbnail:/s/1%%.thumb/%(autonumber)s.%(ext)s",
+		"--output pl_thumbnail: ", "--print-to-file before_dl:%(thumbnails.:.filepath)j /s/1%%.thumb/thumbnails.jsonl"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in %s", want, joined)
+		}
+	}
+	if a[len(a)-2] != "--" {
+		t.Fatalf("URL must still come last: %q", a[len(a)-2:])
+	}
 }
 
 func TestValidateOptions(t *testing.T) {
@@ -103,6 +120,109 @@ func TestRunSuccess(t *testing.T) {
 	}
 	if got[3].Stage != ytdlp.StagePostprocessing {
 		t.Fatalf("merger line: %+v", got[3])
+	}
+}
+
+func readThumbnail(t *testing.T, c ytdlp.RunConfig) string {
+	t.Helper()
+	f, err := ytdlp.OpenThumbnail(c)
+	if err != nil {
+		t.Fatalf("OpenThumbnail: %v", err)
+	}
+	defer f.Close()
+	b := make([]byte, 8)
+	if _, err := io.ReadFull(f, b); err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func dirNames(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return strings.Join(names, "|")
+}
+
+func TestRunThumbnail(t *testing.T) {
+	c := baseConfig(t, "https://media.example/ok")
+	c.ThumbnailDir = c.Dir + ".thumb"
+	if _, err := ytdlp.OpenThumbnail(c); err == nil {
+		t.Fatal("a thumbnail before the run")
+	}
+	// The thumbnail is complete by the first progress line. (The fake
+	// doesn't wait for the reader, so it may already have moved it.)
+	var during string
+	var once sync.Once
+	res, err := ytdlp.Run(context.Background(), c, func(ytdlp.Progress) {
+		once.Do(func() { during = readThumbnail(t, c) })
+	})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("Run: %v %+v", err, res)
+	}
+	if during != "\x89PNG\r\n\x1a\n" {
+		t.Fatalf("thumbnail during the download: %q", during)
+	}
+	// Afterwards it is in the thumbnail folder, not among the files.
+	if got := dirNames(t, c.Dir); got != "Fake Video.mp4" {
+		t.Fatalf("staging after the run: %s", got)
+	}
+	if got := readThumbnail(t, c); got != "\x89PNG\r\n\x1a\n" {
+		t.Fatalf("thumbnail after the run: %q", got)
+	}
+	ytdlp.RemoveLeftoverThumbnails(c, res)
+	if got := dirNames(t, c.Dir); got != "Fake Video.mp4" {
+		t.Fatalf("staging after cleanup: %s", got)
+	}
+}
+
+func TestLeftoverThumbnails(t *testing.T) {
+	// A file over the size limit is never post-processed, so yt-dlp leaves
+	// its thumbnail next to where the media would have been.
+	c := baseConfig(t, "https://media.example/toolarge")
+	c.ThumbnailDir = c.Dir + ".thumb"
+	res, err := ytdlp.Run(context.Background(), c, nil)
+	if err != nil || !res.TooLarge {
+		t.Fatalf("Run: %v %+v", err, res)
+	}
+	if got := dirNames(t, c.Dir); got != "Big Video.png" {
+		t.Fatalf("staging: %s", got)
+	}
+	readThumbnail(t, c)
+	ytdlp.RemoveLeftoverThumbnails(c, res)
+	if got := dirNames(t, c.Dir); got != "" {
+		t.Fatalf("staging after cleanup: %s", got)
+	}
+
+	// A path yt-dlp also reported as a finished file stays, and so does
+	// anything outside the staging folder.
+	c = baseConfig(t, "https://media.example/ok")
+	c.ThumbnailDir = c.Dir + ".thumb"
+	outside := filepath.Join(t.TempDir(), "outside.jpg")
+	media := filepath.Join(c.Dir, "Photo.jpg")
+	for _, p := range []string{outside, media} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(c.ThumbnailDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	list := "NA\n[\"" + media + "\"]\n[\"" + outside + "\", \"../x\"]\n"
+	if err := os.WriteFile(filepath.Join(c.ThumbnailDir, "thumbnails.jsonl"), []byte(list), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ytdlp.RemoveLeftoverThumbnails(c, ytdlp.Result{Infos: []ytdlp.Info{{Filepath: media}}})
+	for _, p := range []string{outside, media} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s removed: %v", p, err)
+		}
 	}
 }
 

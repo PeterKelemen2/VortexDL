@@ -4,12 +4,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -193,6 +195,13 @@ func TestDownloadToDevice(t *testing.T) {
 	if _, err := os.Stat(e.svc.stagingDir(v.ID) + ".jsonl"); !os.IsNotExist(err) {
 		t.Fatal("metadata file left behind")
 	}
+	// The thumbnail gave the palette and was deleted; it isn't a job file.
+	if !slices.Equal(v.Palette, ytdlptest.ThumbnailA) {
+		t.Fatalf("palette: %v", v.Palette)
+	}
+	if _, err := os.Stat(e.svc.thumbnailDir(v.ID)); !os.IsNotExist(err) {
+		t.Fatal("thumbnail folder left behind")
+	}
 	if _, err := e.svc.OpenFile(context.Background(), Requester{UserID: e.addUser("mallory")}, v.ID, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("another user opened the file: %v", err)
 	}
@@ -211,6 +220,90 @@ func TestDownloadToDevice(t *testing.T) {
 	if !strings.HasPrefix(frames[0], "event: job_update\ndata: {") {
 		t.Fatalf("frame format: %q", frames[0])
 	}
+	if !strings.Contains(frames[0], `"palette":[]`) {
+		t.Fatalf("queued job without an empty palette: %q", frames[0])
+	}
+	// The palette goes out while the job is still running.
+	if !slices.ContainsFunc(frames, func(f string) bool {
+		return strings.Contains(f, `"status":"running"`) && strings.Contains(f, `"palette":["#c83c28","#2850b4"]`)
+	}) {
+		t.Errorf("no running job_update with the palette in %d frames", len(frames))
+	}
+}
+
+func TestPaletteDuringDownload(t *testing.T) {
+	e := newEnv(t, nil)
+	e.start()
+	release := filepath.Join(t.TempDir(), "release")
+	v := e.create("https://media.example/wait?file="+release, ytdlp.Options{EmbedThumbnail: true})
+	got := e.wait(v.ID, func(v View) bool { return len(v.Palette) > 0 })
+	if got.Status != "running" || !slices.Equal(got.Palette, ytdlptest.ThumbnailA) {
+		t.Fatalf("while downloading: %s %v", got.Status, got.Palette)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v = e.wait(v.ID, terminal)
+	if v.Status != "finished" || !slices.Equal(v.Palette, ytdlptest.ThumbnailA) || len(v.Files) != 1 || v.Files[0].Name != "Waited.mp4" {
+		t.Fatalf("finished: %s %v %+v", v.Status, v.Palette, v.Files)
+	}
+	// Stored, not only sent.
+	j, err := store.GetJob(context.Background(), e.st.R, v.ID)
+	if err != nil || j.Palette.String != `["#c83c28","#2850b4"]` {
+		t.Fatalf("stored palette %q %v", j.Palette.String, err)
+	}
+}
+
+func TestBadThumbnailLeavesPaletteEmpty(t *testing.T) {
+	e := newEnv(t, nil)
+	e.start()
+	v := e.wait(e.create("https://media.example/badthumb", ytdlp.Options{}).ID, terminal)
+	if v.Status != "finished" || len(v.Files) != 1 || v.Files[0].Name != "Fake Video.mp4" {
+		t.Fatalf("job: %s %+v %+v", v.Status, v.Error, v.Files)
+	}
+	if v.Palette == nil || len(v.Palette) != 0 {
+		t.Fatalf("palette: %#v, want an empty list", v.Palette)
+	}
+	e.waitIdle(v.ID)
+	if _, err := os.Stat(e.svc.thumbnailDir(v.ID)); !os.IsNotExist(err) {
+		t.Fatal("thumbnail folder left behind")
+	}
+}
+
+func TestDecodePalette(t *testing.T) {
+	for _, tc := range []struct {
+		stored string
+		valid  bool
+		want   []string
+	}{
+		{`["#c83c28","#2850b4"]`, true, []string{"#c83c28", "#2850b4"}},
+		{``, false, []string{}},
+		{`[]`, true, []string{}},
+		{`not json`, true, []string{}},
+		{`["#C83C28"]`, true, []string{}},
+		{`["red"]`, true, []string{}},
+		{`["#000000","#111111","#222222","#333333","#444444"]`, true, []string{}},
+	} {
+		got := decodePalette(sql.NullString{String: tc.stored, Valid: tc.valid})
+		if got == nil || !slices.Equal(got, tc.want) {
+			t.Errorf("decodePalette(%q) = %#v, want %#v", tc.stored, got, tc.want)
+		}
+	}
+}
+
+func TestCleanStagingRemovesThumbnails(t *testing.T) {
+	e := newEnv(t, nil)
+	left := filepath.Join(e.svc.stagingRoot(), "77.thumb")
+	if err := os.MkdirAll(left, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(left, "00001.webp"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.start()
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Fatal("a crashed job's thumbnail folder survived the start")
+	}
 }
 
 func TestPlaylistAndArchive(t *testing.T) {
@@ -222,6 +315,10 @@ func TestPlaylistAndArchive(t *testing.T) {
 	}
 	if v.Warnings == nil || len(v.Warnings) != 0 {
 		t.Fatalf("warnings must be an empty list: %#v", v.Warnings)
+	}
+	// One palette per job: the first entry's.
+	if !slices.Equal(v.Palette, ytdlptest.ThumbnailA) {
+		t.Fatalf("palette: %v", v.Palette)
 	}
 	for i, f := range v.Files {
 		if f.Index != i || f.Name != "00"+strconv.Itoa(i+1)+" - Track "+strconv.Itoa(i+1)+".mp3" || *f.MediaType != "audio/mpeg" {
@@ -279,6 +376,9 @@ func TestPlaylistKeepsFinishedEntries(t *testing.T) {
 	}
 	if strings.Join(names, "|") != "001 - Track 1.mp3|003 - Track 3.mp3" {
 		t.Fatalf("device folder: %q", names)
+	}
+	if !slices.Equal(v.Palette, ytdlptest.ThumbnailA) {
+		t.Fatalf("palette: %v", v.Palette)
 	}
 	// The warnings are stored, not only sent once.
 	got, err := e.svc.Get(context.Background(), e.userID, v.ID)
@@ -639,7 +739,8 @@ func TestLegacyJobView(t *testing.T) {
 	}
 	v := list[0]
 	if v.URL != "https://old.example/v" || v.Options.Quality != "720p" || !v.Options.EmbedMetadata || !v.Options.EmbedThumbnail ||
-		v.Error.Code != "download_failed" || *v.Title != "Old" || v.Files == nil || len(v.Files) != 0 {
+		v.Error.Code != "download_failed" || *v.Title != "Old" || v.Files == nil || len(v.Files) != 0 ||
+		v.Palette == nil || len(v.Palette) != 0 {
 		t.Fatalf("legacy job: %+v", v)
 	}
 }

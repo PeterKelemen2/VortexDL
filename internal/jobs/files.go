@@ -22,6 +22,7 @@ import (
 //
 //	.staging/<job>/        yt-dlp's working folder while the job runs
 //	.staging/<job>.jsonl   metadata yt-dlp reports per finished file
+//	.staging/<job>.thumb/  the job's thumbnails, read for its palette, then deleted
 //	<user>/<job>/          finished files, until they expire or the job is deleted
 
 func (s *Service) stagingRoot() string { return filepath.Join(s.cfg.DeviceDir, ".staging") }
@@ -29,6 +30,10 @@ func (s *Service) stagingRoot() string { return filepath.Join(s.cfg.DeviceDir, "
 func (s *Service) stagingDir(jobID int64) string {
 	return filepath.Join(s.stagingRoot(), strconv.FormatInt(jobID, 10))
 }
+
+// thumbnailDir is where yt-dlp puts a job's thumbnails, for every
+// destination: outside the staging folder, so they never count as files.
+func (s *Service) thumbnailDir(jobID int64) string { return s.stagingDir(jobID) + ".thumb" }
 
 func (s *Service) deviceJobDir(userID, jobID int64) string {
 	return filepath.Join(s.cfg.DeviceDir, strconv.FormatInt(userID, 10), strconv.FormatInt(jobID, 10))
@@ -71,7 +76,7 @@ func (s *Service) cleanStaging() {
 		return
 	}
 	for _, e := range entries {
-		idStr := strings.TrimSuffix(e.Name(), ".jsonl")
+		idStr := strings.TrimSuffix(strings.TrimSuffix(e.Name(), ".jsonl"), ".thumb")
 		id, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil {
 			continue

@@ -35,6 +35,10 @@ type RunConfig struct {
 	FFmpegPath       string
 	CacheDir         string
 	WindowsFilenames bool
+	// ThumbnailDir, when set, makes yt-dlp save each entry's thumbnail and
+	// move it into this folder once the entry is done. It must be outside
+	// Dir. See OpenThumbnail and RemoveLeftoverThumbnails.
+	ThumbnailDir string
 	// Env is the complete environment of the process (see Env).
 	Env []string
 }
@@ -100,6 +104,9 @@ func Args(c RunConfig) []string {
 	}
 	if o.EmbedThumbnail {
 		a = append(a, "--embed-thumbnail")
+	}
+	if c.ThumbnailDir != "" {
+		a = append(a, thumbnailArgs(c.ThumbnailDir)...)
 	}
 	return append(a, "--", c.URL)
 }

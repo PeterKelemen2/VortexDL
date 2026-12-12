@@ -14,11 +14,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/PeterKelemen2/VortexDL/internal/audit"
 	"github.com/PeterKelemen2/VortexDL/internal/config"
 	"github.com/PeterKelemen2/VortexDL/internal/library"
+	"github.com/PeterKelemen2/VortexDL/internal/media"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
 )
@@ -42,6 +44,11 @@ type activeJob struct {
 	live        live
 	lastPublish time.Time
 	lastPercent int
+
+	// paletteMu serialises the palette attempts; paletteTried is set once
+	// a thumbnail has been read.
+	paletteMu    sync.Mutex
+	paletteTried bool
 }
 
 // jobError is a failure with a stable code (JobError in the API).
@@ -298,6 +305,46 @@ func abs(n int) int {
 	return n
 }
 
+// setPalette takes the job's colours from the first thumbnail yt-dlp wrote,
+// stores them and publishes the job. It does nothing once a thumbnail has
+// been read. A thumbnail problem only leaves the palette empty; it never
+// fails the job.
+func (s *Service) setPalette(ctx context.Context, a *activeJob, rc ytdlp.RunConfig) {
+	a.paletteMu.Lock()
+	defer a.paletteMu.Unlock()
+	if a.paletteTried {
+		return
+	}
+	f, err := ytdlp.OpenThumbnail(rc)
+	if err != nil {
+		return // none (yet)
+	}
+	a.paletteTried = true
+	colours, err := media.Palette(ctx, f)
+	f.Close()
+	if err != nil || len(colours) == 0 {
+		if err != nil && ctx.Err() == nil {
+			s.log.Info("no palette from the thumbnail", "job_id", a.job.ID, "err", err)
+		}
+		return
+	}
+	b, err := json.Marshal(colours)
+	if err != nil {
+		return
+	}
+	if err := store.SetJobPalette(ctx, s.st.W, a.job.ID, string(b)); err != nil {
+		if !errors.Is(err, store.ErrNotFound) && ctx.Err() == nil {
+			s.log.Warn("store palette", "job_id", a.job.ID, "err", err)
+		}
+		return
+	}
+	a.mu.Lock()
+	a.job.Palette = sql.NullString{String: string(b), Valid: true}
+	lv, j := a.live, a.job
+	a.mu.Unlock()
+	s.hub.Publish(j.UserID, EventJobUpdate, view(j, nil, &lv, s.now()))
+}
+
 // execute runs yt-dlp for the job and moves its files into place. It
 // returns the files and the result JSON.
 func (s *Service) execute(ctx context.Context, a *activeJob) ([]store.JobFile, string, error) {
@@ -347,9 +394,20 @@ func (s *Service) execute(ctx context.Context, a *activeJob) ([]store.JobFile, s
 		return nil, "", err
 	}
 
+	// The thumbnail, for the palette, goes to a folder of its own, never
+	// among the job's files. Without it the job just has no palette.
+	thumbDir := s.thumbnailDir(j.ID)
+	_ = os.RemoveAll(thumbDir)
+	if err := os.MkdirAll(thumbDir, 0o700); err != nil {
+		s.log.Warn("create thumbnail folder", "path", thumbDir, "err", err)
+		thumbDir = ""
+	} else {
+		defer os.RemoveAll(thumbDir)
+	}
+
 	grant := s.proxy.Grant()
 	defer grant.Close()
-	res, err := ytdlp.Run(ctx, ytdlp.RunConfig{
+	rc := ytdlp.RunConfig{
 		Binary:           bin.Path,
 		URL:              p.URL,
 		Options:          p.Options,
@@ -361,8 +419,20 @@ func (s *Service) execute(ctx context.Context, a *activeJob) ([]store.JobFile, s
 		FFmpegPath:       s.cfg.FFmpegPath,
 		CacheDir:         s.cfg.CacheDir,
 		WindowsFilenames: s.cfg.FilenameMode == config.FilenameWindows,
+		ThumbnailDir:     thumbDir,
 		Env:              ytdlp.Env(s.cfg.CacheDir),
-	}, func(pr ytdlp.Progress) { s.onProgress(a, pr) })
+	}
+	var palette sync.WaitGroup
+	var paletteStarted atomic.Bool
+	defer palette.Wait() // before the thumbnail folder goes, and before the final publish
+	res, err := ytdlp.Run(ctx, rc, func(pr ytdlp.Progress) {
+		s.onProgress(a, pr)
+		// yt-dlp writes the thumbnail before the download starts, so it is
+		// complete by the first progress line.
+		if thumbDir != "" && paletteStarted.CompareAndSwap(false, true) {
+			palette.Go(func() { s.setPalette(ctx, a, rc) })
+		}
+	})
 	if ctx.Err() != nil {
 		return nil, "", context.Cause(ctx)
 	}
@@ -372,6 +442,11 @@ func (s *Service) execute(ctx context.Context, a *activeJob) ([]store.JobFile, s
 	}
 	if err != nil {
 		return nil, "", err
+	}
+	if thumbDir != "" {
+		palette.Wait()
+		s.setPalette(ctx, a, rc) // a run without progress lines, or a thumbnail the first try missed
+		ytdlp.RemoveLeftoverThumbnails(rc, res)
 	}
 	blocked, target := grant.Blocked()
 	var found []store.JobFile

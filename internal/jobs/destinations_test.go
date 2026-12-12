@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/library"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
+	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/ytdlptest"
 )
 
 func (e *env) setRole(userID int64, role string) {
@@ -67,6 +69,9 @@ func TestDownloadToDestination(t *testing.T) {
 	v := e.wait(e.createIn("https://media.example/ok", "Videos", "Movies/New/", ytdlp.Options{}).ID, terminal)
 	if v.Status != "finished" || *v.Subfolder != "Movies/New" || v.FilesExpireAt != nil {
 		t.Fatalf("job: %+v %+v", v, v.Error)
+	}
+	if !slices.Equal(v.Palette, ytdlptest.ThumbnailA) {
+		t.Fatalf("palette: %v", v.Palette)
 	}
 	if len(v.Files) != 1 || *v.Files[0].RelativePath != "Movies/New/Fake Video.mp4" || v.Files[0].Name != "Fake Video.mp4" || !v.Files[0].Available {
 		t.Fatalf("files: %+v", v.Files)

@@ -6,6 +6,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/PeterKelemen2/VortexDL/internal/media"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
 )
@@ -25,14 +26,17 @@ type View struct {
 	Uploader        *string       `json:"uploader"`
 	DurationSeconds *float64      `json:"duration_seconds"`
 	SourceURL       *string       `json:"source_url"`
-	Files           []FileView    `json:"files"`
-	FilesExpireAt   *time.Time    `json:"files_expire_at"`
-	Error           *ErrorView    `json:"error"`
-	Warnings        []WarningView `json:"warnings"`
-	YtdlpVersion    *string       `json:"ytdlp_version"`
-	CreatedAt       time.Time     `json:"created_at"`
-	StartedAt       *time.Time    `json:"started_at"`
-	FinishedAt      *time.Time    `json:"finished_at"`
+	// Palette holds up to 4 "#rrggbb" colours from the thumbnail, the most
+	// representative first. Empty while unknown.
+	Palette       []string      `json:"palette"`
+	Files         []FileView    `json:"files"`
+	FilesExpireAt *time.Time    `json:"files_expire_at"`
+	Error         *ErrorView    `json:"error"`
+	Warnings      []WarningView `json:"warnings"`
+	YtdlpVersion  *string       `json:"ytdlp_version"`
+	CreatedAt     time.Time     `json:"created_at"`
+	StartedAt     *time.Time    `json:"started_at"`
+	FinishedAt    *time.Time    `json:"finished_at"`
 }
 
 // ProgressView is the JobProgress schema.
@@ -146,6 +150,33 @@ func optTime(t sql.Null[store.Time]) *time.Time {
 	return timePtr(t.V)
 }
 
+// decodePalette reads the jobs.palette JSON. Anything that isn't a list of
+// "#rrggbb" colours counts as unknown.
+func decodePalette(s sql.NullString) []string {
+	var p []string
+	if !s.Valid || json.Unmarshal([]byte(s.String), &p) != nil || len(p) > media.PaletteSize {
+		return []string{}
+	}
+	for _, c := range p {
+		if !validColour(c) {
+			return []string{}
+		}
+	}
+	return p
+}
+
+func validColour(c string) bool {
+	if len(c) != 7 || c[0] != '#' {
+		return false
+	}
+	for _, r := range c[1:] {
+		if !('0' <= r && r <= '9' || 'a' <= r && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // filesAvailable reports whether a finished job's files can still be
 // served. Device files expire; files in a host destination don't.
 func filesAvailable(j store.Job, now time.Time) bool {
@@ -164,6 +195,7 @@ func view(j store.Job, files []store.JobFile, lv *live, now time.Time) View {
 		Subfolder:    strPtr(j.Subfolder.String),
 		Files:        []FileView{},
 		Warnings:     []WarningView{},
+		Palette:      decodePalette(j.Palette),
 		YtdlpVersion: strPtr(j.YtdlpVersion.String),
 		CreatedAt:    j.CreatedAt.UTC(),
 		StartedAt:    optTime(j.StartedAt),

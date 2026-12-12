@@ -41,6 +41,9 @@ type Job struct {
 	FilesDeletedAt sql.Null[Time]
 	// Stage is "moving" while files move into a host destination, else NULL.
 	Stage sql.NullString
+	// Palette is a JSON array of "#rrggbb" colours from the thumbnail, or
+	// NULL when unknown.
+	Palette sql.NullString
 }
 
 // Terminal reports whether the job has stopped for good.
@@ -59,12 +62,12 @@ type JobFile struct {
 }
 
 const jobCols = `id, user_id, status, payload, result, error, error_code, progress, destination,
-	subfolder, ytdlp_version, created_at, started_at, finished_at, files_expire_at, files_deleted_at, stage`
+	subfolder, ytdlp_version, created_at, started_at, finished_at, files_expire_at, files_deleted_at, stage, palette`
 
 func jobDest(j *Job) []any {
 	return []any{&j.ID, &j.UserID, &j.Status, &j.Payload, &j.Result, &j.Error, &j.ErrorCode, &j.Progress,
 		&j.Destination, &j.Subfolder, &j.YtdlpVersion, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
-		&j.FilesExpireAt, &j.FilesDeletedAt, &j.Stage}
+		&j.FilesExpireAt, &j.FilesDeletedAt, &j.Stage, &j.Palette}
 }
 
 func scanJobs(rows *sql.Rows) ([]Job, error) {
@@ -202,6 +205,12 @@ func RequeueJob(ctx context.Context, q Querier, id int64) error {
 func SetJobYtdlpVersion(ctx context.Context, q Querier, id int64, version string) error {
 	_, err := q.ExecContext(ctx, `UPDATE jobs SET ytdlp_version = ? WHERE id = ?`, nullString(version), id)
 	return err
+}
+
+// SetJobPalette stores the colours of a running job's thumbnail (a JSON
+// array). It returns ErrNotFound if the job is no longer running.
+func SetJobPalette(ctx context.Context, q Querier, id int64, palette string) error {
+	return execOne(ctx, q, `UPDATE jobs SET palette = ? WHERE id = ? AND status = 'running'`, palette, id)
 }
 
 // JobOutcome is what a finished job stores.
