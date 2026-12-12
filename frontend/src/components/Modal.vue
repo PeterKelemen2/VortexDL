@@ -29,9 +29,32 @@ function close() {
   emit('close')
 }
 
+const dialog = ref(null)
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 function handleKeydown(event) {
-  if (event.key === 'Escape' && isVisible.value) {
+  if (!isVisible.value) return
+  if (event.key === 'Escape') {
     close()
+    return
+  }
+  // Keep Tab inside the dialog while it is open.
+  if (event.key === 'Tab' && dialog.value) {
+    const items = [...dialog.value.querySelectorAll(FOCUSABLE)].filter(
+      (el) => el.offsetParent !== null || el === document.activeElement,
+    )
+    if (items.length === 0) return
+    const first = items[0]
+    const last = items[items.length - 1]
+    const inside = dialog.value.contains(document.activeElement)
+    if (event.shiftKey && (document.activeElement === first || !inside)) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && (document.activeElement === last || !inside)) {
+      event.preventDefault()
+      first.focus()
+    }
   }
 }
 
@@ -99,6 +122,7 @@ onBeforeUnmount(() => {
       >
         <div
           v-if="isVisible"
+          ref="dialog"
           class="window relative max-h-[92dvh] w-full max-w-2xl grid-rows-[auto_minmax(0,1fr)] rounded-b-none shadow-[0_24px_60px_rgb(0_0_0/0.45)] sm:rounded-md"
           role="dialog"
           aria-modal="true"

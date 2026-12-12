@@ -90,7 +90,7 @@ function selectMenuItem(item) {
         class="window sticky top-14 z-10 rounded-none sm:rounded-md lg:top-[calc(3.5rem+1.5rem)]"
       >
         <div class="pane-bar flex flex-wrap px-1 lg:flex-col lg:flex-nowrap lg:px-2 lg:py-3">
-          <h2 class="hidden px-3 pb-2 text-xs font-bold tracking-wide text-bar-muted lg:block">
+          <h2 class="hidden px-3 pb-2 text-[0.9375rem] font-extrabold text-bar-ink lg:block">
             Settings
           </h2>
           <button

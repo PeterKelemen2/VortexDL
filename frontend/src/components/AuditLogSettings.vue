@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { api } from '@/utils/api'
-import { formatDateTime } from '@/utils/format'
+import { formatTimestamp } from '@/utils/format'
 import DataTable from '@/components/DataTable.vue'
 import { useToast } from '@/composables/useToast'
 
@@ -153,7 +153,7 @@ onMounted(load)
         "
       >
         <template #cell-created_at="{ value }">
-          <span class="num whitespace-nowrap">{{ formatDateTime(value) }}</span>
+          <span class="num whitespace-nowrap">{{ formatTimestamp(value) }}</span>
         </template>
         <template #cell-action="{ value }">
           <code class="font-mono text-[0.8125rem] whitespace-nowrap">{{ value }}</code>

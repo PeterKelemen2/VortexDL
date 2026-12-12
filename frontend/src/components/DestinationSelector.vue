@@ -69,7 +69,7 @@ onMounted(async () => {
       </p>
     </div>
 
-    <div v-if="isHost && selected" class="sm:col-span-2">
+    <div v-if="isHost && selected" class="min-[26rem]:col-span-2">
       <label for="download-subfolder">
         Subfolder in {{ selected.name }}
         <span class="font-normal text-[#d3ddf3]">(optional)</span>

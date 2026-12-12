@@ -64,7 +64,10 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
 </script>
 
 <template>
-  <header class="fixed inset-x-0 top-0 z-30 h-14 bg-bar text-bar-ink" @keydown="onKeydown">
+  <header
+    class="fixed inset-x-0 top-0 z-30 h-14 bg-bar text-bar-ink [--focus:var(--amber)]"
+    @keydown="onKeydown"
+  >
     <div class="mx-auto flex h-full max-w-6xl items-center gap-1 px-3 sm:gap-3 sm:px-4">
       <router-link
         :to="{ name: 'home' }"

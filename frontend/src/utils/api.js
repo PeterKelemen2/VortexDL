@@ -141,6 +141,7 @@ const api = {
   createDownloadJob: (payload) => request('/jobs/downloads', { method: 'POST', body: payload }),
   listJobs: ({ page = 1, pageSize = 20, status = null } = {}) =>
     request(`/jobs${query({ page, page_size: pageSize, status })}`),
+  getJobUsage: () => request('/jobs/usage'),
   getJob: (jobId) => request(`/jobs/${jobId}`),
   deleteJob: (jobId) => request(`/jobs/${jobId}`, { method: 'DELETE' }),
   cancelJob: (jobId) => request(`/jobs/${jobId}/cancel`, { method: 'POST' }),

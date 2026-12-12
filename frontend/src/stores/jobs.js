@@ -29,6 +29,11 @@ export const useJobsStore = defineStore('jobs', () => {
   const statusFilter = ref('')
   const loading = ref(false)
   const sseConnected = ref(false)
+  // Device storage and its limits (GET /jobs/usage); null until loaded.
+  const usage = ref(null)
+  // The latest job that finished or failed while the page was open, for the
+  // screen-reader announcement in the job list.
+  const announcement = ref('')
 
   const AUTO_DOWNLOAD_KEY = 'dl_auto_download'
   const autoDownload = ref(localStorage.getItem(AUTO_DOWNLOAD_KEY) === 'true')
@@ -65,6 +70,15 @@ export const useJobsStore = defineStore('jobs', () => {
     } finally {
       loading.value = false
     }
+    fetchUsage()
+  }
+
+  async function fetchUsage() {
+    try {
+      usage.value = await api.getJobUsage()
+    } catch {
+      // Not essential: the bar just leaves the storage line out.
+    }
   }
 
   async function startDownload(payload) {
@@ -95,6 +109,7 @@ export const useJobsStore = defineStore('jobs', () => {
     jobs.value = jobs.value.filter((j) => j.id !== jobId)
     if (jobs.value.length !== before) total.value = Math.max(0, total.value - 1)
     autoDownloaded.delete(jobId)
+    fetchUsage()
   }
 
   function availableFiles(job) {
@@ -125,6 +140,16 @@ export const useJobsStore = defineStore('jobs', () => {
 
     if (job.status === 'queued' || job.status === 'running') {
       autoDownloaded.delete(job.id)
+    }
+
+    if (previous && previous.status !== job.status) {
+      const name = job.title || previous.title || 'A download'
+      if (job.status === 'finished') {
+        announcement.value = `Finished: ${name}`
+        if (job.destination === 'device') fetchUsage()
+      } else if (job.status === 'failed') {
+        announcement.value = `Failed: ${name}`
+      }
     }
 
     // Auto-download: when a device job turns finished with files to fetch.
@@ -267,6 +292,8 @@ export const useJobsStore = defineStore('jobs', () => {
     reconnectAttempts = 0
     jobs.value = []
     total.value = 0
+    usage.value = null
+    announcement.value = ''
     page.value = 1
     statusFilter.value = ''
     autoDownloaded.clear()
@@ -280,6 +307,8 @@ export const useJobsStore = defineStore('jobs', () => {
     statusFilter,
     loading,
     sseConnected,
+    usage,
+    announcement,
     autoDownload,
     setAutoDownload,
     fetchJobs,

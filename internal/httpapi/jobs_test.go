@@ -179,6 +179,25 @@ func TestQuotaHTTP(t *testing.T) {
 	}
 }
 
+func TestUsageHTTP(t *testing.T) {
+	s := newStack(t, stackOpts{jobs: true, downloads: func(c *config.Downloads) {
+		c.Quota = 5 << 30
+		c.Retention = 24 * time.Hour
+	}})
+	a := setupAdmin(t, s)
+	if r := a.must(200, "GET", "/jobs/usage", nil); r.body["device_bytes"] != 0.0 || r.body["quota_bytes"] != float64(5<<30) || r.body["retention_seconds"] != 86400.0 {
+		t.Fatalf("before: %v", r.body)
+	}
+	r := a.must(202, "POST", "/jobs/downloads", map[string]any{"url": "https://media.example/ok"})
+	a.waitJob(r.body["id"].(float64), done)
+	if r := a.must(200, "GET", "/jobs/usage", nil); r.body["device_bytes"].(float64) <= 0 {
+		t.Fatalf("after: %v", r.body)
+	}
+	if r := s.client().do("GET", "/jobs/usage", nil); r.status != 401 {
+		t.Fatalf("anonymous: %d", r.status)
+	}
+}
+
 func TestAttachmentHeader(t *testing.T) {
 	for in, want := range map[string]string{
 		"Fake Video.mp4":     `attachment; filename="Fake Video.mp4"`,

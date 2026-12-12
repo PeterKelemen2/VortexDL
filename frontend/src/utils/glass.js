@@ -1,37 +1,33 @@
-// Turns a job's thumbnail palette (["#rrggbb", ...] from the server) into the
-// style of its glass pane: up to three radial colour fields, and the opacity
-// of the frosted layer the text sits on. That opacity is solved per job, so
-// every text colour on the pane keeps at least 4.5:1 contrast whatever the
-// thumbnail's colours are.
+// Turns a job's thumbnail palette (["#rrggbb", ...] from the server) into its
+// glass. The colours go into the transom, a strip of glass pieces set in lead
+// across the top of the job pane, at full strength: no text sits there. The
+// pane under it, where the text is, takes a small tint of the job's most
+// colourful colour. That tint is solved per job and checked, so every text
+// colour on the pane keeps at least 4.5:1 contrast whatever the thumbnail is.
 
 // Must match the tokens in style.css.
 const THEMES = {
   light: {
     pane: [248, 247, 244],
-    frost: [248, 247, 244],
-    fieldAlpha: 0.75,
-    tint: 0.16,
-    lightness: [0.45, 0.78],
+    // How strong the body tint may get, before the contrast check.
+    maxTint: 0.14,
+    // The lightness band of a transom piece.
+    lightness: [0.4, 0.68],
+    ruby: [163, 18, 42],
     // ink, muted, and the state colours used on a job pane
     texts: ['#17181c', '#52555d', '#855400', '#a3122a', '#1e6b3a', '#1e4fa8'],
   },
   dark: {
     pane: [32, 34, 40],
-    frost: [18, 19, 23],
-    fieldAlpha: 0.85,
-    tint: 0.4,
-    lightness: [0.22, 0.42],
+    maxTint: 0.2,
+    lightness: [0.32, 0.56],
+    ruby: [179, 32, 58],
     texts: ['#f3f1ec', '#a9acb4', '#f2c25c', '#ff9c8f', '#9fdb8a', '#9db8f2'],
   },
 }
 
-const MIN_CONTRAST = 4.6 // a little over 4.5 for rounding and overlapping fields
-const FIELD_SPOTS = [
-  '70% 90% at 10% 25%',
-  '60% 85% at 88% 15%',
-  '70% 75% at 55% 115%',
-  '45% 60% at 40% 0%',
-]
+export const MIN_CONTRAST = 4.6 // a little over 4.5, for rounding
+const TINT_STEP = 0.01
 
 function hexToRgb(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim())
@@ -49,7 +45,7 @@ function luminance([r, g, b]) {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
 }
 
-function contrast(a, b) {
+export function contrast(a, b) {
   const la = luminance(a)
   const lb = luminance(b)
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
@@ -73,7 +69,7 @@ function rgbToHsl([r, g, b]) {
 }
 
 function hslToRgb([h, s, l]) {
-  if (s === 0) return [l * 255, l * 255, l * 255]
+  if (s === 0) return [l * 255, l * 255, l * 255].map(Math.round)
   const q = l < 0.5 ? l * (1 + s) : l + s - l * s
   const p = 2 * l - q
   const f = (t) => {
@@ -89,7 +85,8 @@ function hslToRgb([h, s, l]) {
 
 // Thumbnails are often greyish or very dark. Strengthen each colour's
 // saturation and bring its lightness into a band that reads as glass on this
-// theme, keeping its hue. A true grey stays grey: no hue is invented.
+// theme, keeping its hue, so a job has the same hues in both themes. A true
+// grey stays grey: no hue is invented.
 function asGlass(rgb, theme) {
   const [h, s, l] = rgbToHsl(rgb)
   const sat = s < 0.06 ? s : Math.min(0.85, s * 1.5 + 0.1)
@@ -97,63 +94,94 @@ function asGlass(rgb, theme) {
   return hslToRgb([h, sat, Math.min(hi, Math.max(lo, l))])
 }
 
-// Source-over compositing of `top` at `alpha` on `bottom`.
+// Source-over compositing of `top` at `alpha` on `bottom`, rounded to what a
+// browser paints.
 function over(top, alpha, bottom) {
-  return top.map((c, i) => c * alpha + bottom[i] * (1 - alpha))
+  return top.map((c, i) => Math.round(c * alpha + bottom[i] * (1 - alpha)))
 }
 
-// The smallest frost opacity at which every text colour reads on every field colour.
-function solveFrost(colors, frost, theme) {
+function readable(surface, texts) {
+  return texts.every((t) => contrast(t, surface) >= MIN_CONTRAST)
+}
+
+// The strongest tint of `color` over the pane at which every text colour still
+// reads. The plain pane always passes (the tokens are chosen for it), so the
+// result is always checked, never a guess.
+function solveTint(color, theme) {
   const texts = theme.texts.map(hexToRgb)
-  // Fields overlap, so check each colour at the strength of two stacked fields.
-  const peak = 1 - (1 - theme.fieldAlpha) ** 2
-  const backdrops = [theme.pane, ...colors.map((c) => over(c, peak, theme.pane))]
-  const ok = (alpha) =>
-    backdrops.every((b) => {
-      const surface = over(frost, alpha, b)
-      return texts.every((t) => contrast(t, surface) >= MIN_CONTRAST)
-    })
-  let lo = 0.3
-  let hi = 0.97
-  if (ok(lo)) return lo
-  for (let i = 0; i < 14; i++) {
-    const mid = (lo + hi) / 2
-    if (ok(mid)) hi = mid
-    else lo = mid
+  for (let t = theme.maxTint; t > 0; t -= TINT_STEP) {
+    const surface = over(color, t, theme.pane)
+    if (readable(surface, texts)) return surface
   }
-  return hi
+  return theme.pane
+}
+
+// Secondary text on a tinted pane: the tint's own hue, softly saturated, at the
+// first lightness that reads (lighter on dark panes, darker on light ones), so
+// it belongs to the pane instead of being a neutral grey.
+function mutedOn(surface, tint, theme, dark) {
+  const [h, s] = rgbToHsl(tint)
+  const sat = s < 0.06 ? 0 : Math.min(s, dark ? 0.32 : 0.4)
+  for (let i = 0; i <= 60; i++) {
+    const l = dark ? 0.5 + i * 0.008 : 0.46 - i * 0.007
+    const muted = hslToRgb([h, sat, l])
+    if (contrast(muted, surface) >= MIN_CONTRAST) return muted
+  }
+  return hexToRgb(theme.texts[0])
 }
 
 const cache = new Map()
 
 /**
- * Style for a job pane. Returns null when the job has no usable palette,
- * so the pane falls back to plain seeded glass.
+ * The glass of a job pane.
+ * - pieces: the transom's colours as CSS colours, the most representative
+ *   first; null when the job has no usable palette (the transom is clear glass).
+ * - bg: the [r, g, b] of the pane under the text.
+ * - muted: the [r, g, b] of secondary text on a tinted pane, else null.
+ * - style: CSS custom properties for the pane.
  * @param {string[]|null|undefined} palette
  * @param {boolean} dark
+ * @param {{ failed?: boolean, lit?: boolean }} [opts] a failed job's pane is
+ *   tinted ruby; an unlit one (nothing to collect) isn't tinted at all
  */
-export function glassStyle(palette, dark) {
+export function jobGlass(palette, dark, { failed = false, lit = true } = {}) {
   const raw = (Array.isArray(palette) ? palette : []).map(hexToRgb).filter(Boolean).slice(0, 4)
-  if (raw.length === 0) return null
-  const key = `${dark ? 'd' : 'l'}:${raw.join('|')}`
+  const key = `${dark ? 'd' : 'l'}:${failed ? 'f' : ''}${lit ? 'l' : ''}:${raw.join('|')}`
   const hit = cache.get(key)
   if (hit) return hit
 
   const theme = dark ? THEMES.dark : THEMES.light
-  const colors = raw.map((c) => asGlass(c, theme))
-  // The frosted layer carries a little of the most colourful colour, so the
-  // whole pane reads as its glass (the first colour is often a near-black).
-  const vivid = colors.reduce((a, c) => (rgbToHsl(c)[1] > rgbToHsl(a)[1] ? c : a), colors[0])
-  const frost = over(vivid, theme.tint, theme.frost).map(Math.round)
-  const fields = colors.map(
-    ([r, g, b], i) =>
-      `radial-gradient(${FIELD_SPOTS[i]}, rgb(${r} ${g} ${b} / ${theme.fieldAlpha}), transparent 72%)`,
-  )
-  const style = {
-    '--glass-fields': fields.join(', '),
-    '--frost-rgb': frost.join(' '),
-    '--frost-alpha': solveFrost(colors, frost, theme).toFixed(3),
+  const pieces = raw.length ? raw.map((c) => asGlass(c, theme)) : null
+  let tint = null
+  if (failed) {
+    tint = theme.ruby
+  } else if (raw.length && lit) {
+    // The thumbnail's most representative colour that has a real hue (the
+    // palette comes most representative first), else its most colourful one.
+    // Chosen before the theme adjusts lightness, so a job carries the same
+    // hue in both themes.
+    const hsl = raw.map(rgbToHsl)
+    let i = hsl.findIndex(([, s, l]) => s >= 0.3 && l >= 0.12 && l <= 0.9)
+    if (i < 0) i = hsl.reduce((best, c, j) => (c[1] > hsl[best][1] ? j : best), 0)
+    tint = pieces[i]
   }
-  cache.set(key, style)
-  return style
+  const bg = tint ? solveTint(tint, theme) : theme.pane
+  const muted = tint ? mutedOn(bg, tint, theme, dark) : null
+
+  const result = {
+    pieces: pieces && pieces.map(([r, g, b]) => `rgb(${r} ${g} ${b})`),
+    bg,
+    muted,
+    style: tint
+      ? { '--job-bg': `rgb(${bg.join(' ')})`, '--job-muted': `rgb(${muted.join(' ')})` }
+      : {},
+  }
+  cache.set(key, result)
+  return result
+}
+
+/** The text colours a job pane uses, per theme (for tests). */
+export const PANE_TEXTS = {
+  light: THEMES.light.texts.map(hexToRgb),
+  dark: THEMES.dark.texts.map(hexToRgb),
 }

@@ -195,16 +195,16 @@ components:
 
 **Creative North Star: "Leaded Light"**
 
-The interface is a leaded window. Content sits on panes of glass, and thin lines of lead separate the panes. The app has its own glass, cobalt for the place where a download starts and amber for the one primary action and for live progress. Each job pane is lit in the colours of its own thumbnail, so a person knows a download by its colour before they read its title. The lead header and the lead bars are the same dark charcoal in both themes. Only the glass and the wall behind the window change with the theme.
+The interface is a leaded window. Content sits on panes of glass, and thin lines of lead separate the panes. The app has its own glass, cobalt for the place where a download starts and amber for the one primary action and for live progress. Each job pane carries a transom of glass in the colours of its own thumbnail, so a person knows a download by its colour before they read its title. The lead header and the lead bars are the same dark charcoal in both themes. Only the glass and the wall behind the window change with the theme.
 
-The system is dense and calm. It is a tool for getting files, not a media app, so the panes never show pictures, only light. Depth comes from the lead and from inset highlights on the glass, not from stacked cards that float. State changes repaint a pane where it is. The layout does not move. Progress, size and time are shown to scale: the unlit part of a running pane is the part that has not downloaded yet.
+The system is dense and calm. It is a tool for getting files, not a media app, so the panes never show pictures, only light. Depth comes from the lead and from inset highlights on the glass, not from stacked cards that float. State changes repaint a pane where it is. The layout does not move. Progress, size and time are shown to scale: the unlit part of a running job's transom is the part that has not downloaded yet, and a transom is lit only while there is something to collect.
 
 The light theme is daylight through clear glass, with the lead still dark. The dark theme is the window at night, with panes lit from inside. Both themes ship, and the user switches between them from the account menu.
 
 **Key Characteristics:**
 - 3px lead gaps between 3px-radius panes, inside a 6px-radius lead window.
 - Three app glasses: cobalt (start here), amber (do this, it is happening), ruby (it went wrong). Each job adds its own thumbnail glass.
-- A frosted layer over every job's colours, with its opacity solved per job for text contrast.
+- A transom of the job's colours at full strength, with no text on it; the text pane below takes a light tint solved per job for contrast.
 - Figtree throughout, heavy weights (700 and 800) for headings and actions, tabular figures for every number.
 - A charcoal lead header that stays the same in light and dark.
 
@@ -213,7 +213,7 @@ The light theme is daylight through clear glass, with the lead still dark. The d
 Charcoal lead and warm clear glass, with three saturated app glasses and one borrowed glass per job.
 
 ### Primary
-- **Amber Glass** (`amber`): The single primary action on a surface (Start download, Save file, Go to downloads), the progress bar fill, the selected segment, the active-tab underline, the focus ring, the text caret and the text selection. Text on amber is always the bar charcoal, never white. Amber as text uses `amber-text` (light) or `amber-text-night` (dark).
+- **Amber Glass** (`amber`): The single primary action on a surface (Start download, Save file, Go to downloads), the progress bar fill, the selected segment, the active-tab underline, the focus ring on dark and cobalt surfaces, the text caret and the text selection. On light panes and the light wall the focus ring is `amber-text` (`--focus`), because amber itself is only about 2:1 there. Text on amber is always the bar charcoal, never white. Amber as text uses `amber-text` (light) or `amber-text-night` (dark).
 
 ### Secondary
 - **Cobalt Glass** (`cobalt`, `cobalt-light`, `cobalt-deep`): The form pane where a download starts, and the main pane of the sign-in and setup frames. It is a radial gradient from `cobalt-light` at the top left through `cobalt` to `cobalt-deep`. Links use `cobalt-text` (light) or `cobalt-text-night` (dark), underlined.
@@ -236,7 +236,7 @@ Charcoal lead and warm clear glass, with three saturated app glasses and one bor
 
 **The Amber Is Action Rule.** Amber means "do this" or "this is happening now". One amber button per surface. Amber is never decoration.
 
-**The Solved Frost Rule.** Text never sits directly on a job's colour fields. It sits on a frosted layer tinted with the job's most saturated colour, and the layer's opacity is the smallest value at which every text colour used on a job pane holds at least 4.6:1 against every field colour at double strength. A new text colour on a job pane must be added to that solver before it ships.
+**The Solved Tint Rule.** Text never sits on a job's colours. The colours live in the transom, where there is no text. The text pane takes a tint of the job's most representative colour, as strong as it can be (14% light, 20% dark) while every text colour used on a job pane holds at least 4.6:1; the plain pane always passes, so the result is never a guess. Secondary text on a tinted pane takes the tint's hue, solved the same way, never a neutral grey. A new text colour on a job pane must be added to the solver's list before it ships, and `npm test` checks thousands of random palettes.
 
 ## Typography
 
@@ -285,9 +285,9 @@ Depth is made of lead and light, not of floating cards. A pane is flat glass wit
 ### Named Rules
 **The Lead Not Shadow Rule.** Panes in a window are separated by 3px of lead, never by margins and drop shadows. An outer shadow is only for a window that floats above the page.
 
-**The Unlit Glass Rule.** A running job is lit up to its progress. The part not yet downloaded is covered with the dim colour at 66% opacity, and its edge moves with the percent (0.8s, expo out).
+**The Unlit Glass Rule.** Lit means there are files to collect. A running job's transom is lit up to its progress: the part not yet downloaded is covered with the dim colour at 66% opacity, and its edge moves with the percent (0.8s, expo out). A finished job with files waiting (or saved to a server folder) is lit all the way and its pane is tinted. Queued, canceled, failed and expired jobs are unlit all the way and untinted, so the window darkens as things expire. A failed pane is tinted ruby instead.
 
-**The Drain Rule.** When one job's details are open, every other job's colours drain to 10% saturation. Their text does not change.
+**The Drain Rule.** When one job's details are open, every other job's transom drains to 10% saturation and its tint falls back to the plain pane. Their text stays readable.
 
 ## Shapes
 
@@ -304,7 +304,7 @@ Heavy-weight, compact, and pressed in by 1px on click.
 - **Danger:** filled ruby with white text, for the confirming button of a destructive dialog.
 - **Danger quiet:** ruby text with the secondary ring; on hover it fills ruby with white text. For Cancel on a running job.
 - **On dark:** clear-glass text with a 40% clear-glass ring, for buttons on bars and on cobalt.
-- **Focus:** the global 2px amber outline at 2px offset. Disabled is 55% opacity.
+- **Focus:** the global 2px outline in `--focus` at 2px offset: `amber-text` on light panes, amber on dark panes, bars, the header and cobalt. Disabled is 55% opacity.
 
 ### Segmented Control
 Lead between segments and amber on the chosen one. The frame is the lead colour with a 2px gap and 2px padding, 8px radius; segments are 40px tall, 6px radius, 0.8125rem bold. On cobalt the segments are translucent clear glass with white text; the quiet variant on ordinary panes uses pane glass and ink. The selected segment is amber with charcoal text. Used for quality choice.
@@ -315,7 +315,7 @@ Lead between segments and amber on the chosen one. The frame is the lead colour 
 
 ### Inputs / Fields
 - **Style:** white field (`field-night` at night), 1px `field-line` border, 8px radius, 44px tall, 0.9375rem text, faint placeholders.
-- **Focus:** the border turns amber with a 3px amber glow at 35% (60% on cobalt).
+- **Focus:** the border and a 1px ring turn the focus colour (`--focus`); on cobalt, a 3px solid amber ring.
 - **On cobalt:** clear-glass fields with no border, charcoal text.
 - **Disabled:** 60% opacity. Checkboxes and radios use amber as the accent colour.
 
@@ -326,10 +326,10 @@ Lead between segments and amber on the chosen one. The frame is the lead colour 
 - **Cobalt pane:** the app's own glass; white headline, `#e4eaf8` labels.
 
 ### Job Pane (signature)
-Each download is a pane of glass in its thumbnail's colours. Up to four radial colour fields from the job's palette sit behind a frosted layer. Each colour's saturation is raised and its lightness is clamped into a band that reads as glass in the current theme; a true grey stays grey. The frost covers the whole pane evenly and carries a little of the most saturated colour (16% light, 40% dark), so the whole pane reads as that job's glass. A job with no palette shows neutral diagonal stripes (`seed-a` and `seed-b`, 12px). Inside: the status line (icon, stage, percent, time left, in the state colour), the title, a muted metadata line, a 6px round progress bar in amber on `line`, a muted progress line, and a row of small buttons with Details and Remove at the end. New panes slide in from 8px above over 0.5s; state changes repaint the pane in place.
+Each download is a pane of glass with a transom: a strip across the top (20px on phones, 24px from `sm`) of up to four pieces of glass in the job's palette, set in lead (2px between pieces, 3px below the strip). The most representative colour gets the widest piece (flex 3.2, 1.9, 1.3, 1). Each colour's saturation is raised and its lightness is clamped into a band that reads as glass in the current theme (keeping its hue, so a job looks the same in both themes); a true grey stays grey. Each piece has a soft white sheen at the top. A job with no palette has three pieces of clear glass (`clear-a`, `clear-b`). The text pane under the transom carries the solved tint (see the Solved Tint Rule). Inside: the status line (icon, stage, percent, time left, in the state colour), the title (the link without its scheme until yt-dlp reports a title), a metadata line (uploader, options, size, and "to Folder/Sub" while a server-folder job runs), a 6px round progress bar in amber on `line`, a progress line, and a row of small buttons with Details and Remove at the end. Saving to this device is the amber Save file; a job saved to a server folder offers a secondary "Save a copy". A failure that retrying can't fix offers Remove instead of Retry. In its last two hours a device file's status reads "Expires in 40 min" in amber text. New panes slide in from 8px above over 0.5s; state changes repaint the pane in place.
 
 ### Toasts and Dialogs
-Toasts are small charcoal bars in a lead frame, top right on desktop and top centre on phones, with an icon in the state colour. Dialogs are windows: a charcoal title bar with a close button, then a pane. On phones a dialog rises from the bottom with square bottom corners.
+Toasts are small charcoal bars in a lead frame, top right on desktop and bottom centre on phones (above the safe area, clear of the job being read), with an icon in the state colour. Dialogs are windows: a charcoal title bar with a close button, then a pane. On phones a dialog rises from the bottom with square bottom corners. Tab stays inside an open dialog, and a confirmation names the job and the consequence ("Remove download", not "OK").
 
 ## Do's and Don'ts
 
@@ -337,13 +337,14 @@ Toasts are small charcoal bars in a lead frame, top right on desktop and top cen
 - **Do** build every new surface as a window: panes in a grid with 3px lead between them, a charcoal bar for its heading.
 - **Do** use one amber button per surface, with charcoal text.
 - **Do** give every changing number tabular figures.
-- **Do** add any new text colour used on a job pane to the frost solver's list in both themes.
-- **Do** keep touch targets at 44px and focus visible as the 2px amber outline.
+- **Do** add any new text colour used on a job pane to the tint solver's list in both themes, and run `npm test`.
+- **Do** keep touch targets at 44px and focus visible as the 2px `--focus` outline (amber on dark surfaces, amber text on light ones).
 - **Do** keep the header and bars charcoal in both themes; change only glass and wall with the theme.
 
 ### Don't:
 - **Don't** show thumbnails or any pictures in a job pane; the job's identity is its colour, and the app loads no remote images.
-- **Don't** put text straight on a job's colour fields without the solved frost layer.
+- **Don't** put text on a job's transom, or tint a text pane without the solver.
+- **Don't** light a pane that has nothing to collect.
 - **Don't** add a fourth app hue, or use amber, cobalt or ruby as decoration.
 - **Don't** separate panes with margins and drop shadows; outer shadows are only for floating windows.
 - **Don't** let a state change move the layout; repaint the pane where it is.

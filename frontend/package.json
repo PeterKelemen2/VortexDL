@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "lint": "oxlint . --fix",
     "format": "oxfmt src/",
-    "format:check": "oxfmt --check src/"
+    "format:check": "oxfmt --check src/",
+    "test": "node --test src/"
   },
   "dependencies": {
     "lucide-vue-next": "^1.0.0",

@@ -1,5 +1,6 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useJobsStore } from '@/stores/jobs'
 import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
@@ -10,6 +11,8 @@ import { Download, Loader2, ClipboardPaste, CircleAlert } from 'lucide-vue-next'
 const store = useJobsStore()
 const auth = useAuthStore()
 const toast = useToast()
+const route = useRoute()
+const router = useRouter()
 
 const url = ref('')
 // Shown under the link field; cleared as soon as the link changes.
@@ -105,19 +108,53 @@ const QUALITIES = [
   { value: 'audio_only', label: 'Audio', title: 'Audio only' },
 ]
 const AUDIO_FORMATS = [
-  { value: 'mp3', label: 'MP3' },
-  { value: 'aac', label: 'AAC' },
-  { value: 'flac', label: 'FLAC' },
-  { value: 'opus', label: 'Opus' },
-  { value: 'wav', label: 'WAV' },
+  { value: 'mp3', label: 'MP3', hint: 'Plays on everything.' },
+  { value: 'aac', label: 'AAC', hint: 'Smaller than MP3 at the same quality.' },
+  { value: 'flac', label: 'FLAC', hint: 'Lossless, so the files are large.' },
+  { value: 'opus', label: 'Opus', hint: 'Small and clear; some older players can’t play it.' },
+  { value: 'wav', label: 'WAV', hint: 'Uncompressed: very large files.' },
 ]
 const CONTAINERS = [
-  { value: 'auto', label: 'Automatic' },
-  { value: 'mp4', label: 'MP4' },
-  { value: 'mkv', label: 'MKV' },
-  { value: 'webm', label: 'WebM' },
+  {
+    value: 'auto',
+    label: 'Automatic',
+    hint: 'As the site sends it: usually MP4, sometimes WebM or MKV.',
+  },
+  { value: 'mp4', label: 'MP4', hint: 'Plays on phones, TVs and browsers.' },
+  { value: 'mkv', label: 'MKV', hint: 'Keeps every audio and subtitle track. For media players.' },
+  { value: 'webm', label: 'WebM', hint: 'For browsers; some TVs and Apple devices can’t play it.' },
 ]
 const isAudioOnly = computed(() => params.quality === 'audio_only')
+const formatHint = computed(() =>
+  isAudioOnly.value
+    ? AUDIO_FORMATS.find((o) => o.value === params.audio_format)?.hint
+    : CONTAINERS.find((o) => o.value === params.container)?.hint,
+)
+
+// Shared text often wraps the link: "Title https://…", or a link without its
+// scheme. Take the first link out of it, and add https:// when it is missing.
+function extractLink(text) {
+  const t = (text || '').trim()
+  const tidy = (u) => {
+    let out = u.replace(/[.,;:!?'"»”]+$/, '')
+    if (out.endsWith(')') && !out.includes('(')) out = out.slice(0, -1)
+    return out
+  }
+  const full = t.match(/https?:\/\/[^\s<>"'«“]+/i)
+  if (full) return tidy(full[0])
+  const bare = t.match(/(?:^|\s)((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s<>"'«“]*)?)/i)
+  if (bare) return 'https://' + tidy(bare[1])
+  return t
+}
+
+function onPaste(event) {
+  const text = event.clipboardData?.getData('text') ?? ''
+  const link = extractLink(text)
+  if (link && link !== text.trim()) {
+    event.preventDefault()
+    url.value = link
+  }
+}
 
 // The Clipboard API needs a secure context (HTTPS or localhost); on plain HTTP
 // the button is hidden and people paste with a long press or Ctrl+V.
@@ -126,7 +163,7 @@ const urlInput = ref(null)
 async function pasteLink() {
   try {
     const text = (await navigator.clipboard.readText()).trim()
-    if (text) url.value = text
+    if (text) url.value = extractLink(text)
     else toast.info('The clipboard is empty')
   } catch {
     toast.error('Could not read the clipboard. Paste the link into the field instead.')
@@ -143,8 +180,24 @@ function normalizeSubfolder(value) {
   return (value || '').trim().replace(/^\/+|\/+$/g, '')
 }
 
+// A link shared to VortexDL (the web app's share target) or opened as
+// /?url=…: put it in the field and leave the rest to the person.
+const submitButton = ref(null)
+onMounted(async () => {
+  const q = route.query
+  const shared = [q.url, q.text, q.title].find((v) => typeof v === 'string' && v.trim())
+  if (!shared) return
+  const link = extractLink(shared)
+  router.replace({ query: {} })
+  if (!link) return
+  url.value = link
+  await nextTick()
+  submitButton.value?.focus()
+})
+
 async function submit() {
-  const trimmed = url.value.trim()
+  const trimmed = extractLink(url.value)
+  if (trimmed !== url.value.trim()) url.value = trimmed
   if (!trimmed) {
     urlError.value = 'Paste a link to a video or playlist first.'
     urlInput.value?.focus()
@@ -154,7 +207,8 @@ async function submit() {
   try {
     parsed = new URL(trimmed)
   } catch {
-    urlError.value = 'That doesn’t look like a link. It should start with https://'
+    urlError.value =
+      'That doesn’t look like a link. Copy the link of the video page and paste it here.'
     urlInput.value?.focus()
     return
   }
@@ -212,6 +266,7 @@ async function submit() {
           :class="canPaste ? 'pr-24!' : ''"
           :aria-invalid="urlError ? 'true' : undefined"
           :aria-describedby="urlError ? 'download-url-error' : undefined"
+          @paste="onPaste"
         />
         <button
           v-if="canPaste"
@@ -245,25 +300,48 @@ async function submit() {
       </div>
     </fieldset>
 
-    <div class="grid gap-3" :class="auth.isAdmin ? 'grid-cols-2' : 'grid-cols-1'">
-      <div v-if="isAudioOnly">
-        <label for="download-audio-format">Audio format</label>
-        <select id="download-audio-format" v-model="params.audio_format">
-          <option v-for="o in AUDIO_FORMATS" :key="o.value" :value="o.value">{{ o.label }}</option>
-        </select>
-      </div>
-      <div v-else>
-        <label for="download-container">Format</label>
-        <select id="download-container" v-model="params.container">
-          <option v-for="o in CONTAINERS" :key="o.value" :value="o.value">{{ o.label }}</option>
-        </select>
+    <div
+      class="grid items-start gap-3"
+      :class="auth.isAdmin ? 'grid-cols-1 min-[26rem]:grid-cols-2' : 'grid-cols-1'"
+    >
+      <div>
+        <template v-if="isAudioOnly">
+          <label for="download-audio-format">Audio format</label>
+          <select
+            id="download-audio-format"
+            v-model="params.audio_format"
+            aria-describedby="download-format-hint"
+          >
+            <option v-for="o in AUDIO_FORMATS" :key="o.value" :value="o.value">
+              {{ o.label }}
+            </option>
+          </select>
+        </template>
+        <template v-else>
+          <label for="download-container">Format</label>
+          <select
+            id="download-container"
+            v-model="params.container"
+            aria-describedby="download-format-hint"
+          >
+            <option v-for="o in CONTAINERS" :key="o.value" :value="o.value">{{ o.label }}</option>
+          </select>
+        </template>
+        <p id="download-format-hint" class="mt-1 text-[0.8125rem] text-[#d3ddf3]">
+          {{ formatHint }}
+        </p>
       </div>
       <DestinationSelector v-if="auth.isAdmin" v-model="destination" />
     </div>
 
     <DownloadParams v-model="params" />
 
-    <button type="submit" :disabled="submitting" class="btn btn-primary min-h-12 w-full text-base">
+    <button
+      ref="submitButton"
+      type="submit"
+      :disabled="submitting"
+      class="btn btn-primary min-h-12 w-full text-base"
+    >
       <component
         :is="submitting ? Loader2 : Download"
         class="h-5 w-5"

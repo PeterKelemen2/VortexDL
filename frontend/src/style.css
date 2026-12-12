@@ -60,10 +60,10 @@
   --ruby-hover: #8a0f23;
   --ruby-text: #a3122a;
   --ok-text: #1e6b3a;
-  --frost: 248 247 244; /* rgb of the frosted layer over a job's colours */
-  --dim: 248 247 244; /* rgb of the unlit part of a running job */
-  --seed-a: #efeee9;
-  --seed-b: #e6e4de;
+  --dim: 248 247 244; /* rgb of unlit glass in a job's transom */
+  --clear-a: #c3c6cc; /* clear glass: a transom without a palette */
+  --clear-b: #b5b9c0;
+  --focus: #855400; /* focus rings: 3:1 on panes and the wall */
 }
 
 /* Dark: the window at night, panes lit from inside. */
@@ -94,10 +94,10 @@
   --ruby-hover: #c42a45;
   --ruby-text: #ff9c8f;
   --ok-text: #9fdb8a;
-  --frost: 18 19 23;
   --dim: 8 9 11;
-  --seed-a: #23252b;
-  --seed-b: #1d1f24;
+  --clear-a: #4a4d55;
+  --clear-b: #3f424a;
+  --focus: #e8a317;
 }
 
 @theme {
@@ -122,6 +122,7 @@
   --color-ruby: var(--ruby);
   --color-ruby-text: var(--ruby-text);
   --color-ok-text: var(--ok-text);
+  --color-live: #9fdb8a; /* the live dot, on the dark bar in both themes */
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -148,7 +149,7 @@
     caret-color: var(--amber);
   }
   :focus-visible {
-    outline: 2px solid var(--amber);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
   h1,
@@ -210,8 +211,8 @@
   select:focus-visible,
   textarea:focus-visible {
     outline: none;
-    border-color: var(--amber);
-    box-shadow: 0 0 0 3px rgb(232 163 23 / 0.35);
+    border-color: var(--focus);
+    box-shadow: 0 0 0 1px var(--focus);
   }
   input:disabled,
   select:disabled,
@@ -249,6 +250,7 @@
   }
   /* The lead bar used for headings inside a window. */
   .pane-bar {
+    --focus: var(--amber);
     background: var(--bar);
     color: var(--bar-ink);
     border-radius: 3px;
@@ -256,6 +258,7 @@
   }
   /* The app's own cobalt glass: where you start a download. */
   .pane-cobalt {
+    --focus: var(--amber);
     color: #ffffff;
     background: radial-gradient(120% 80% at 18% 0%, #2a58b2 0%, #1e4fa8 55%, #173e86 100%);
     box-shadow:
@@ -272,7 +275,7 @@
   }
   .pane-cobalt :where(input, select):focus-visible {
     border-color: var(--amber);
-    box-shadow: 0 0 0 3px rgb(232 163 23 / 0.6);
+    box-shadow: 0 0 0 3px var(--amber);
   }
   .pane-cobalt :where(input, select)::placeholder {
     color: #5b5e66;
@@ -429,7 +432,7 @@
     background: var(--pane-sunken);
   }
   .seg-quiet > label:has(input:focus-visible) {
-    outline-color: var(--amber);
+    outline-color: var(--focus);
   }
 
   /* Tabs and nav items with an amber underline for the current one. */
@@ -472,46 +475,69 @@
     background: var(--amber);
   }
 
-
-  /* A job pane: its thumbnail's colours as glass, the text on a frosted layer
-     whose opacity utils/glass.js solves for contrast. */
+  /* A job pane. Its thumbnail's colours are a transom: pieces of glass set
+     in lead across the top, at full strength, with no text on them. The pane
+     under it carries a tint of the job's colour that utils/glass.js solves
+     for contrast. */
   .job-pane {
     overflow: hidden;
-    transition: box-shadow 0.2s;
+    transition: background-color 0.4s var(--ease-out-expo);
   }
-  .job-fields {
-    position: absolute;
-    inset: 0;
-    background: repeating-linear-gradient(135deg, var(--seed-a) 0 12px, var(--seed-b) 12px 24px);
+  .job-pane.has-tint {
+    background-color: var(--job-bg);
+  }
+  .job-transom {
+    position: relative;
+    display: flex;
+    gap: 2px;
+    height: 1.25rem;
+    background: var(--lead);
+    border-bottom: 3px solid var(--lead);
     transition: filter 0.4s var(--ease-out-expo);
   }
-  .job-pane.has-glass .job-fields {
-    background: var(--glass-fields), var(--pane);
+  @media (min-width: 40rem) {
+    .job-transom {
+      height: 1.5rem;
+    }
   }
-  /* While another pane is open, this one's colours drain; its text stays as it was. */
-  .job-pane.is-dimmed :is(.job-fields, .job-frost) {
-    filter: saturate(0.1);
+  /* Hand-cut widths: the most representative colour gets the largest piece. */
+  .job-piece {
+    flex: 1 1 0;
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0) 55%), var(--piece);
   }
-  .job-frost {
-    transition: filter 0.4s var(--ease-out-expo);
+  .job-piece:first-child {
+    flex-grow: 3.2;
   }
-  /* The not-yet-downloaded part of a running job: the glass lights up as it progresses. */
+  .job-piece:nth-child(2) {
+    flex-grow: 1.9;
+  }
+  .job-piece:nth-child(3) {
+    flex-grow: 1.3;
+  }
+  /* A job without a palette: clear, slightly uneven glass. */
+  .job-piece-clear {
+    --piece: var(--clear-a);
+  }
+  .job-piece-clear:nth-child(2) {
+    --piece: var(--clear-b);
+  }
+  /* Glass with nothing behind it: a running job's part still to come, and
+     every pane with no files waiting. */
   .job-unlit {
     position: absolute;
     top: 0;
-    bottom: 0;
     right: 0;
+    bottom: 0;
     background: rgb(var(--dim) / 0.66);
     transition: left 0.8s var(--ease-out-expo);
   }
-  /* The frost covers the whole pane and carries the item's hue. */
-  .job-frost {
-    position: absolute;
-    inset: 0;
-    background: rgb(var(--frost-rgb, var(--frost)) / var(--frost-alpha, 0.55));
+  /* While another pane is open, this one's colours drain; its text stays as it was. */
+  .job-pane.is-dimmed .job-transom {
+    filter: saturate(0.1);
   }
-  .job-pane:not(.has-glass) .job-frost {
-    background: rgb(var(--frost) / 0.55);
+  .job-pane.is-dimmed.has-tint {
+    background-color: var(--pane);
   }
   .job-body {
     position: relative;
@@ -565,4 +591,11 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Secondary text on a tinted job pane takes the pane's hue (solved for
+   contrast in utils/glass.js). Outside the layers, so it overrides the
+   text-muted utility. */
+.job-pane.has-tint:not(.is-dimmed) :is(.text-muted, .btn-ghost:not(:hover)) {
+  color: var(--job-muted);
 }

@@ -4,9 +4,16 @@ import { useJobsStore } from '@/stores/jobs'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { useTheme } from '@/composables/useTheme'
+import { useNow } from '@/composables/useNow'
 import { api } from '@/utils/api'
-import { glassStyle } from '@/utils/glass'
-import { formatBytes, formatDateTime, formatDuration, formatUntil } from '@/utils/format'
+import { jobGlass } from '@/utils/glass'
+import {
+  formatBytes,
+  formatDateTime,
+  formatDuration,
+  formatTimeLeft,
+  formatUntil,
+} from '@/utils/format'
 import {
   Download,
   X,
@@ -37,6 +44,7 @@ const store = useJobsStore()
 const toast = useToast()
 const { confirm } = useConfirm()
 const { isDark } = useTheme()
+const now = useNow()
 
 // JobStage labels (the finer-grained state shown while a job is queued or running).
 const STAGE_LABELS = {
@@ -73,14 +81,21 @@ const warningSummary = computed(() => {
   return list.length === 1 ? 'Finished with a warning' : `Finished with ${list.length} warnings`
 })
 
-const title = computed(() => props.job.title || props.job.url || `Job #${props.job.id}`)
+// Until yt-dlp reports a title, the link stands in, without its scheme.
+const title = computed(() => {
+  if (props.job.title) return props.job.title
+  const url = props.job.url || ''
+  return url.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') || `Download ${props.job.id}`
+})
 
 const isActive = computed(() => props.job.status === 'queued' || props.job.status === 'running')
 const isRunning = computed(() => props.job.status === 'running')
 const isHost = computed(() => props.job.destination && props.job.destination !== 'device')
 // Once files are moving into a host folder the job can't be canceled (409 job_finishing).
 const canCancel = computed(() => isActive.value && props.job.stage !== 'moving')
-const canRetry = computed(() => props.job.status === 'failed' || props.job.status === 'canceled')
+const canRetry = computed(
+  () => props.job.status === 'canceled' || (props.job.status === 'failed' && failure.value.retry),
+)
 const canDelete = computed(() => !isActive.value)
 
 const files = computed(() => props.job.files ?? [])
@@ -89,6 +104,15 @@ const canDownload = computed(() => props.job.status === 'finished' && availableC
 const filesGone = computed(
   () => props.job.status === 'finished' && files.value.length > 0 && availableCount.value === 0,
 )
+
+// Device files are deleted when they expire; in the last two hours the pane says so.
+const EXPIRY_WARNING_MS = 2 * 60 * 60 * 1000
+const expiresIn = computed(() =>
+  canDownload.value && !isHost.value && props.job.files_expire_at
+    ? new Date(props.job.files_expire_at).getTime() - now.value
+    : null,
+)
+const expiresSoon = computed(() => expiresIn.value != null && expiresIn.value < EXPIRY_WARNING_MS)
 
 const progress = computed(() => props.job.progress ?? { percent: 0 })
 // The share of the whole job that is done. For a playlist the server's percent
@@ -118,6 +142,15 @@ const status = computed(() => {
       return { label: STAGE_LABELS[job.stage] || 'Queued', icon: Clock, tone: 'text-muted' }
     case 'running': {
       const moving = job.stage === 'moving' || job.stage === 'postprocessing'
+      // Before the first bytes, yt-dlp is still reading the page.
+      if (job.stage === 'downloading' && !progress.value.downloaded_bytes && !percent.value) {
+        return {
+          label: job.title ? 'Starting download' : 'Getting video info',
+          icon: Loader2,
+          tone: 'text-amber-text',
+          spin: true,
+        }
+      }
       return {
         label: STAGE_LABELS[job.stage] || 'Running',
         icon: moving ? Loader2 : Download,
@@ -129,6 +162,12 @@ const status = computed(() => {
       if (isHost.value)
         return { label: `Saved to ${hostTarget.value}`, icon: HardDrive, tone: 'text-ok-text' }
       if (filesGone.value) return { label: 'Expired', icon: Archive, tone: 'text-muted' }
+      if (expiresSoon.value)
+        return {
+          label: `Expires in ${formatTimeLeft(expiresIn.value)}`,
+          icon: Clock,
+          tone: 'text-amber-text',
+        }
       return {
         label: job.files_expire_at ? `Ready until ${formatUntil(job.files_expire_at)}` : 'Ready',
         icon: CheckCircle2,
@@ -178,47 +217,115 @@ const optionsLine = computed(() => {
 })
 
 const metaLine = computed(() =>
-  [props.job.uploader, optionsLine.value, props.job.status === 'finished' ? totalSize.value : '']
+  [
+    props.job.uploader,
+    optionsLine.value,
+    props.job.status === 'finished' ? totalSize.value : '',
+    isActive.value && isHost.value ? `to ${hostTarget.value}` : '',
+  ]
     .filter(Boolean)
     .join(' · '),
 )
 
-// What went wrong, in plain words. yt-dlp's own message goes in Details.
-const ERROR_TEXT = {
-  unsupported_url:
-    'This link is not a video or playlist that can be downloaded. Check that it opens the video page itself.',
-  private_address_blocked:
-    'Links to addresses on the local network are blocked, so this one can’t be downloaded.',
-  file_too_large:
-    'The file is bigger than this server allows. Pick a lower quality, or ask an admin to raise the limit.',
-  insufficient_space: 'The server ran out of free space. Ask an admin to free some up.',
-  destination_forbidden:
-    'You can’t save to that server folder. Save it to this device instead, or ask an admin.',
-  destination_unavailable:
-    'That server folder is not available right now. Retry later, or ask an admin to check it.',
-  ytdlp_unavailable: 'The downloader is not ready yet. An admin can check it in Settings.',
-  format_unavailable: 'That quality or format is not available for this video. Try Best.',
-  postprocessing_failed:
-    'The download worked, but converting the file failed. Retry, or pick another format.',
-  invalid_job: 'The options of this download are not valid. Start it again from the form.',
+// What went wrong, in plain words (yt-dlp's own message goes in Details), and
+// whether running the same download again can help. When it can't, Retry is
+// not offered: the job is removed, or started again with other options.
+const ERRORS = {
+  unsupported_url: {
+    text: 'This link is not a video or playlist that can be downloaded. Check that it opens the video page itself.',
+    retry: false,
+  },
+  private_address_blocked: {
+    text: 'Links to addresses on the local network are blocked, so this one can’t be downloaded.',
+    retry: false,
+  },
+  file_too_large: {
+    text: 'The file is bigger than this server allows. Start it again with a lower quality, or ask an admin to raise the limit.',
+    retry: false,
+  },
+  insufficient_space: {
+    text: 'The server ran out of free space. Retry once an admin has freed some up.',
+    retry: true,
+  },
+  destination_forbidden: {
+    text: 'You can’t save to that server folder. Start it again to this device, or ask an admin.',
+    retry: false,
+  },
+  destination_unavailable: {
+    text: 'That server folder is not available right now. Retry later, or ask an admin to check it.',
+    retry: true,
+  },
+  ytdlp_unavailable: {
+    text: 'The downloader was not ready. Retry in a minute; an admin can check it in Settings.',
+    retry: true,
+  },
+  format_unavailable: {
+    text: 'That quality or format is not available for this video. Start it again with Best.',
+    retry: false,
+  },
+  postprocessing_failed: {
+    text: 'The download worked, but converting the file failed. Retry, or start it again with another format.',
+    retry: true,
+  },
+  invalid_job: {
+    text: 'The options of this download are not valid. Start it again from the form.',
+    retry: false,
+  },
 }
-const errorText = computed(() => {
+// yt-dlp's messages, for the generic download_failed code. Most specific first:
+// a private video's message also says "Sign in".
+const MESSAGE_PATTERNS = [
+  [/private video|is private/i, 'This video is private, so it can’t be downloaded.', false],
+  [
+    /confirm your age|age.restricted|inappropriate for some users/i,
+    'This video is age-restricted. The site only shows it to signed-in viewers, and VortexDL can’t sign in to sites.',
+    false,
+  ],
+  [
+    /logged-in|sign in|--cookies|login required|members.only/i,
+    'This site only lets signed-in viewers download this video, and VortexDL can’t sign in to sites.',
+    false,
+  ],
+  [
+    /HTTP Error 404|Not Found|does not exist|has been removed|unavailable/i,
+    'Nothing can be downloaded from this link: the video was removed or never existed.',
+    false,
+  ],
+  [
+    /HTTP Error 403|Forbidden|HTTP Error 429|Too Many Requests/i,
+    'The site refused the download. Retry in a while; if it keeps failing, the site is blocking downloads.',
+    true,
+  ],
+]
+const failure = computed(() => {
   const e = props.job.error
-  if (!e) return ''
-  if (ERROR_TEXT[e.code]) return ERROR_TEXT[e.code]
+  if (!e) return { text: '', retry: true }
+  if (ERRORS[e.code]) return ERRORS[e.code]
   const raw = e.message || ''
-  if (/logged-in|sign in|--cookies|login required/i.test(raw))
-    return 'This site only lets signed-in viewers download this video, and VortexDL can’t sign in to sites.'
-  if (/HTTP Error 403|Forbidden/i.test(raw))
-    return 'The site refused the download. Retry in a while; if it keeps failing, the site is blocking downloads.'
-  if (/HTTP Error 404|Not Found/i.test(raw))
-    return 'Nothing was found at this link. Check the link and start it again.'
-  if (/private video|is private/i.test(raw))
-    return 'This video is private, so it can’t be downloaded.'
-  return 'The download failed. Retry, or open Details for the downloader’s message.'
+  for (const [pattern, text, retry] of MESSAGE_PATTERNS) {
+    if (pattern.test(raw)) return { text, retry }
+  }
+  return {
+    text: 'The download failed. Retry, or open Details for the downloader’s message.',
+    retry: true,
+  }
 })
 
-const glass = computed(() => glassStyle(props.job.palette, isDark.value))
+const isFailed = computed(() => props.job.status === 'failed')
+// How far the transom is lit: a running job up to its progress, a job whose
+// files are waiting all the way. Queued, failed, canceled and expired jobs
+// are unlit: there is nothing to collect.
+const litTo = computed(() => {
+  if (isRunning.value) return percent.value
+  if (props.job.status === 'finished' && (isHost.value || availableCount.value > 0)) return 100
+  return 0
+})
+const glass = computed(() =>
+  jobGlass(props.job.palette, isDark.value, { failed: isFailed.value, lit: litTo.value > 0 }),
+)
+const destinationLabel = computed(() =>
+  isActive.value ? 'Saving to' : props.job.status === 'finished' ? 'Saved to' : 'Save to',
+)
 const detailsId = computed(() => `job-${props.job.id}-details`)
 
 async function cancel() {
@@ -244,12 +351,16 @@ async function retry() {
 }
 
 async function remove() {
+  let consequence = ''
+  if (isHost.value && props.job.status === 'finished')
+    consequence = ` The files saved to ${hostTarget.value} stay there.`
+  else if (canDownload.value)
+    consequence =
+      ' Its files are deleted from the server, so save them first if you still need them.'
   const ok = await confirm({
-    title: 'Remove download',
-    message: isHost.value
-      ? 'Remove this job from the list? Files already saved to the server folder stay there.'
-      : 'Remove this job and delete its downloaded files from the server?',
-    confirmLabel: 'Remove',
+    title: 'Remove this download?',
+    message: `“${title.value}” leaves the list.${consequence}`,
+    confirmLabel: 'Remove download',
     tone: 'danger',
   })
   if (!ok) return
@@ -273,15 +384,27 @@ function download() {
 <template>
   <article
     class="pane job-pane"
-    :class="{ 'has-glass': glass, 'is-dimmed': dimmed }"
-    :style="glass"
+    :class="{ 'has-tint': glass.style['--job-bg'], 'is-dimmed': dimmed }"
+    :style="glass.style"
     :aria-labelledby="`job-${job.id}-title`"
   >
-    <div class="job-fields" aria-hidden="true" />
-    <div v-if="isRunning" class="job-unlit" :style="{ left: `${percent}%` }" aria-hidden="true" />
+    <!-- The transom: the thumbnail's colours as pieces of glass set in lead. -->
+    <div class="job-transom" aria-hidden="true">
+      <template v-if="glass.pieces">
+        <span
+          v-for="(color, i) in glass.pieces"
+          :key="i"
+          class="job-piece"
+          :style="{ '--piece': color }"
+        />
+      </template>
+      <template v-else>
+        <span v-for="i in 3" :key="i" class="job-piece job-piece-clear" />
+      </template>
+      <span v-if="litTo < 100" class="job-unlit" :style="{ left: `${litTo}%` }" />
+    </div>
 
-    <div class="job-frost" aria-hidden="true" />
-    <div class="job-body px-4 pt-4 pb-3">
+    <div class="job-body px-4 pt-3 pb-3">
       <div class="flex items-center justify-between gap-3 text-[0.8125rem] font-bold">
         <p class="flex min-w-0 items-center gap-1.5" :class="status.tone">
           <component
@@ -290,7 +413,7 @@ function download() {
             :class="{ spin: status.spin }"
             aria-hidden="true"
           />
-          <span class="truncate">{{ status.label }}</span>
+          <span class="num truncate">{{ status.label }}</span>
           <span v-if="isRunning && job.stage === 'downloading'" class="num">· {{ percent }}%</span>
         </p>
         <p v-if="timeLeft" class="num shrink-0 text-ink">{{ timeLeft }}</p>
@@ -324,19 +447,21 @@ function download() {
         </p>
       </div>
 
-      <p v-if="job.status === 'failed' && job.error" class="mt-2 text-sm font-medium text-ink">
-        {{ errorText }}
+      <p v-if="isFailed && job.error" class="mt-2 text-sm font-medium text-ink">
+        {{ failure.text }}
       </p>
 
       <details
         v-if="job.status === 'finished' && warnings.length"
-        class="mt-2 text-[0.8125rem] text-amber-text"
+        class="mt-1 text-[0.8125rem] text-ink"
       >
-        <summary class="flex cursor-pointer items-center gap-1.5 font-semibold select-none">
+        <summary
+          class="-mx-1 flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md px-1 font-semibold select-none"
+        >
           <TriangleAlert class="h-4 w-4 shrink-0" aria-hidden="true" />
           {{ warningSummary }}
         </summary>
-        <ul class="mt-1 ml-6 list-disc space-y-0.5 text-ink">
+        <ul class="mb-1 ml-6 list-disc space-y-0.5">
           <li v-for="(w, i) in warnings" :key="i" class="wrap-break-word">
             {{ w.message || w.code }}
           </li>
@@ -348,9 +473,19 @@ function download() {
       </p>
 
       <div class="mt-3 flex flex-wrap items-center gap-2">
-        <button v-if="canDownload" type="button" class="btn btn-primary btn-sm" @click="download">
+        <!-- In a server folder the files are already where they belong: a copy is optional. -->
+        <button
+          v-if="canDownload"
+          type="button"
+          class="btn btn-sm"
+          :class="isHost ? 'btn-secondary' : 'btn-primary'"
+          @click="download"
+        >
           <Download class="h-4 w-4" aria-hidden="true" />
-          {{ files.length > 1 ? 'Save all (zip)' : 'Save file' }}
+          <template v-if="isHost">{{
+            files.length > 1 ? 'Save a copy (zip)' : 'Save a copy'
+          }}</template>
+          <template v-else>{{ files.length > 1 ? 'Save all (zip)' : 'Save file' }}</template>
         </button>
         <button v-if="canRetry" type="button" class="btn btn-secondary btn-sm" @click="retry">
           <RotateCcw class="h-4 w-4" aria-hidden="true" />
@@ -381,8 +516,18 @@ function download() {
             aria-hidden="true"
           />
         </button>
+        <!-- A failure that won't go away on retry: removing it is the way out. -->
         <button
-          v-if="canDelete"
+          v-if="canDelete && isFailed && !canRetry"
+          type="button"
+          class="btn btn-secondary btn-sm order-first"
+          @click="remove"
+        >
+          <Trash2 class="h-4 w-4" aria-hidden="true" />
+          Remove
+        </button>
+        <button
+          v-else-if="canDelete"
           type="button"
           class="btn btn-ghost btn-sm btn-icon hover:text-ruby-text!"
           :aria-label="`Remove ${title}`"
@@ -401,7 +546,7 @@ function download() {
           </dd>
           <dt class="text-muted">Options</dt>
           <dd class="text-ink">{{ optionsLine || '—' }}</dd>
-          <dt class="text-muted">Saved to</dt>
+          <dt class="text-muted">{{ destinationLabel }}</dt>
           <dd class="truncate text-ink">{{ isHost ? hostTarget : 'This device' }}</dd>
           <template v-if="job.duration_seconds">
             <dt class="text-muted">Length</dt>

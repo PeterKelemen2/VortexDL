@@ -512,6 +512,20 @@ paths:
               schema: { $ref: "#/components/schemas/JobPage" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
 
+  /jobs/usage:
+    get:
+      tags: [jobs]
+      operationId: getJobUsage
+      summary: Own device storage and its limits
+      description: The bytes of finished device files the server still keeps for the user (counted against `DEVICE_DOWNLOAD_QUOTA`), the quota, and how long device files are kept.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobUsage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
   /jobs/{job_id}:
     parameters:
       - $ref: "#/components/parameters/JobId"
@@ -1700,6 +1714,20 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Timestamp"
             - type: "null"
+    JobUsage:
+      type: object
+      additionalProperties: false
+      required: [device_bytes, quota_bytes, retention_seconds]
+      properties:
+        device_bytes: { type: integer, minimum: 0 }
+        quota_bytes:
+          type: integer
+          minimum: 0
+          description: 0 means no limit.
+        retention_seconds:
+          type: integer
+          minimum: 0
+          description: 0 means device files are kept until the job is removed.
     JobPage:
       allOf:
         - $ref: "#/components/schemas/PageMeta"

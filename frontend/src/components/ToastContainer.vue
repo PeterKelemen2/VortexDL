@@ -21,13 +21,13 @@ const iconClasses = {
 
 <template>
   <div
-    class="pointer-events-none fixed inset-x-0 top-16 z-100 flex flex-col items-center gap-2 px-3 sm:inset-x-auto sm:right-4 sm:items-end"
+    class="pointer-events-none fixed inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-100 flex flex-col-reverse items-center gap-2 px-3 sm:inset-x-auto sm:top-16 sm:right-4 sm:bottom-auto sm:flex-col sm:items-end"
     aria-live="polite"
     aria-atomic="true"
   >
     <transition-group
       enter-active-class="duration-300 ease-out-expo"
-      enter-from-class="opacity-0 -translate-y-2"
+      enter-from-class="opacity-0 translate-y-2 sm:-translate-y-2"
       enter-to-class="opacity-100 translate-y-0"
       leave-active-class="duration-150 ease-in"
       leave-from-class="opacity-100"

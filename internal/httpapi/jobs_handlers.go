@@ -19,6 +19,7 @@ import (
 func (h *handlers) jobRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /jobs/downloads", h.user(h.createJob))
 	mux.HandleFunc("GET /jobs", h.user(h.listJobs))
+	mux.HandleFunc("GET /jobs/usage", h.user(h.jobUsage))
 	mux.HandleFunc("GET /jobs/{job_id}", h.user(h.getJob))
 	mux.HandleFunc("DELETE /jobs/{job_id}", h.user(h.deleteJob))
 	mux.HandleFunc("POST /jobs/{job_id}/cancel", h.user(h.cancelJob))
@@ -153,6 +154,15 @@ func (h *handlers) listJobs(w http.ResponseWriter, r *http.Request, p *auth.Prin
 		return
 	}
 	writeJSON(w, http.StatusOK, jobPage{Items: items, Total: total, Page: page, PageSize: size})
+}
+
+func (h *handlers) jobUsage(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	u, err := h.deps.Jobs.Usage(r.Context(), p.User.ID)
+	if err != nil {
+		h.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
 }
 
 func (h *handlers) getJob(w http.ResponseWriter, r *http.Request, p *auth.Principal) {

@@ -147,6 +147,25 @@ func (s *Service) checkDestination(req Requester, dest, subfolder string) (strin
 	return dest, clean, nil
 }
 
+// Usage is a user's device storage: the bytes of finished device files the
+// server still keeps for them, and the limits that apply.
+type Usage struct {
+	DeviceBytes int64 `json:"device_bytes"`
+	// QuotaBytes is 0 when there is no limit.
+	QuotaBytes int64 `json:"quota_bytes"`
+	// RetentionSeconds is 0 when device files are kept until the job is removed.
+	RetentionSeconds int64 `json:"retention_seconds"`
+}
+
+// Usage reports the user's device storage and limits.
+func (s *Service) Usage(ctx context.Context, userID int64) (Usage, error) {
+	used, err := store.DeviceBytesInUse(ctx, s.st.R, userID)
+	if err != nil {
+		return Usage{}, err
+	}
+	return Usage{DeviceBytes: used, QuotaBytes: s.cfg.Quota, RetentionSeconds: int64(s.cfg.Retention / time.Second)}, nil
+}
+
 func (s *Service) checkQuota(ctx context.Context, q store.Querier, userID int64, dest string) error {
 	if dest != store.DestinationDevice || s.cfg.Quota <= 0 {
 		return nil

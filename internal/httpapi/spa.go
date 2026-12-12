@@ -57,7 +57,7 @@ func (s *spa) serveFile(w http.ResponseWriter, r *http.Request, name string) boo
 	} else {
 		h.Set("Cache-Control", "no-cache")
 	}
-	if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
+	if ct := contentType(name); ct != "" {
 		h.Set("Content-Type", ct)
 	}
 	h.Add("Vary", "Accept-Encoding")
@@ -114,4 +114,13 @@ func acceptsEncoding(r *http.Request, token string) bool {
 		return strings.ReplaceAll(strings.TrimSpace(params), " ", "") != "q=0"
 	}
 	return false
+}
+
+// contentType is the type a static file is served with. The web app manifest
+// isn't in Go's built-in table, and the distroless image has no mime.types.
+func contentType(name string) string {
+	if path.Ext(name) == ".webmanifest" {
+		return "application/manifest+json"
+	}
+	return mime.TypeByExtension(path.Ext(name))
 }
