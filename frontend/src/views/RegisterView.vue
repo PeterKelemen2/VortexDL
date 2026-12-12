@@ -18,9 +18,6 @@ const confirmTouched = ref(false)
 const passwordFocused = ref(false)
 const { isPasswordValid } = usePasswordStrength(computed(() => form.value.password))
 
-// First run: this page creates the admin account.
-const isSetup = computed(() => auth.setup.needs_setup)
-
 const showConfirmMismatch = computed(
   () =>
     isPasswordValid.value &&
@@ -43,7 +40,6 @@ async function onRegister() {
   loading.value = true
   error.value = ''
   success.value = ''
-  const wasSetup = isSetup.value
   try {
     if (form.value.password !== form.value.password_confirm) {
       throw new Error('Passwords do not match')
@@ -52,15 +48,14 @@ async function onRegister() {
       username: form.value.username.trim(),
       password: form.value.password,
     })
-    success.value = wasSetup
-      ? 'Admin account created! Redirecting...'
-      : 'Registration successful! Redirecting...'
+    success.value = 'Admin account created! Redirecting...'
     await new Promise((resolve) => setTimeout(resolve, 1000))
     await router.push('/')
   } catch (e) {
     if (e.code === 'registration_closed') {
+      // Someone finished the setup first.
       await auth.refreshSetup()
-      error.value = 'Registration is closed. Ask an administrator to create an account for you.'
+      error.value = 'The admin account already exists. Sign in, or ask an admin for an account.'
     } else if (e.fields) {
       error.value = Object.values(e.fields).join(' ') || e.message
     } else {
@@ -77,8 +72,8 @@ async function onRegister() {
     class="flex min-h-screen items-center justify-center bg-linear-to-br from-blue-100 to-blue-300 dark:bg-none dark:bg-[#0a0e17]"
   >
     <div class="card">
-      <h2>{{ isSetup ? 'Create admin account' : 'Register' }}</h2>
-      <p v-if="isSetup" class="mb-5 text-sm text-slate-600 dark:text-slate-300">
+      <h2>Create admin account</h2>
+      <p class="mb-5 text-sm text-slate-600 dark:text-slate-300">
         Welcome to VortexDL. This first account becomes the administrator.
       </p>
       <form @submit.prevent="onRegister" class="space-y-5">
@@ -122,18 +117,13 @@ async function onRegister() {
         </div>
 
         <button type="submit" :disabled="!canSubmit" class="btn w-full">
-          {{ loading ? 'Creating account...' : isSetup ? 'Create admin account' : 'Register' }}
+          {{ loading ? 'Creating account...' : 'Create admin account' }}
         </button>
         <div v-if="success" class="text-green-600 dark:text-green-400 text-center font-medium">
           {{ success }}
         </div>
         <div v-if="error" class="text-red-600 dark:text-red-400 text-center font-medium">
           {{ error }}
-        </div>
-        <div v-if="!isSetup" class="text-center mt-2">
-          <router-link to="/login" class="text-blue-600 dark:text-blue-400 hover:underline"
-            >Already have an account? Login</router-link
-          >
         </div>
       </form>
     </div>

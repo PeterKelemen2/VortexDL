@@ -238,15 +238,15 @@ func TestAuthenticate(t *testing.T) {
 func TestRegister(t *testing.T) {
 	ctx := context.Background()
 	_, svc := setup(t)
-	u, first, err := svc.Register(ctx, audit.System, users.RegisterParams{Username: "root", Password: goodPassword})
-	if err != nil || !first || u.Role != "admin" {
-		t.Fatalf("first: %+v %v %v", u, first, err)
+	u, err := svc.Register(ctx, audit.System, users.RegisterParams{Username: "root", Password: goodPassword})
+	if err != nil || u.Role != "admin" {
+		t.Fatalf("first: %+v %v", u, err)
 	}
-	if _, _, err := svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Password: goodPassword}); !errors.Is(err, users.ErrRegistrationClosed) {
+	// After the first account, only admins add users.
+	if _, err := svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Password: goodPassword}); !errors.Is(err, users.ErrRegistrationClosed) {
 		t.Fatalf("closed: %v", err)
 	}
-	u, first, err = svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Password: goodPassword, Open: true})
-	if err != nil || first || u.Role != "user" {
-		t.Fatalf("open: %+v %v %v", u, first, err)
+	if n, _ := store.CountUsers(ctx, svc.Store().R); n != 1 {
+		t.Fatalf("%d users, want 1", n)
 	}
 }

@@ -176,12 +176,10 @@ web/                     //go:embed dist (built SPA)
 
 **Password policy:** following NIST 800-63B, a minimum of 12 characters, a maximum of 128, and a check against an embedded list of the 100k most common passwords. Character-class rules are dropped. Hashing is argon2id (m=64 MiB, t=3, p=2, tuned to about 100 ms) behind a semaphore of `GOMAXPROCS` slots, so a burst of logins can't exhaust memory.
 
-**Registration (decided): the first user signs up openly, after that admins add people.** Set with `REGISTRATION_MODE=first-user|open|disabled`, default `first-user`.
+**Registration (decided): the first account is created on a setup page and becomes the admin, after that only admins add people.** It works like Jellyfin's setup wizard. VortexDL is for a handful of people, so there is no self-registration and no setting for it: `REGISTRATION_MODE` (with `open` and `disabled`) was removed on 2026-12-12 and is ignored with a warning.
 - `GET /auth/setup` returns `{needs_setup: true}` while there are no users. The frontend then shows a "Create admin account" page instead of the login page.
 - `POST /auth/register` while there are no users creates an **admin** and logs that user in. The "no users exist" check and the insert are one `BEGIN IMMEDIATE` transaction, so two people opening the setup page at the same time can't both become admin.
 - Once a user exists, `register` returns `403 registration_closed`. Admins add accounts from Settings with `POST /admin/users` (an endpoint the current app is missing), or with `vortexdl user create`.
-- `open` lets anyone register as a regular user. It's for a household that prefers self-signup.
-- `disabled` also closes the setup page: the first admin must come from `INITIAL_ADMIN_*` or `vortexdl user create`.
 - **Setup window:** until the first account exists, anyone on the LAN who opens the page can become admin. If the instance can be reached before you finish setup, seed the admin with `INITIAL_ADMIN_*` or the CLI instead. The setup page then never appears.
 - There is no email (see "No email" above). Admins reset passwords from Settings or with `vortexdl user set-password`.
 
@@ -529,7 +527,7 @@ The paths stay close to the current ones, so the frontend changes stay small. Th
 | Current | New | Change |
 |---|---|---|
 | — | `GET /auth/setup` → `{needs_setup}` | first-user setup page |
-| `POST /auth/register` (always open) | same; opens only for the first user unless `REGISTRATION_MODE=open` | first user becomes admin |
+| `POST /auth/register` (always open) | same; works only while no user exists | first user becomes admin |
 | — | `POST /admin/users` | admins add accounts |
 | `POST /auth/login` returns a JWT and sets the refresh/csrf cookies | `POST /auth/login` sets the session cookie | no JWT |
 | `/auth/2fa/*` | **removed** | no 2FA |
@@ -805,7 +803,7 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 | # | Topic | Decision | Where |
 |---|---|---|---|
 | 1 | Auth | Cookie sessions replace JWT + refresh. The frontend's auth layer changes in phase 6. | §3.4 |
-| 2 | Registration | Open for the first user, who becomes admin. After that, admins add users (`REGISTRATION_MODE=first-user`). Built for a home LAN, not the public web. | §3.4 |
+| 2 | Registration | Open for the first user, who becomes admin. After that, only admins add users; there is no self-registration (like Jellyfin). Built for a home LAN, not the public web. | §3.4 |
 | 3 | Where files go | Only admins write to host folders. Regular users download to their device only, through a temporary server-side area. | §3.5, §3.6 |
 | 4 | Database | SQLite only, single instance, no external services. | §3.9 |
 | 5 | Remote delivery | SSH/SFTP is removed. | §3.6 |

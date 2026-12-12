@@ -56,17 +56,13 @@ router.beforeEach(async (to) => {
   await auth.init()
 
   // First run: no user exists yet, so "login" means "create the admin account".
-  if (
-    to.name === 'login' &&
-    !auth.isAuthenticated &&
-    auth.setup.needs_setup &&
-    auth.setup.registration_open
-  ) {
+  if (to.name === 'login' && !auth.isAuthenticated && auth.setup.needs_setup) {
     return { name: 'register' }
   }
 
-  // Registration closed: the register page only exists while it's open.
-  if (to.name === 'register' && !auth.isAuthenticated && !auth.setup.registration_open) {
+  // The setup page only exists until the admin account is created. After
+  // that, admins add users.
+  if (to.name === 'register' && !auth.isAuthenticated && !auth.setup.needs_setup) {
     return { name: 'login' }
   }
 

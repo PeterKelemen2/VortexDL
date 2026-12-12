@@ -79,11 +79,10 @@ func actionsOf(items []map[string]any) []string {
 }
 
 func TestAuditLogEndpoint(t *testing.T) {
-	s := newStack(t, stackOpts{mode: config.RegistrationOpen})
+	s := newStack(t, stackOpts{})
 	admin := setupAdmin(t, s)
 	adminID := admin.myID()
-	bob := s.client()
-	bob.must(201, "POST", "/auth/register", map[string]any{"username": "bob", "password": pw})
+	bob := s.addUser(admin, "bob", "user")
 	bobID := bob.myID()
 
 	// Only admins may read it.
@@ -107,7 +106,7 @@ func TestAuditLogEndpoint(t *testing.T) {
 	}
 
 	items, body := auditItems(admin, "")
-	want := []string{"admin.user_role_changed", "user.login", "user.register", "user.login", "user.register", "user.2fa_enabled", "user.login"}
+	want := []string{"admin.user_role_changed", "user.login", "admin.user_created", "user.login", "user.register", "user.2fa_enabled", "user.login"}
 	if !slices.Equal(actionsOf(items), want) {
 		t.Fatalf("newest first: %v, want %v", actionsOf(items), want)
 	}
@@ -126,12 +125,12 @@ func TestAuditLogEndpoint(t *testing.T) {
 		}
 	}
 
-	// A row this version wrote.
-	reg := items[2]
-	if reg["actor_type"] != "user" || reg["actor_id"] != float64(bobID) || reg["actor_username"] != "bob" ||
-		reg["target_type"] != "user" || reg["target_id"] != strconv.FormatInt(bobID, 10) || reg["ip_address"] != "127.0.0.1" ||
-		reg["details"].(map[string]any)["first_user"] != false {
-		t.Fatalf("register event: %v", reg)
+	// A row this version wrote: the admin adding bob.
+	created := items[2]
+	if created["actor_type"] != "user" || created["actor_id"] != float64(adminID) || created["actor_username"] != "admin" ||
+		created["target_type"] != "user" || created["target_id"] != strconv.FormatInt(bobID, 10) || created["ip_address"] != "127.0.0.1" ||
+		created["details"].(map[string]any)["username"] != "bob" {
+		t.Fatalf("user_created event: %v", created)
 	}
 	// No details: an empty object, never null.
 	cli := items[0]
@@ -153,7 +152,7 @@ func TestAuditLogEndpoint(t *testing.T) {
 		t.Fatalf("action filter: %v", actionsOf(items))
 	}
 	items, _ = auditItems(admin, "?user_id="+strconv.FormatInt(bobID, 10))
-	if want := []string{"admin.user_role_changed", "user.login", "user.register", "user.2fa_enabled", "user.login"}; !slices.Equal(actionsOf(items), want) {
+	if want := []string{"admin.user_role_changed", "user.login", "admin.user_created", "user.2fa_enabled", "user.login"}; !slices.Equal(actionsOf(items), want) {
 		t.Fatalf("bob's events: %v, want %v", actionsOf(items), want)
 	}
 	items, _ = auditItems(admin, "?user_id="+strconv.FormatInt(adminID, 10)+"&action=user.login")
@@ -197,7 +196,7 @@ func TestAdminSettingsEndpoint(t *testing.T) {
 		t.Fatalf("keys %v, want %v", got, spec)
 	}
 	want := map[string]any{
-		"version": "test", "registration_mode": "first-user", "cookie_secure": "auto",
+		"version": "test", "cookie_secure": "auto",
 		"trusted_proxies": []any{"10.0.0.0/8"}, "destinations": []any{"Videos"}, "allow_create_folders": true,
 		"device_download_retention_seconds": float64(3600), "device_download_quota_bytes": float64(1 << 30),
 		"min_free_bytes": float64(0), "allow_private_download_targets": false, "job_worker_concurrency": float64(2),
@@ -237,11 +236,10 @@ func TestAdminSettingsEndpoint(t *testing.T) {
 func TestEffectiveSettingsHasNoSecrets(t *testing.T) {
 	secrets := []string{"ghp_github-token-s3cret", "initial-admin-s3cret"}
 	cfg := config.Config{
-		DatabasePath:     "/data/app.db",
-		RegistrationMode: config.RegistrationOpen,
-		CookieSecure:     "true",
-		TrustedProxies:   []netip.Prefix{netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("::1/128")},
-		Bootstrap:        config.BootstrapAdmin{Username: "root", Password: secrets[1]},
+		DatabasePath:   "/data/app.db",
+		CookieSecure:   "true",
+		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("::1/128")},
+		Bootstrap:      config.BootstrapAdmin{Username: "root", Password: secrets[1]},
 		Downloads: config.Downloads{
 			Retention: 90 * time.Minute, Quota: 5 << 30, MinFreeBytes: 1 << 20, Workers: 3, PlaylistMaxItems: 50,
 			AllowPrivateTargets: true, AllowCreateFolders: true,
@@ -263,7 +261,7 @@ func TestEffectiveSettingsHasNoSecrets(t *testing.T) {
 	if got, spec := keysOf(got), specRequired(t, "EffectiveSettings"); !slices.Equal(got, spec) {
 		t.Fatalf("keys %v, want %v", got, spec)
 	}
-	want := `{"version":"2.0.0","registration_mode":"open","cookie_secure":"true",` +
+	want := `{"version":"2.0.0","cookie_secure":"true",` +
 		`"trusted_proxies":["172.16.0.0/12","::1/128"],"destinations":["Movies"],"allow_create_folders":true,` +
 		`"device_download_retention_seconds":5400,"device_download_quota_bytes":5368709120,"min_free_bytes":1048576,` +
 		`"allow_private_download_targets":true,"job_worker_concurrency":3,"playlist_max_items":50,"ytdlp_managed":true}`

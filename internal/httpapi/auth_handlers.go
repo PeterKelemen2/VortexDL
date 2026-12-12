@@ -7,7 +7,6 @@ import (
 
 	"github.com/PeterKelemen2/VortexDL/internal/audit"
 	"github.com/PeterKelemen2/VortexDL/internal/auth"
-	"github.com/PeterKelemen2/VortexDL/internal/config"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
 )
@@ -34,12 +33,7 @@ func (h *handlers) setupStatus(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, r, err)
 		return
 	}
-	needsSetup := n == 0
-	mode := h.deps.Auth.RegistrationMode
-	writeJSON(w, http.StatusOK, map[string]bool{
-		"needs_setup":       needsSetup,
-		"registration_open": (needsSetup && mode != config.RegistrationDisabled) || mode == config.RegistrationOpen,
-	})
+	writeJSON(w, http.StatusOK, map[string]bool{"needs_setup": n == 0})
 }
 
 type registerRequest struct {
@@ -55,20 +49,15 @@ func (h *handlers) register(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if h.deps.Auth.RegistrationMode == config.RegistrationDisabled {
-		// Even the first account: with disabled, accounts only come from the
-		// CLI or INITIAL_ADMIN_*, so there is no setup window to race for.
-		writeError(w, http.StatusForbidden, "registration_closed", "Registration is closed. Ask an admin for an account.")
-		return
-	}
+	// Only the first account registers itself (it becomes the admin), like
+	// a first-run setup wizard. After that, admins add users.
 	ci := auth.ClientInfoFrom(r.Context())
-	u, _, err := h.deps.Users.Register(r.Context(), auth.AnonymousActor(ci), users.RegisterParams{
+	u, err := h.deps.Users.Register(r.Context(), auth.AnonymousActor(ci), users.RegisterParams{
 		Username: strings.TrimSpace(req.Username),
 		Password: req.Password,
-		Open:     h.deps.Auth.RegistrationMode == config.RegistrationOpen,
 	})
 	if errors.Is(err, users.ErrRegistrationClosed) {
-		writeError(w, http.StatusForbidden, "registration_closed", "Registration is closed. Ask an admin for an account.")
+		writeError(w, http.StatusForbidden, "registration_closed", "Setup is done. Ask an admin for an account.")
 		return
 	}
 	if err != nil {

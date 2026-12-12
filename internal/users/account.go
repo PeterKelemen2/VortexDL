@@ -17,7 +17,8 @@ var (
 	// without saying which.
 	ErrInvalidCredentials = errors.New("wrong username or password")
 	ErrWrongPassword      = errors.New("the current password is wrong")
-	// ErrRegistrationClosed means users exist and self-registration is off.
+	// ErrRegistrationClosed means the first account exists: only admins
+	// add users from then on.
 	ErrRegistrationClosed = errors.New("registration is closed")
 )
 
@@ -86,33 +87,30 @@ func (s *Service) GetByID(ctx context.Context, id int64) (User, error) {
 	return fromRow(u), nil
 }
 
-// RegisterParams describes a self-registration.
+// RegisterParams describes the first-run setup account.
 type RegisterParams struct {
 	Username string
 	Password string
-	// Open allows registration when users already exist (REGISTRATION_MODE=open).
-	Open bool
 }
 
-// Register creates an account through the public sign-up form. The first
-// account ever becomes an admin; the check and the insert are one
-// transaction, so two simultaneous sign-ups can't both become admin.
-func (s *Service) Register(ctx context.Context, actor audit.Actor, p RegisterParams) (u User, first bool, err error) {
-	if !p.Open {
-		// Cheap early refusal, so a closed instance doesn't spend an argon2
-		// hash on every anonymous request. The transaction below re-checks.
-		if n, err := store.CountUsers(ctx, s.st.R); err != nil {
-			return User{}, false, err
-		} else if n > 0 {
-			return User{}, false, ErrRegistrationClosed
-		}
+// Register creates the first account, which becomes the admin. It returns
+// ErrRegistrationClosed once any user exists: after that, only admins add
+// users. The check and the insert are one transaction, so two simultaneous
+// setup requests can't both create an admin.
+func (s *Service) Register(ctx context.Context, actor audit.Actor, p RegisterParams) (User, error) {
+	// Cheap early refusal, so a set-up instance doesn't spend an argon2
+	// hash on every anonymous request. The transaction below re-checks.
+	if n, err := store.CountUsers(ctx, s.st.R); err != nil {
+		return User{}, err
+	} else if n > 0 {
+		return User{}, ErrRegistrationClosed
 	}
 	if err := ValidateUsername(p.Username); err != nil {
-		return User{}, false, err
+		return User{}, err
 	}
 	hash, err := s.hashChecked(p.Password, false)
 	if err != nil {
-		return User{}, false, err
+		return User{}, err
 	}
 
 	var created store.User
@@ -121,22 +119,14 @@ func (s *Service) Register(ctx context.Context, actor audit.Actor, p RegisterPar
 		if err != nil {
 			return err
 		}
-		first = n == 0
-		if !first && !p.Open {
+		if n > 0 {
 			return ErrRegistrationClosed
-		}
-		if err := checkUnique(ctx, tx, p.Username, 0); err != nil {
-			return err
-		}
-		role := store.RoleUser
-		if first {
-			role = store.RoleAdmin
 		}
 		now := s.now()
 		id, err := store.InsertUser(ctx, tx, store.NewUser{
 			Username:     p.Username,
 			PasswordHash: hash,
-			Role:         role,
+			Role:         store.RoleAdmin,
 			Now:          store.NewTime(now),
 		})
 		if err != nil {
@@ -146,7 +136,7 @@ func (s *Service) Register(ctx context.Context, actor audit.Actor, p RegisterPar
 		self.UserID, self.Username = id, p.Username
 		if err := audit.Record(ctx, tx, self, audit.Event{
 			Action: audit.Register, Target: audit.UserTarget(id),
-			Details: map[string]any{"role": role, "first_user": first},
+			Details: map[string]any{"role": store.RoleAdmin, "first_user": true},
 		}, now); err != nil {
 			return err
 		}
@@ -154,9 +144,9 @@ func (s *Service) Register(ctx context.Context, actor audit.Actor, p RegisterPar
 		return err
 	})
 	if err != nil {
-		return User{}, false, err
+		return User{}, err
 	}
-	return fromRow(created), first, nil
+	return fromRow(created), nil
 }
 
 // checkUnique returns ErrUsernameTaken if another user (not selfID) has the

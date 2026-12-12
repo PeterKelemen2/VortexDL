@@ -44,13 +44,6 @@ async function onLogin() {
   >
     <div class="card">
       <h2>Login</h2>
-      <p
-        v-if="auth.setup.needs_setup"
-        class="mb-5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
-      >
-        No account exists yet and sign-up is disabled. Create the first admin on the server with
-        <code>vortexdl user create</code>.
-      </p>
       <form @submit.prevent="onLogin" class="space-y-5">
         <TextInput v-model="form.username" label="Username" autocomplete="username" required />
         <PasswordInput
@@ -65,12 +58,7 @@ async function onLogin() {
         <div v-if="error" class="text-red-600 text-center font-medium">{{ error }}</div>
         <div v-if="success" class="text-green-600 text-center font-medium">{{ success }}</div>
         <div class="text-center mt-2 text-sm text-slate-600 dark:text-slate-300">
-          Forgot your password? Ask an admin.
-        </div>
-        <div v-if="auth.setup.registration_open" class="text-center mt-2">
-          <router-link to="/register" class="text-blue-600 hover:underline"
-            >Don't have an account? Register</router-link
-          >
+          No account, or forgot your password? Ask an admin.
         </div>
       </form>
     </div>

@@ -36,8 +36,6 @@ type Config struct {
 	MigrateOnStart bool
 	Bootstrap      BootstrapAdmin
 
-	// RegistrationMode is first-user, open or disabled.
-	RegistrationMode string
 	// CookieSecure is auto, true or false.
 	CookieSecure string
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For and
@@ -55,13 +53,6 @@ type Config struct {
 	// Warnings are non-fatal problems to log once the logger exists.
 	Warnings []string
 }
-
-// Registration modes.
-const (
-	RegistrationFirstUser = "first-user"
-	RegistrationOpen      = "open"
-	RegistrationDisabled  = "disabled"
-)
 
 // BootstrapAdmin is the optional initial admin account from INITIAL_ADMIN_*.
 type BootstrapAdmin struct {
@@ -264,11 +255,11 @@ func Load(getenv func(string) string) (Config, error) {
 func (c *Config) warn(msg string) { c.Warnings = append(c.Warnings, msg) }
 
 func (c *Config) loadAuth(r *reader) {
-	c.RegistrationMode = strings.ToLower(r.str("REGISTRATION_MODE", RegistrationFirstUser))
-	switch c.RegistrationMode {
-	case RegistrationFirstUser, RegistrationOpen, RegistrationDisabled:
-	default:
-		r.fail(fmt.Errorf("REGISTRATION_MODE must be first-user, open or disabled, got %q", c.RegistrationMode))
+	if r.getenv("REGISTRATION_MODE") != "" {
+		// There is one model now: the first account becomes the admin, and
+		// after that only admins add users.
+		c.warn("REGISTRATION_MODE is no longer used and can be removed: the first account becomes the admin, " +
+			"then admins add users. To create the admin before the first start, set INITIAL_ADMIN_USERNAME and INITIAL_ADMIN_PASSWORD_FILE")
 	}
 
 	c.CookieSecure = strings.ToLower(r.str("COOKIE_SECURE", ""))

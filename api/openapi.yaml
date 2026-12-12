@@ -106,8 +106,7 @@ paths:
       operationId: getSetupStatus
       summary: What the login page should show
       description: |
-        - While `needs_setup` is true, the frontend shows "Create admin account" instead of the login form.
-        - `registration_open` controls the "Sign up" link.
+        While `needs_setup` is true, the frontend shows "Create admin account" instead of the login form.
       security: []
       responses:
         "200":
@@ -120,18 +119,13 @@ paths:
     post:
       tags: [setup]
       operationId: register
-      summary: Create the first admin, or self-register when registration is open
+      summary: Create the first admin (first-run setup)
       description: |
-        Behaviour depends on `REGISTRATION_MODE` and on whether any user exists.
+        Works only while no user exists, like a first-run setup wizard. The account becomes the **admin** and is logged in (the session cookie is set). After that it returns `403 registration_closed`: there is no self-registration, and admins add users with `POST /admin/users`.
 
-        | Users exist? | Mode | Result |
-        |---|---|---|
-        | no | `first-user` / `open` | Creates an **admin**. |
-        | no | `disabled` | `403 registration_closed`. Create the first admin with `vortexdl user create` or `INITIAL_ADMIN_*` instead. |
-        | yes | `open` | Creates a regular user. |
-        | yes | `first-user` / `disabled` | `403 registration_closed` |
+        To create the admin before anyone can reach the setup page, set `INITIAL_ADMIN_USERNAME` and `INITIAL_ADMIN_PASSWORD_FILE`, or run `vortexdl user create`.
 
-        The new user is logged in (the session cookie is set). VortexDL has no email: a forgotten password is reset by an admin, in the UI or with `vortexdl user set-password`.
+        VortexDL has no email: a forgotten password is reset by an admin, in the UI or with `vortexdl user set-password`.
 
         The "no users yet" check and the insert run in one transaction, so concurrent setup requests can't create two admins. The endpoint is rate-limited per IP.
       security: []
@@ -151,12 +145,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RegisterResponse" }
         "403":
-          description: "`registration_closed`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "409":
-          description: "`username_taken`"
+          description: "`registration_closed`: a user exists already"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1393,15 +1382,12 @@ components:
     # ---------------------------------------------------------------- setup
     SetupStatus:
       type: object
-      required: [needs_setup, registration_open]
+      required: [needs_setup]
       additionalProperties: false
       properties:
         needs_setup:
           type: boolean
           description: True while no user exists. The next registration creates the admin.
-        registration_open:
-          type: boolean
-          description: True when `REGISTRATION_MODE=open`, or when `needs_setup` is true and the mode isn't `disabled`.
     RegisterRequest:
       type: object
       required: [username, password]
@@ -1919,10 +1905,9 @@ components:
     EffectiveSettings:
       type: object
       additionalProperties: false
-      required: [version, registration_mode, cookie_secure, trusted_proxies, destinations, allow_create_folders, device_download_retention_seconds, device_download_quota_bytes, min_free_bytes, allow_private_download_targets, job_worker_concurrency, playlist_max_items, ytdlp_managed]
+      required: [version, cookie_secure, trusted_proxies, destinations, allow_create_folders, device_download_retention_seconds, device_download_quota_bytes, min_free_bytes, allow_private_download_targets, job_worker_concurrency, playlist_max_items, ytdlp_managed]
       properties:
         version: { type: string }
-        registration_mode: { type: string, enum: [first-user, open, disabled] }
         cookie_secure: { type: string, enum: [auto, "true", "false"] }
         trusted_proxies:
           type: array

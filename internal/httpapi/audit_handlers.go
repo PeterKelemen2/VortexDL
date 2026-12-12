@@ -124,7 +124,6 @@ func (h *handlers) listAuditEvents(w http.ResponseWriter, r *http.Request, _ *au
 // the initial admin's password), and none of them may reach this response.
 type effectiveSettingsJSON struct {
 	Version                        string   `json:"version"`
-	RegistrationMode               string   `json:"registration_mode"`
 	CookieSecure                   string   `json:"cookie_secure"`
 	TrustedProxies                 []string `json:"trusted_proxies"`
 	Destinations                   []string `json:"destinations"`
@@ -152,7 +151,6 @@ func effectiveSettings(cfg config.Config, version string, ytdlpManaged bool, des
 	d := cfg.Downloads
 	return effectiveSettingsJSON{
 		Version:                        version,
-		RegistrationMode:               cfg.RegistrationMode,
 		CookieSecure:                   cfg.CookieSecure,
 		TrustedProxies:                 proxies,
 		Destinations:                   destinations,

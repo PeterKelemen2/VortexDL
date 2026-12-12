@@ -33,9 +33,9 @@ The HTTP API is described in [`api/openapi.yaml`](api/openapi.yaml). The design 
 - Pick any version from the list, roll back, or pin a version.
 
 **Accounts**
-- The first user to register becomes the admin. After that, admins add users. Open registration can be turned on.
+- Built for a handful of people. The first account, created on the setup page, becomes the admin. After that there is no sign-up: admins add users in Settings.
 - Cookie sessions. You can see your sessions and sign out the ones you don't recognise.
-- No email: users sign up with a username and password. A forgotten password is reset by an admin, in the UI or with `vortexdl user set-password`.
+- No email. A forgotten password is reset by an admin, in the UI or with `vortexdl user set-password`.
 - Profile photos. Uploads are re-encoded and all metadata (EXIF, GPS) is removed.
 
 **Admin**
@@ -59,7 +59,7 @@ mv docker-compose.example.yml compose.yml
 docker compose up -d
 ```
 
-Open `http://<server>:8080` and sign in as `admin` with the password from `admin_password.txt`. The admin is created only while no admin exists. After that you can delete the file, but also remove the `INITIAL_ADMIN_*` lines and both `secrets:` entries from `compose.yml`, because Compose refuses to start with a secret file that is gone. If you leave out the `INITIAL_ADMIN_*` settings, the first person to register becomes the admin.
+Open `http://<server>:8080` and sign in as `admin` with the password from `admin_password.txt`. The admin is created only while no admin exists. After that you can delete the file, but also remove the `INITIAL_ADMIN_*` lines and both `secrets:` entries from `compose.yml`, because Compose refuses to start with a secret file that is gone. If you leave out the `INITIAL_ADMIN_*` settings, the first page you open is the setup page, and the account you create there becomes the admin. Until then, anyone who can reach the server could do it first, so finish the setup right after the first start or use `INITIAL_ADMIN_*`.
 
 What the example compose file does:
 
@@ -119,7 +119,7 @@ What changes for users:
      ```
    - Remove the old `healthcheck:` block: it calls `curl`, which the new image doesn't have, so the container would stay "unhealthy". The image brings its own health check.
    - Remove `JWT_SECRET`, `CORS_ORIGINS`, `COOKIE_SAMESITE`, `REMOTE_SECRET_KEY` and the `PROFILE_IMAGE_*` sizes, also from an `env_file:`. The server logs a warning for each old setting it ignores.
-   - Remove the email settings (`SMTP_*`, `EMAIL_FROM*`, `FRONTEND_URL`, `INITIAL_ADMIN_EMAIL` and the like). They are ignored, with a warning.
+   - Remove the email settings (`SMTP_*`, `EMAIL_FROM*`, `FRONTEND_URL`, `INITIAL_ADMIN_EMAIL` and the like) and `REGISTRATION_MODE`. They are ignored, with a warning.
    - `SECURE_COOKIES` and `SQLALCHEMY_DATABASE_URI` are still read; their new names are `COOKIE_SECURE` and `DATABASE_PATH`.
 3. **Start it:** `docker compose pull && docker compose up -d`, then follow `docker compose logs -f`. You should see the migrations applied, the photo import summary and the yt-dlp install.
 4. **Sign in** with an existing account. If a login fails, set a new password from the command line: `docker compose exec vortex-dl vortexdl user set-password --username NAME`.
@@ -192,13 +192,12 @@ Everything is set with environment variables. Each one can also be read from a f
 
 | Variable | Default | Description |
 |---|---|---|
-| `REGISTRATION_MODE` | `first-user` | `first-user` (only the first account self-registers and becomes admin), `open`, or `disabled`. |
 | `INITIAL_ADMIN_USERNAME`, `INITIAL_ADMIN_PASSWORD_FILE` | – | Create this admin on start while no admin exists. A deleted password file is fine once an admin exists. |
 | `COOKIE_SECURE` | `auto` | `auto` (Secure when the request is HTTPS), `true`, `false`. |
 | `SESSION_IDLE_TIMEOUT` | `168h` | A session ends after this long unused. |
 | `SESSION_MAX_LIFETIME` | `720h` | And after this long in any case. |
 | `RATE_LIMIT_ENABLED` | `true` | Turn the limits below on or off. |
-| `RATE_LIMIT_LOGIN`, `RATE_LIMIT_REGISTER` | `5/minute` | Per client IP. |
+| `RATE_LIMIT_LOGIN`, `RATE_LIMIT_REGISTER` | `5/minute` | Per client IP. `RATE_LIMIT_REGISTER` covers the setup page. |
 | `RATE_LIMIT_DOWNLOAD` | `20/minute` | New jobs per user. |
 
 ### Downloads

@@ -98,7 +98,7 @@ func TestAuthDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.RegistrationMode != RegistrationFirstUser || c.CookieSecure != "auto" || len(c.TrustedProxies) != 0 ||
+	if c.CookieSecure != "auto" || len(c.TrustedProxies) != 0 ||
 		c.SessionIdleTimeout != 7*24*time.Hour || c.SessionMaxLifetime != 30*24*time.Hour ||
 		!c.RateLimits.Enabled || c.RateLimits.Login != (Rate{5, time.Minute}) {
 		t.Fatalf("auth defaults: %+v", c)
@@ -107,7 +107,6 @@ func TestAuthDefaults(t *testing.T) {
 
 func TestAuthOptions(t *testing.T) {
 	c, err := Load(env(map[string]string{
-		"REGISTRATION_MODE":    "Open",
 		"COOKIE_SECURE":        "true",
 		"TRUSTED_PROXIES":      "172.16.0.0/12, 10.0.0.5 ,::1",
 		"SESSION_IDLE_TIMEOUT": "2d",
@@ -118,7 +117,7 @@ func TestAuthOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.RegistrationMode != RegistrationOpen || c.CookieSecure != "true" ||
+	if c.CookieSecure != "true" ||
 		c.SessionIdleTimeout != 48*time.Hour || c.SessionMaxLifetime != 14*24*time.Hour ||
 		c.RateLimits.Login != (Rate{10, time.Hour}) || c.RateLimits.Enabled {
 		t.Fatalf("parsed: %+v", c)
@@ -132,7 +131,6 @@ func TestAuthOptions(t *testing.T) {
 	}
 
 	for name, bad := range map[string]map[string]string{
-		"mode":       {"REGISTRATION_MODE": "invite"},
 		"cookie":     {"COOKIE_SECURE": "maybe"},
 		"proxy":      {"TRUSTED_PROXIES": "10.0.0.0/33"},
 		"idle > max": {"SESSION_IDLE_TIMEOUT": "40d"},
@@ -359,6 +357,19 @@ func TestAvatarSettings(t *testing.T) {
 	for _, bad := range []string{"0", "51", "five"} {
 		if _, err := Load(env(map[string]string{"PROFILE_IMAGE_MAX_SIZE_MB": bad})); err == nil {
 			t.Errorf("PROFILE_IMAGE_MAX_SIZE_MB=%s accepted", bad)
+		}
+	}
+}
+
+// REGISTRATION_MODE is gone: whatever its value, it only warns.
+func TestRegistrationModeIsIgnored(t *testing.T) {
+	for _, mode := range []string{"open", "disabled", "first-user", "invite"} {
+		c, err := Load(env(map[string]string{"REGISTRATION_MODE": mode}))
+		if err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "REGISTRATION_MODE is no longer used") {
+			t.Fatalf("%s: warnings %q", mode, c.Warnings)
 		}
 	}
 }

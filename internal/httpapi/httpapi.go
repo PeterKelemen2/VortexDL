@@ -57,7 +57,6 @@ type Deps struct {
 
 // AuthSettings are the account-related settings handlers need.
 type AuthSettings struct {
-	RegistrationMode string
 	// CookieSecure is auto, true or false; it also decides HSTS.
 	CookieSecure string
 }

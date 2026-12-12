@@ -49,7 +49,6 @@ func TestMain(m *testing.M) {
 const pw = "a-long-enough-password"
 
 type stackOpts struct {
-	mode           string
 	rateLimits     bool
 	loginPerMinute int
 	trusted        []netip.Prefix
@@ -84,9 +83,6 @@ func newStack(t *testing.T, o stackOpts) *stack {
 	ctx := context.Background()
 	if o.dbPath == "" {
 		o.dbPath = filepath.Join(t.TempDir(), "app.db")
-	}
-	if o.mode == "" {
-		o.mode = config.RegistrationFirstUser
 	}
 	if o.loginPerMinute == 0 {
 		o.loginPerMinute = 100
@@ -171,7 +167,7 @@ func newStack(t *testing.T, o stackOpts) *stack {
 	}
 	s.avatars = avatars.New(s.avatarCfg, st, log)
 	s.config = config.Config{
-		DatabasePath: o.dbPath, RegistrationMode: o.mode, CookieSecure: "auto", TrustedProxies: o.trusted,
+		DatabasePath: o.dbPath, CookieSecure: "auto", TrustedProxies: o.trusted,
 		Downloads: s.cfg, Avatars: s.avatarCfg,
 	}
 	h := New(Deps{
@@ -179,7 +175,7 @@ func newStack(t *testing.T, o stackOpts) *stack {
 		Users:    users.NewService(st),
 		Sessions: auth.NewSessions(st, time.Hour, 24*time.Hour, "auto", log),
 		Proxies:  auth.ProxyResolver{Trusted: o.trusted},
-		Auth:     AuthSettings{RegistrationMode: o.mode, CookieSecure: "auto"},
+		Auth:     AuthSettings{CookieSecure: "auto"},
 		Limits: Limits{
 			Login:    auth.NewLimiter(o.loginPerMinute, time.Minute, o.rateLimits),
 			Register: auth.NewLimiter(100, time.Minute, o.rateLimits),
@@ -300,7 +296,7 @@ func TestFirstUserSetup(t *testing.T) {
 	c := s.client()
 
 	r := c.must(200, "GET", "/auth/setup", nil)
-	if keys(r.body) != "needs_setup,registration_open" || r.body["needs_setup"] != true || r.body["registration_open"] != true {
+	if keys(r.body) != "needs_setup" || r.body["needs_setup"] != true {
 		t.Fatalf("setup before: %v", r.body)
 	}
 	c.must(401, "GET", "/auth/me", nil)
@@ -321,7 +317,7 @@ func TestFirstUserSetup(t *testing.T) {
 	s.expectAudit("register", audit.Login, adminID, audit.UserTarget(adminID))
 
 	r = s.client().must(200, "GET", "/auth/setup", nil)
-	if r.body["needs_setup"] != false || r.body["registration_open"] != false {
+	if keys(r.body) != "needs_setup" || r.body["needs_setup"] != false {
 		t.Fatalf("setup after: %v", r.body)
 	}
 	r = s.client().do("POST", "/auth/register", map[string]any{"username": "second", "password": pw})
@@ -330,18 +326,6 @@ func TestFirstUserSetup(t *testing.T) {
 	}
 	if n := s.auditCount(audit.Register); n != 1 {
 		t.Fatalf("refused registration audited: %d register rows", n)
-	}
-}
-
-func TestRegistrationDisabledClosesSetupWindow(t *testing.T) {
-	s := newStack(t, stackOpts{mode: config.RegistrationDisabled})
-	c := s.client()
-	r := c.must(200, "GET", "/auth/setup", nil)
-	if r.body["needs_setup"] != true || r.body["registration_open"] != false {
-		t.Fatalf("setup: %v", r.body)
-	}
-	if r := c.do("POST", "/auth/register", map[string]any{"username": "admin", "password": pw}); r.status != 403 {
-		t.Fatalf("register with disabled mode: %d", r.status)
 	}
 }
 
@@ -381,15 +365,24 @@ func TestRegisterValidation(t *testing.T) {
 	}
 }
 
-func TestOpenRegistration(t *testing.T) {
-	s := newStack(t, stackOpts{mode: config.RegistrationOpen})
+// After the first account, registration stays closed: only admins add
+// users. There is no setting that opens it.
+func TestRegistrationClosedAfterSetup(t *testing.T) {
+	s := newStack(t, stackOpts{})
 	setupAdmin(t, s)
 
-	// There is no email field any more; the strict decoder refuses it.
 	c := s.client()
+	// There is no email field any more; the strict decoder refuses it.
 	r := c.do("POST", "/auth/register", map[string]any{"username": "bob", "password": pw, "email": "bob@example.com"})
 	if r.status != 400 || r.code() != "invalid_request" {
 		t.Fatalf("register with email: %d %s", r.status, r.raw)
+	}
+	r = c.do("POST", "/auth/register", map[string]any{"username": "bob", "password": pw})
+	if r.status != 403 || r.code() != "registration_closed" {
+		t.Fatalf("register after setup: %d %s", r.status, r.raw)
+	}
+	if r.header.Get("Set-Cookie") != "" {
+		t.Fatalf("refused registration set a cookie: %q", r.header.Get("Set-Cookie"))
 	}
 	if n := s.auditCount(audit.Register); n != 1 {
 		t.Fatalf("refused registration audited: %d register rows", n)
@@ -397,20 +390,7 @@ func TestOpenRegistration(t *testing.T) {
 	if _, err := store.GetUserByUsername(context.Background(), s.st.R, "bob"); err != store.ErrNotFound {
 		t.Fatalf("refused registration created bob: %v", err)
 	}
-
-	// Every account is signed in at once: nothing to verify first.
-	r = c.must(201, "POST", "/auth/register", map[string]any{"username": "bob", "password": pw})
-	if keys(r.body) != "user" || keys(r.body["user"].(map[string]any)) != "created_at,id,profile_image,role,updated_at,username" {
-		t.Fatalf("register bob: %v", r.body)
-	}
-	bobID := int64(r.body["user"].(map[string]any)["id"].(float64))
-	if d := s.expectAudit("register", audit.Register, bobID, audit.UserTarget(bobID)).Details; d["role"] != "user" || d["first_user"] != false {
-		t.Fatalf("register audit details: %v", d)
-	}
-	s.expectAudit("register", audit.Login, bobID, audit.UserTarget(bobID))
-	if me := c.must(200, "GET", "/auth/me", nil); me.body["username"] != "bob" || me.body["role"] != "user" {
-		t.Fatalf("bob's session: %v", me.body)
-	}
+	c.must(401, "GET", "/auth/me", nil)
 }
 
 // The email routes are gone: they get the API's JSON 404, not the SPA.
@@ -597,9 +577,9 @@ func TestChangePasswordRotatesSession(t *testing.T) {
 }
 
 func TestUpdateMe(t *testing.T) {
-	s := newStack(t, stackOpts{mode: config.RegistrationOpen})
+	s := newStack(t, stackOpts{})
 	a := setupAdmin(t, s)
-	s.client().must(201, "POST", "/auth/register", map[string]any{"username": "bob", "password": pw})
+	s.addUser(a, "bob", "user")
 
 	a.must(422, "PATCH", "/auth/me", map[string]any{"current_password": pw})
 	if r := a.do("PATCH", "/auth/me", map[string]any{"current_password": pw, "email": "boss@example.com"}); r.status != 400 || r.code() != "invalid_request" {

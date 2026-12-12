@@ -7,8 +7,8 @@ import { api } from '@/utils/api'
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
   const initialized = ref(false)
-  // GET /auth/setup: { needs_setup, registration_open }
-  const setup = ref({ needs_setup: false, registration_open: false })
+  // GET /auth/setup: { needs_setup }
+  const setup = ref({ needs_setup: false })
 
   const isAuthenticated = computed(() => !!user.value)
   const isAdmin = computed(() => user.value?.role === 'admin')
@@ -73,7 +73,7 @@ export const useAuthStore = defineStore('auth', () => {
     return res.user
   }
 
-  // A successful registration always signs the new user in.
+  // First-run setup: creates the admin account and signs it in.
   async function register({ username, password }) {
     const res = await api.register({ username, password })
     user.value = res.user

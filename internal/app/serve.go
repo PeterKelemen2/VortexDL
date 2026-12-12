@@ -139,8 +139,7 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			Proxies:  auth.ProxyResolver{Trusted: cfg.TrustedProxies},
 			Limits:   limits,
 			Auth: httpapi.AuthSettings{
-				RegistrationMode: cfg.RegistrationMode,
-				CookieSecure:     cfg.CookieSecure,
+				CookieSecure: cfg.CookieSecure,
 			},
 			Jobs:    jobSvc,
 			Hub:     hub,
