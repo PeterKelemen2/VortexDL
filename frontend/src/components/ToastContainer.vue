@@ -37,10 +37,12 @@ const iconClasses = {
       <div
         v-for="toast in toasts"
         :key="toast.id"
-        class="bar-night pointer-events-auto w-full max-w-sm rounded-md bg-[#050506] p-[3px] shadow-[0_12px_32px_rgb(0_0_0/0.35)]"
+        class="bar-night pointer-events-auto w-full max-w-sm rounded-[calc(var(--radius-small)+4px)] bg-[#050506] p-[3px] shadow-[0_12px_32px_rgb(0_0_0/0.35)]"
         :role="toast.type === 'error' ? 'alert' : 'status'"
       >
-        <div class="pane-bar flex items-start gap-3 py-3 pr-2 pl-3.5">
+        <div
+          class="pane-bar flex items-start gap-3 rounded-[calc(var(--radius-small)+1px)] py-3 pr-2 pl-3.5"
+        >
           <component
             :is="icons[toast.type]"
             class="mt-0.5 h-5 w-5 shrink-0"

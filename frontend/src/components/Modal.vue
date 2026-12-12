@@ -123,7 +123,7 @@ onBeforeUnmount(() => {
         <div
           v-if="isVisible"
           ref="dialog"
-          class="window relative max-h-[92dvh] w-full max-w-2xl grid-rows-[auto_minmax(0,1fr)] rounded-b-none shadow-[0_24px_60px_rgb(0_0_0/0.45)] sm:rounded-md"
+          class="window relative max-h-[92dvh] w-full max-w-2xl grid-rows-[auto_minmax(0,1fr)] max-sm:rounded-b-none shadow-[0_24px_60px_rgb(0_0_0/0.45)]"
           role="dialog"
           aria-modal="true"
           :aria-labelledby="title ? titleId : undefined"

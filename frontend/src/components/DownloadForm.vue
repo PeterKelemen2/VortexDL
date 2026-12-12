@@ -271,7 +271,7 @@ async function submit() {
         <button
           v-if="canPaste"
           type="button"
-          class="btn btn-sm absolute top-1/2 right-1.5 min-h-9! -translate-y-1/2 bg-form-chip text-form-ink hover:bg-form-chip-hover"
+          class="btn btn-sm absolute top-1/2 right-1.5 min-h-9! -translate-y-1/2 rounded-lg! bg-form-chip text-form-ink hover:bg-form-chip-hover"
           @click="pasteLink"
         >
           <ClipboardPaste class="h-4 w-4" aria-hidden="true" />
@@ -327,7 +327,7 @@ async function submit() {
             <option v-for="o in CONTAINERS" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
         </template>
-        <p id="download-format-hint" class="mt-1 text-[0.8125rem] text-form-muted">
+        <p id="download-format-hint" class="mt-1 text-[0.8125rem] text-pretty text-form-muted">
           {{ formatHint }}
         </p>
       </div>

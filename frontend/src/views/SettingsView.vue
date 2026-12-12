@@ -87,7 +87,7 @@ function selectMenuItem(item) {
       <!-- Section list: a column on desktop, a wrapping strip on phones -->
       <nav
         aria-label="Settings"
-        class="window sticky top-14 z-10 rounded-none sm:rounded-md lg:top-[calc(3.5rem+1.5rem)]"
+        class="window sticky top-14 z-10 max-sm:rounded-none lg:top-[calc(3.5rem+1.5rem)]"
       >
         <div class="pane-bar flex flex-wrap px-1 lg:flex-col lg:flex-nowrap lg:px-2 lg:py-3">
           <h2 class="hidden px-3 pb-2 text-[0.9375rem] font-extrabold text-bar-ink lg:block">
@@ -108,7 +108,7 @@ function selectMenuItem(item) {
         </div>
       </nav>
 
-      <div class="window min-w-0 content-start rounded-none max-sm:pt-0 sm:rounded-md">
+      <div class="window min-w-0 content-start max-sm:rounded-none max-sm:pt-0">
         <header class="pane px-5 py-5 sm:px-6">
           <h1 class="text-2xl font-extrabold tracking-[-0.02em] text-ink">
             {{ selectedItem.label }}

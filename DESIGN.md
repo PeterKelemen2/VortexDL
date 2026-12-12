@@ -100,14 +100,15 @@ typography:
     fontWeight: 700
     fontFeature: "\"tnum\""
 rounded:
-  pane: "3px"
-  window: "6px"
-  segment: "6px"
-  control: "8px"
+  pane: "16px"
+  window: "20px"
+  segment: "9px"
+  control: "12px"
+  small: "10px"
   full: "9999px"
 spacing:
-  lead: "3px"
-  segment-lead: "2px"
+  lead: "4px"
+  segment-lead: "3px"
   tight: "8px"
   pane-sm: "16px"
   pane-md: "20px"
@@ -205,7 +206,7 @@ The system is dense and calm. It is a tool for getting files, not a media app, s
 The light theme is daylight through clear glass, with the lead still dark. The dark theme is the window at night, with panes lit from inside. Both themes ship, and the user switches between them from the account menu.
 
 **Key Characteristics:**
-- 3px lead gaps between 3px-radius panes, inside a 6px-radius lead window.
+- 4px lead gaps between 16px-radius panes, inside a 20px-radius lead window: soft, rounded glass.
 - Three app glasses: cobalt (start here), amber (do this, it is happening), ruby (it went wrong). Each job adds its own thumbnail glass.
 - A soft wash of the job's colours behind the text, with each colour's lightness solved so every text colour reads on it directly.
 - Figtree throughout, heavy weights (700 and 800) for headings and actions, tabular figures for every number.
@@ -271,7 +272,7 @@ The app is a fixed 56px charcoal header over the wall, with content in a centred
 
 On the Download page at 1024px and above the layout is two columns: the cobalt form window (27rem) on the left, sticky under the header, and the jobs window on the right. Settings uses a 13rem section column on the left (a wrapping strip of tabs on phones) and the section window on the right.
 
-Inside a window, panes stack in a single column with 3px of lead between them. Pane padding is 16px on phones and 20 to 24px on larger screens. Controls are 44px tall (40px for small buttons on fine pointers, always 44px on touch). Gaps between controls are 8px; between groups, 12 to 16px.
+Inside a window, panes stack in a single column with 4px of lead between them. Pane padding is 16px on phones and 20 to 24px on larger screens. Controls are 44px tall (40px for small buttons on fine pointers, always 44px on touch). Gaps between controls are 8px; between groups, 12 to 16px.
 
 ## Elevation & Depth
 
@@ -286,7 +287,7 @@ Depth is made of lead and light, not of floating cards. A pane is flat glass wit
 - **Lift** (`box-shadow: 0 24px 60px rgb(0 0 0 / 0.25)` for the auth frame, `0.45` for dialogs): Large floating windows.
 
 ### Named Rules
-**The Lead Not Shadow Rule.** Panes in a window are separated by 3px of lead, never by margins and drop shadows. An outer shadow is only for a window that floats above the page.
+**The Lead Not Shadow Rule.** Panes in a window are separated by 4px of lead, never by margins and drop shadows. An outer shadow is only for a window that floats above the page.
 
 **The Unlit Glass Rule.** Full colour means there are files to collect. A running job's wash is lit up to its progress: beyond it the pane fades (over 3rem) back to the dim colour at 70%, and the edge moves with the percent (0.8s, expo out). A finished job with files waiting (or saved to a server folder) keeps its full wash. Queued, canceled and expired jobs keep a fifth of their chroma, so the list quiets as things expire. A failed pane is washed in pale ruby (dark: deep ruby) instead of its palette.
 
@@ -294,13 +295,13 @@ Depth is made of lead and light, not of floating cards. A pane is flat glass wit
 
 ## Shapes
 
-Two radii carry the window: 6px for the lead window and 3px for the panes inside it, so the lead gap reads as a constant line around each pane. Controls (buttons, fields, the segmented control's frame) use 8px; segments inside it use 6px. Avatars, status dots and the progress bar are fully round. The brand mark is four rounded squares of glass in a lead frame. There are no other silhouettes and no decorative borders: lines are lead gaps, inset hairlines or translucent dividers.
+The shapes are rounded and nested: 20px for the lead window and 16px for the panes inside it (the window's radius less its 4px padding), so the lead gap reads as an even line around each pane. Controls (buttons, fields, the segmented control's tray) use 12px; small buttons and tabs 10px; segments inside the tray 9px; chips inside a field 8px; notes and small badges 6 to 10px. On phones the windows run edge to edge with square outer corners, while the panes inside stay rounded. The radii live in `@theme` (`--radius-window`, `--radius-pane`, `--radius-control`, `--radius-small`), and Tailwind's `rounded`, `-md`, `-lg` and `-xl` are mapped onto the same scale. Avatars, status dots and the progress bar are fully round. The brand mark is four rounded squares of glass in a lead frame. There are no other silhouettes and no decorative borders: lines are lead gaps, inset hairlines or translucent dividers.
 
 ## Components
 
 ### Buttons
 Heavy-weight, compact, and pressed in by 1px on click.
-- **Shape:** gently rounded (8px), 44px tall, 16px side padding; small 40px (44px on touch) with 12px padding; icon-only 40 or 44px square.
+- **Shape:** rounded (12px), 44px tall, 16px side padding; small 40px (44px on touch), 10px radius, 14px padding; icon-only 40 or 44px square.
 - **Primary:** amber glass with charcoal text and the amber top highlight. Hover lightens to `amber-hover`.
 - **Secondary:** transparent with a 1px inset `line-strong` ring and ink text. Hover fills with sunken pane.
 - **Ghost:** transparent, muted text. Hover fills with sunken pane and turns ink.
@@ -310,21 +311,21 @@ Heavy-weight, compact, and pressed in by 1px on click.
 - **Focus:** the global 2px outline in `--focus` at 2px offset: `amber-text` on light surfaces, amber at night. Disabled is 55% opacity.
 
 ### Segmented Control
-A tray with a 2px gap and 2px padding, 8px radius, and amber on the chosen segment; segments are 40px tall, 6px radius, 0.8125rem bold. On the form pane the tray is a faint cobalt tint with white segments by day, and a dark tray with faintly lit segments at night (`seg-*` tokens). On an ordinary pane (`seg-quiet`) the tray is the lead colour and the segments are pane colour. The focus ring is the `--focus` outline.
+A tray with a 3px gap and 3px padding, 12px radius, and amber on the chosen segment; segments are 40px tall, 9px radius, 0.8125rem bold. On the form pane the tray is a faint cobalt tint with white segments by day, and a dark tray with faintly lit segments at night (`seg-*` tokens). On an ordinary pane (`seg-quiet`) the tray is the lead colour and the segments are pane colour. The focus ring is the `--focus` outline.
 
 ### Tabs and Navigation
 - **Header:** fixed charcoal bar, 56px, with the four-pane mark, the wordmark, nav tabs and a round avatar button that opens the account menu (a small window).
 - **Tabs:** 44px tall, 0.875rem semibold, muted (or `bar-muted` on bars). Hover and current turn ink (or `bar-ink`). The current tab gets a 2px amber underline inset 12px from each side. The same tab serves page nav, job filters (pressed state) and the settings section list, where the desktop column shows the current item as a 10% white fill instead of the underline.
 
 ### Inputs / Fields
-- **Style:** white field (`field-night` at night), 1px `field-line` border, 8px radius, 44px tall, 0.9375rem text, faint placeholders.
+- **Style:** white field (`field-night` at night), 1px `field-line` border, 12px radius, 44px tall, 0.9375rem text, faint placeholders.
 - **Focus:** the border and a 1px ring turn the focus colour (`--focus`).
 - **On the form pane:** the same fields as everywhere else.
 - **Disabled:** 60% opacity. Checkboxes and radios use amber as the accent colour.
 
 ### Window, Pane and Bar
-- **Window:** a grid of panes on a lead ground, 3px gap and padding, 6px radius.
-- **Pane:** ordinary glass, 3px radius, highlight shadow.
+- **Window:** a grid of panes on a lead ground, 4px gap and padding, 20px radius (square on phones).
+- **Pane:** ordinary glass, 16px radius, highlight shadow.
 - **Bar:** a charcoal pane holding a heading, a live indicator or tabs.
 - **Form pane:** the soft cobalt tint (navy at night); cobalt heading by day, `form-muted` for hints and leads.
 
@@ -337,7 +338,7 @@ Toasts are small charcoal bars in a near-black frame in both themes, top right o
 ## Do's and Don'ts
 
 ### Do:
-- **Do** build every new surface as a window: panes in a grid with 3px lead between them, a charcoal bar for its heading.
+- **Do** build every new surface as a window: panes in a grid with 4px lead between them, a bar for its heading, radii from the rounded scale.
 - **Do** use one amber button per surface, with charcoal text.
 - **Do** give every changing number tabular figures.
 - **Do** add any new text colour used on a job pane to the wash solver's list in both themes, and run `npm test`.

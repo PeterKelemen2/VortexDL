@@ -69,7 +69,7 @@ function openSettings() {
     v-if="setupInProgress || setupFailed || store.bannerVisible"
     class="mx-auto max-w-6xl sm:px-4 sm:pt-6"
   >
-    <div class="window rounded-none sm:rounded-md">
+    <div class="window max-sm:rounded-none">
       <!-- First-run setup -->
       <div
         v-if="setupInProgress"
