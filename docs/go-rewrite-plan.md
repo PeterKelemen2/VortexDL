@@ -744,7 +744,11 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
     - Dialogs have no `role="dialog"` / `aria-modal`.
     - The yt-dlp "Next check" time is midnight UTC, not local midnight.
     - The yt-dlp version list shows every release (about 60) without paging.
-    - Not checked in the browser: clicking the download buttons and auto-download (their URLs were checked), retry, username change, and the admin's edit, role, sign-out and delete actions.
+    - The setup page's tab title is "Register".
+    - The password checklist lists an uppercase letter, a number and a special character, but neither the page nor the server requires them (the policy is length plus the common-password list). It reads like a rule that isn't one.
+    - The admin's edit, role and password dialogs stay open after "Save changes", and the confirm hint then names the new username.
+    - Not checked in the browser: clicking the download buttons and auto-download (their URLs were checked).
+  - **Second browser check (2026-12-12),** after the email and registration changes, on a fresh install: the setup page creates the admin; after setup `/register` redirects to the login page, which has no sign-up link ("No account, or forgot your password? Ask an admin."). No email field anywhere (account, add user, edit user). Checked against the server: own username change; own password change (old password refused, other sessions signed out); add user with a generated password (shown once); rename (the user stays signed in); role change (sessions ended, the new role applies after the next login); set password (sessions ended, the new password works); sign out everywhere; delete (sessions and login refused); the last admin can't be demoted or deleted, with a clear message; retry of a failed job runs it again. The audit log recorded every action in order, and its filter has no email actions. No console errors on any settings tab.
 - **Upgrade test:** `TestUpgradeFromPythonVolume` (`internal/app`) lays out a Python-era volume:
   - `data/app.db` at alembic `0014_add_jobs_user_status_index` with bcrypt hashes;
   - `uploads/profile_images/2/me.jpg` with its row and a float crop;
