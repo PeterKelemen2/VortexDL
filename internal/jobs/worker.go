@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -608,8 +609,8 @@ func cleanMessage(msg, staging string) string {
 
 func blockedError(target string) *jobError {
 	host := target
-	if h, _, ok := strings.Cut(target, ":"); ok && !strings.HasPrefix(target, "[") {
-		host = h
+	if h, _, err := net.SplitHostPort(target); err == nil {
+		host = h // also unwraps [::1]:8080
 	}
 	return fail("private_address_blocked",
 		"The download tried to reach "+host+", which is a private or local network address. Downloads can only reach the internet.")
