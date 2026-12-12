@@ -22,6 +22,7 @@
 #   ffmpeg-test  runs docker/ffmpeg/test-matrix.sh on them; the final stage
 #                copies the binaries from here, so a failing matrix fails the
 #                build
+#   zlib         libz.so.1 from Debian 12, which yt-dlp_linux needs
 #   (final)      gcr.io/distroless/cc-debian12:nonroot
 
 ARG ALPINE_VERSION=3.24
@@ -119,6 +120,20 @@ RUN MIN_FFMPEG=/opt/ffmpeg/ffmpeg \
     && rm -rf /tmp/ffmpeg-matrix
 
 # ---------------------------------------------------------------------------
+# zlib: the standalone yt-dlp build (yt-dlp_linux) links against the system
+# libz.so.1, which distroless cc doesn't have. Without it yt-dlp exits 127
+# ("error while loading shared libraries: libz.so.1") and the first-run
+# install fails its smoke test. Taken from the Debian release that the
+# runtime image is built from (debian12 = bookworm), so it matches its glibc.
+# ---------------------------------------------------------------------------
+FROM debian:12-slim AS zlib
+RUN set -eu; \
+    lib=$(ls /usr/lib/*-linux-gnu/libz.so.1); \
+    mkdir -p "/out$(dirname "$lib")" /out/usr/share/licenses/zlib; \
+    cp -L "$lib" "/out$lib"; \
+    cp /usr/share/doc/zlib1g/copyright /out/usr/share/licenses/zlib/copyright
+
+# ---------------------------------------------------------------------------
 # Runtime. distroless cc: glibc (for the standalone yt-dlp build), CA
 # certificates, tzdata. No shell and no package manager.
 # ---------------------------------------------------------------------------
@@ -130,6 +145,7 @@ LABEL org.opencontainers.image.title="VortexDL" \
       org.opencontainers.image.source="https://github.com/PeterKelemen2/VortexDL" \
       org.opencontainers.image.version="${VERSION}"
 
+COPY --from=zlib /out/ /
 COPY --from=build /out/vortexdl /usr/local/bin/vortexdl
 # The ffmpeg binaries come from the test stage, so the image only builds
 # when the feature test matrix has passed on exactly these files.
