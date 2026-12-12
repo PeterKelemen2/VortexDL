@@ -30,16 +30,21 @@ muxer mp4 ipod mov matroska webm mp3 adts ogg opus flac wav image2 webvtt srt as
 
 # Audio is decoded only to convert it (FFmpegExtractAudioPP).
 decoder aac mp3float mp3 opus vorbis flac pcm_s16le
-# Thumbnail conversion (webp -> png/jpg). No video decoders otherwise:
-# video is only ever stream-copied.
+# Thumbnail conversion (webp -> png/jpg).
 decoder webp mjpeg png
+# Video is only ever stream-copied, but the mp4 muxer needs the VP9 pixel
+# format to write the vpcC box, and only the decoder can find it (the
+# matroska demuxer and the vp9 parser leave it unset). Without it, VP9 into
+# mp4 writes an empty vpcC box and the file can't be opened.
+decoder vp9
 # Subtitle conversion into mp4 (-c:s mov_text). The srt demuxer produces
-# "subrip" packets; "subrip" is the decoder and encoder for them.
-decoder webvtt subrip ass mov_text
+# "subrip" packets; "subrip" is the decoder and encoder for them. configure
+# calls the mov_text codec "movtext".
+decoder webvtt subrip ass movtext
 
 encoder libmp3lame aac flac libopus pcm_s16le
 encoder mjpeg png
-encoder mov_text webvtt subrip ass
+encoder movtext webvtt subrip ass
 
 # Parsers fill in stream parameters when there is no decoder (stream copy).
 parser aac ac3 h264 hevc vp8 vp9 av1 opus vorbis mpegaudio flac mjpeg png webp

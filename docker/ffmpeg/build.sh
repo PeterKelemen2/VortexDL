@@ -34,9 +34,13 @@ out=/out
 jobs=$(nproc)
 
 # fetch URL SHA256 FILE: download over HTTPS and check the SHA-256.
+# A mirror connection can crawl at a few KB/s for minutes. curl aborts one
+# that stays under 50 KB/s for 30 s; that is a timeout, which --retry
+# retries on a new connection.
 fetch() {
     printf 'Downloading %s\n' "$1"
-    curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$3" "$1"
+    curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 51200 --speed-time 30 \
+        --proto '=https' --proto-redir '=https' -o "$3" "$1"
     actual=$(sha256sum "$3" | cut -d' ' -f1)
     if [ "$actual" != "$2" ]; then
         printf '\nSHA-256 mismatch for %s\n  expected %s\n  actual   %s\n' "$1" "$2" "$actual" >&2
@@ -99,6 +103,21 @@ set -- \
     --enable-ffmpeg --enable-ffprobe --disable-ffplay \
     --enable-libmp3lame --enable-libopus
 
+# configure ignores a component name it doesn't know, without an error, so
+# check every name against configure's own lists before the long build.
+unknown=0
+while read -r kind names; do
+    case $kind in '' | '#'*) continue ;; esac
+    known=$(./configure "--list-${kind}s" | tr -s ' \t' '\n')
+    for name in $names; do
+        if ! printf '%s\n' "$known" | grep -qx "$name"; then
+            echo "components: configure has no $kind named '$name' (see ./configure --list-${kind}s)" >&2
+            unknown=1
+        fi
+    done
+done <"$components"
+[ "$unknown" = 0 ] || exit 1
+
 while read -r kind names; do
     case $kind in '' | '#'*) continue ;; esac
     # shellcheck disable=SC2086 # split the names on purpose
@@ -117,8 +136,8 @@ if ! PKG_CONFIG_PATH="$deps/lib/pkgconfig" ./configure "$@" >configure.out 2>&1;
     exit 1
 fi
 cat configure.out
-# A misspelt component name only shows up as a configure warning. The test
-# matrix checks every listed component, so this is a hint, not a gate.
+# The names were checked above, and the test matrix checks that every
+# listed component is in the binary, so warnings are a hint, not a gate.
 if grep -i 'warning' configure.out; then
     echo '^^^ configure warnings: check them if the feature test matrix fails' >&2
 fi

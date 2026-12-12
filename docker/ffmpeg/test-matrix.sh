@@ -324,10 +324,16 @@ while read -r kind names; do
     case $kind in '' | '#'* | protocol | parser) continue ;; esac
     for name in $names; do
         query=$name
-        # configure's image_png_pipe demuxer is called png_pipe at run time.
-        case $kind:$name in demuxer:image_*_pipe) query=${name#image_} ;; esac
+        # Some configure names differ from the run-time names: the
+        # image_png_pipe demuxer is called png_pipe, the movtext codec mov_text.
+        case $kind:$name in
+        demuxer:image_*_pipe) query=${name#image_} ;;
+        decoder:movtext | encoder:movtext) query=mov_text ;;
+        esac
         help=$("$MIN_FFMPEG" -hide_banner -h "$kind=$query" 2>&1 || true)
-        if [ -z "$help" ] || printf '%s\n' "$help" | grep -qiE "^unknown|not recognized"; then
+        # A codec that ffmpeg knows but that wasn't built prints "Codec 'x' is
+        # known to FFmpeg, but no encoders for it are available".
+        if [ -z "$help" ] || printf '%s\n' "$help" | grep -qiE "^unknown|not recognized|but no (en|de)coders"; then
             fail "$kind $name is missing"
         fi
     done
