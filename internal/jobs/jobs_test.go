@@ -220,6 +220,9 @@ func TestPlaylistAndArchive(t *testing.T) {
 	if v.Status != "finished" || len(v.Files) != 3 || *v.Title != "Fake List" || v.DurationSeconds != nil {
 		t.Fatalf("playlist: %+v %+v", v, v.Files)
 	}
+	if v.Warnings == nil || len(v.Warnings) != 0 {
+		t.Fatalf("warnings must be an empty list: %#v", v.Warnings)
+	}
 	for i, f := range v.Files {
 		if f.Index != i || f.Name != "00"+strconv.Itoa(i+1)+" - Track "+strconv.Itoa(i+1)+".mp3" || *f.MediaType != "audio/mpeg" {
 			t.Fatalf("file %d: %+v", i, f)
@@ -244,6 +247,83 @@ func TestPlaylistAndArchive(t *testing.T) {
 	b, _ := io.ReadAll(rc)
 	if string(b) != "track 3" {
 		t.Fatalf("zip content %q", b)
+	}
+}
+
+func TestPlaylistKeepsFinishedEntries(t *testing.T) {
+	e := newEnv(t, nil)
+	e.start()
+	v := e.wait(e.create("https://media.example/playlist-skip", ytdlp.Options{AllowPlaylist: true, Quality: "audio_only"}).ID, terminal)
+	if v.Status != "finished" || v.Error != nil || *v.Title != "Fake List" {
+		t.Fatalf("job: %s %+v %v", v.Status, v.Error, v.Title)
+	}
+	if len(v.Files) != 2 || v.Files[0].Name != "001 - Track 1.mp3" || v.Files[1].Name != "003 - Track 3.mp3" ||
+		v.Files[0].Index != 0 || v.Files[1].Index != 1 {
+		t.Fatalf("files: %+v", v.Files)
+	}
+	if len(v.Warnings) != 1 || v.Warnings[0].Code != WarnEntrySkipped || !strings.Contains(v.Warnings[0].Message, "t2: Private video") {
+		t.Fatalf("warnings: %+v", v.Warnings)
+	}
+	if strings.Contains(v.Warnings[0].Message, e.cfg.DeviceDir) {
+		t.Fatalf("warning leaks a server path: %q", v.Warnings[0].Message)
+	}
+	// The failed entry's leftovers are gone; only the finished entries
+	// take up space in the device area.
+	entries, err := os.ReadDir(e.svc.deviceJobDir(e.userID, v.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, d := range entries {
+		names = append(names, d.Name())
+	}
+	if strings.Join(names, "|") != "001 - Track 1.mp3|003 - Track 3.mp3" {
+		t.Fatalf("device folder: %q", names)
+	}
+	// The warnings are stored, not only sent once.
+	got, err := e.svc.Get(context.Background(), e.userID, v.ID)
+	if err != nil || len(got.Warnings) != 1 {
+		t.Fatalf("Get: %+v %v", got.Warnings, err)
+	}
+}
+
+func TestPlaylistWithNoFinishedEntryFails(t *testing.T) {
+	e := newEnv(t, nil)
+	e.start()
+	v := e.wait(e.create("https://media.example/playlist-allfail", ytdlp.Options{AllowPlaylist: true}).ID, terminal)
+	if v.Status != "failed" || v.Error == nil || v.Error.Code != "download_failed" || !strings.Contains(v.Error.Message, "Video unavailable") {
+		t.Fatalf("job: %s %+v", v.Status, v.Error)
+	}
+	if len(v.Files) != 0 || len(v.Warnings) != 0 {
+		t.Fatalf("files %+v warnings %+v", v.Files, v.Warnings)
+	}
+}
+
+func TestPlaylistEntryTooLarge(t *testing.T) {
+	e := newEnv(t, nil)
+	e.start()
+	v := e.wait(e.create("https://media.example/playlist-toolarge", ytdlp.Options{AllowPlaylist: true}).ID, terminal)
+	if v.Status != "finished" || len(v.Files) != 1 {
+		t.Fatalf("job: %s %+v", v.Status, v.Files)
+	}
+	if len(v.Warnings) != 1 || v.Warnings[0].Code != WarnFileTooLarge || !strings.Contains(v.Warnings[0].Message, "1.0 GiB limit") {
+		t.Fatalf("warnings: %+v", v.Warnings)
+	}
+}
+
+func TestSkippedWarningsAreCapped(t *testing.T) {
+	res := ytdlp.Result{ExitCode: 1, ErrorCount: ytdlp.MaxErrors + 5}
+	for i := range ytdlp.MaxErrors {
+		res.Errors = append(res.Errors, "entry "+strconv.Itoa(i))
+	}
+	w := skippedWarnings(res, "/staging")
+	if len(w) != ytdlp.MaxErrors+1 || w[len(w)-1].Message != "5 more entries couldn't be downloaded." {
+		t.Fatalf("warnings: %d, last %+v", len(w), w[len(w)-1])
+	}
+	// An exit without an ERROR line still says that entries may be missing.
+	w = skippedWarnings(ytdlp.Result{ExitCode: 137}, "/staging")
+	if len(w) != 1 || !strings.Contains(w[0].Message, "exit code 137") {
+		t.Fatalf("warnings: %+v", w)
 	}
 }
 

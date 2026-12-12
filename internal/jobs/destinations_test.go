@@ -139,6 +139,27 @@ func TestPlaylistToDestination(t *testing.T) {
 	}
 }
 
+func TestPlaylistToDestinationKeepsFinishedEntries(t *testing.T) {
+	e := newEnv(t, nil)
+	e.setRole(e.userID, "admin")
+	e.start()
+	v := e.wait(e.createIn("https://media.example/playlist-skip", "Videos", "Music", ytdlp.Options{AllowPlaylist: true, Quality: "audio_only"}).ID, terminal)
+	if v.Status != "finished" || len(v.Files) != 2 || len(v.Warnings) != 1 {
+		t.Fatalf("job: %s %+v %+v %+v", v.Status, v.Error, v.Files, v.Warnings)
+	}
+	got := strings.Join(e.libraryFiles(), "|")
+	if got != "Music/Fake List/001 - Track 1.mp3|Music/Fake List/003 - Track 3.mp3" {
+		t.Fatalf("library: %q", got)
+	}
+	if msg := v.Warnings[0].Message; strings.Contains(msg, e.cfg.Destinations[0].Path) {
+		t.Fatalf("warning leaks a server path: %q", msg)
+	}
+	e.waitIdle(v.ID)
+	if n := len(e.stagingEntries()); n != 0 {
+		t.Fatalf("%d staging entries left", n)
+	}
+}
+
 func TestUserDemotedWhileQueued(t *testing.T) {
 	e := newEnv(t, nil)
 	e.setRole(e.userID, "admin")

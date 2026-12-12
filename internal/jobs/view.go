@@ -28,6 +28,7 @@ type View struct {
 	Files           []FileView    `json:"files"`
 	FilesExpireAt   *time.Time    `json:"files_expire_at"`
 	Error           *ErrorView    `json:"error"`
+	Warnings        []WarningView `json:"warnings"`
 	YtdlpVersion    *string       `json:"ytdlp_version"`
 	CreatedAt       time.Time     `json:"created_at"`
 	StartedAt       *time.Time    `json:"started_at"`
@@ -60,6 +61,22 @@ type ErrorView struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }
+
+// WarningView is the JobWarning schema: something that went wrong in a job
+// that still finished, such as a playlist entry that was skipped.
+type WarningView struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Warning codes (JobWarning.code in the API).
+const (
+	// WarnEntrySkipped: a playlist entry couldn't be downloaded (private,
+	// deleted, blocked in the region, ...). One per entry, up to a limit.
+	WarnEntrySkipped = "entry_skipped"
+	// WarnFileTooLarge: at least one playlist entry was over the size limit.
+	WarnFileTooLarge = "file_too_large"
+)
 
 // Stages (JobStage in the API).
 const (
@@ -100,6 +117,8 @@ type result struct {
 	Duration      *float64 `json:"duration,omitempty"`
 	WebpageURL    string   `json:"webpage_url,omitempty"`
 	PlaylistTitle string   `json:"playlist_title,omitempty"`
+	// Warnings of a finished job (the Python backend had none).
+	Warnings []WarningView `json:"warnings,omitempty"`
 }
 
 // live is the in-memory state of a running job.
@@ -144,6 +163,7 @@ func view(j store.Job, files []store.JobFile, lv *live, now time.Time) View {
 		Destination:  j.Destination,
 		Subfolder:    strPtr(j.Subfolder.String),
 		Files:        []FileView{},
+		Warnings:     []WarningView{},
 		YtdlpVersion: strPtr(j.YtdlpVersion.String),
 		CreatedAt:    j.CreatedAt.UTC(),
 		StartedAt:    optTime(j.StartedAt),
@@ -164,6 +184,9 @@ func view(j store.Job, files []store.JobFile, lv *live, now time.Time) View {
 		v.Uploader = strPtr(r.Uploader)
 		v.DurationSeconds = r.Duration
 		v.SourceURL = strPtr(r.WebpageURL)
+		if j.Status == store.JobFinished && len(r.Warnings) > 0 {
+			v.Warnings = r.Warnings
+		}
 	}
 
 	switch j.Status {

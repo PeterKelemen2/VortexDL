@@ -1774,9 +1774,23 @@ components:
             - postprocessing_failed
             - invalid_job
         message: { type: string }
+    JobWarning:
+      type: object
+      required: [code, message]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          examples:
+            - entry_skipped
+            - file_too_large
+          description: |
+            - `entry_skipped`: a playlist entry couldn't be downloaded. The message is yt-dlp's reason.
+            - `file_too_large`: at least one playlist entry was over `DOWNLOAD_MAX_FILE_SIZE` and was skipped.
+        message: { type: string }
     Job:
       type: object
-      required: [id, status, stage, url, options, destination, subfolder, progress, title, uploader, duration_seconds, source_url, files, files_expire_at, error, ytdlp_version, created_at, started_at, finished_at]
+      required: [id, status, stage, url, options, destination, subfolder, progress, title, uploader, duration_seconds, source_url, files, files_expire_at, error, warnings, ytdlp_version, created_at, started_at, finished_at]
       additionalProperties: false
       properties:
         id: { type: integer }
@@ -1805,6 +1819,14 @@ components:
           oneOf:
             - $ref: "#/components/schemas/JobError"
             - type: "null"
+        warnings:
+          type: array
+          items: { $ref: "#/components/schemas/JobWarning" }
+          description: |
+            Problems in a job that still finished. Empty for every other job.
+            A playlist finishes with the entries that downloaded when others
+            fail (private, deleted, blocked in the region): one `entry_skipped`
+            warning per failed entry, up to 20, then one that counts the rest.
         ytdlp_version:
           type: [string, "null"]
           description: yt-dlp version the job ran with.

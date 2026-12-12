@@ -166,6 +166,11 @@ type Result struct {
 	ExitCode int
 	// Error is the last "ERROR:" line yt-dlp printed, without the prefix.
 	Error string
+	// Errors are the first MaxErrors "ERROR:" lines, without the prefix,
+	// and ErrorCount is how many there were. In a playlist yt-dlp prints
+	// one for each entry it skips.
+	Errors     []string
+	ErrorCount int
 	// TooLarge is set when yt-dlp skipped a file over --max-filesize.
 	TooLarge bool
 	// UnknownOption is set when yt-dlp didn't accept an option (too old).
@@ -174,6 +179,10 @@ type Result struct {
 	// StderrTail is the end of stderr, for the server log.
 	StderrTail []string
 }
+
+// MaxErrors caps Result.Errors, so a huge playlist of unavailable entries
+// can't grow it without bound.
+const MaxErrors = 20
 
 // ErrStart wraps a failure to start the process.
 var ErrStart = errors.New("yt-dlp could not be started")
@@ -233,6 +242,10 @@ func Run(ctx context.Context, c RunConfig, onProgress func(Progress)) (Result, e
 			defer mu.Unlock()
 			if msg, ok := strings.CutPrefix(line, "ERROR: "); ok {
 				res.Error = msg
+				res.ErrorCount++
+				if len(res.Errors) < MaxErrors {
+					res.Errors = append(res.Errors, msg)
+				}
 			}
 			if strings.Contains(line, "no such option") {
 				res.UnknownOption = true

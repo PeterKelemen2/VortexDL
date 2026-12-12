@@ -39,6 +39,22 @@ const STAGE_LABELS = {
   done: 'Done',
 }
 
+// JobWarning: problems in a job that still finished, such as skipped playlist entries.
+// The server lists up to 20 skipped entries, then adds one warning that counts the rest.
+const MAX_LISTED_SKIPS = 20
+const warnings = computed(() => props.job.warnings || [])
+const warningSummary = computed(() => {
+  const list = warnings.value
+  if (list.every((w) => w.code === 'entry_skipped')) {
+    if (list.length > MAX_LISTED_SKIPS)
+      return `More than ${MAX_LISTED_SKIPS} playlist entries were skipped`
+    return list.length === 1
+      ? '1 playlist entry was skipped'
+      : `${list.length} playlist entries were skipped`
+  }
+  return list.length === 1 ? 'Finished with a warning' : `Finished with ${list.length} warnings`
+})
+
 const statusMeta = computed(() => {
   switch (props.job.status) {
     case 'queued':
@@ -272,6 +288,18 @@ function download() {
         >
           {{ job.error.message || job.error.code }}
         </p>
+
+        <details
+          v-if="job.status === 'finished' && warnings.length"
+          class="mt-2 text-xs text-amber-700 dark:text-amber-400"
+        >
+          <summary class="cursor-pointer select-none">{{ warningSummary }}</summary>
+          <ul class="mt-1 ml-4 list-disc space-y-0.5">
+            <li v-for="(w, i) in warnings" :key="i" class="wrap-break-word">
+              {{ w.message || w.code }}
+            </li>
+          </ul>
+        </details>
 
         <p
           v-if="canDownload && !isHost && job.files_expire_at"

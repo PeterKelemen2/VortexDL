@@ -4,6 +4,10 @@
 //
 //	/ok          one file, progress lines, metadata
 //	/playlist    three files with playlist metadata
+//	/playlist-skip      entries 1 and 3 finish; entry 2 fails (an ERROR line
+//	             that mentions the staging folder, leftover files), exit 1
+//	/playlist-allfail   two ERROR lines, no file, exit 1
+//	/playlist-toolarge  entry 1 finishes, entry 2 is over max-filesize
 //	/partial     one file plus a leftover .part file
 //	/toolarge    the max-filesize skip message, no file
 //	/fail        an ERROR line that mentions the staging folder, exit 1
@@ -64,6 +68,32 @@ case "$path" in
 		printf "track $i" > "$home/00$i - Track $i.mp3"
 		printf '{"id":"t%s","title":"Track %s","playlist_title":"Fake List","playlist_index":%s,"filepath":"x"}\n' "$i" "$i" "$i" >> "$info"
 	done
+	;;
+*/playlist-skip)
+	for i in 1 2 3; do
+		echo "VDLP-P downloading 50 100 NA NA NA $i 3"
+		if [ "$i" = 2 ]; then
+			printf 'half' > "$home/002 - Track 2.f251.webm.part"
+			printf 'video only' > "$home/002 - Track 2.f137.mp4"
+			echo "ERROR: [youtube] t2: Private video (while writing $home/002 - Track 2.f251.webm.part)" >&2
+			continue
+		fi
+		f="$home/00$i - Track $i.mp3"
+		printf "track $i" > "$f"
+		printf '{"id":"t%s","title":"Track %s","playlist_title":"Fake List","playlist_index":%s,"filepath":"%s"}\n' "$i" "$i" "$i" "$f" >> "$info"
+	done
+	exit 1
+	;;
+*/playlist-allfail)
+	echo "ERROR: [youtube] t1: Private video" >&2
+	echo "ERROR: [youtube] t2: Video unavailable" >&2
+	exit 1
+	;;
+*/playlist-toolarge)
+	f="$home/001 - Track 1.mp3"
+	printf 'track 1' > "$f"
+	printf '{"id":"t1","title":"Track 1","playlist_title":"Fake List","playlist_index":1,"filepath":"%s"}\n' "$f" >> "$info"
+	echo "[download] File is larger than max-filesize (2000 bytes > 1000 bytes). Aborting."
 	;;
 */partial)
 	printf 'clip' > "$home/Clip.webm"

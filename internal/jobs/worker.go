@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -371,31 +372,46 @@ func (s *Service) execute(ctx context.Context, a *activeJob) ([]store.JobFile, s
 	if err != nil {
 		return nil, "", err
 	}
-	resultJSON := buildResult(res.Infos, p.Options.AllowPlaylist)
-
 	blocked, target := grant.Blocked()
+	var found []store.JobFile
+	var warnings []WarningView
 	if res.ExitCode != 0 {
-		je := classify(res, blocked, target, staging)
-		je.result = resultJSON
 		if len(res.StderrTail) > 0 {
 			s.log.Info("yt-dlp failed", "job_id", j.ID, "exit_code", res.ExitCode, "stderr", strings.Join(res.StderrTail, "\n"))
 		}
-		return nil, "", je
-	}
-
-	found, err := scanFiles(staging)
-	if err != nil {
-		return nil, "", err
-	}
-	if len(found) == 0 {
-		switch {
-		case res.TooLarge:
-			return nil, "", fail("file_too_large", fmt.Sprintf("The file is larger than the %s limit.", humanBytes(s.cfg.MaxFileSize)))
-		case blocked > 0:
-			return nil, "", blockedError(target)
+		found, err = keepFinishedEntries(p.Options, res, blocked, staging)
+		if err != nil {
+			return nil, "", err
 		}
-		return nil, "", fail("download_failed", "yt-dlp finished without saving a file.")
+		if len(found) == 0 {
+			je := classify(res, blocked, target, staging)
+			je.result = buildResult(res.Infos, p.Options.AllowPlaylist, nil)
+			return nil, "", je
+		}
+		warnings = skippedWarnings(res, staging)
+		s.log.Info("playlist finished with skipped entries", "job_id", j.ID, "kept", len(found), "skipped", res.ErrorCount)
+	} else {
+		found, err = scanFiles(staging)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(found) == 0 {
+			switch {
+			case res.TooLarge:
+				return nil, "", fail("file_too_large", fmt.Sprintf("The file is larger than the %s limit.", humanBytes(s.cfg.MaxFileSize)))
+			case blocked > 0:
+				return nil, "", blockedError(target)
+			}
+			return nil, "", fail("download_failed", "yt-dlp finished without saving a file.")
+		}
 	}
+	// yt-dlp skips a file over --max-filesize without an error. In a
+	// playlist the other entries still finish, so say what is missing.
+	if res.TooLarge && p.Options.AllowPlaylist {
+		warnings = append(warnings, WarningView{Code: WarnFileTooLarge, Message: fmt.Sprintf(
+			"At least one entry was larger than the %s limit and was skipped.", humanBytes(s.cfg.MaxFileSize))})
+	}
+	resultJSON := buildResult(res.Infos, p.Options.AllowPlaylist, warnings)
 
 	if host {
 		return s.moveToDestination(ctx, a, p, res.Infos, found, resultJSON)
@@ -462,19 +478,132 @@ func (s *Service) moveToDestination(ctx context.Context, a *activeJob, p payload
 	return files, resultJSON, nil
 }
 
-// buildResult turns yt-dlp's metadata into the result JSON.
-func buildResult(infos []ytdlp.Info, playlist bool) string {
-	if len(infos) == 0 {
+// buildResult turns yt-dlp's metadata and the job's warnings into the
+// result JSON.
+func buildResult(infos []ytdlp.Info, playlist bool, warnings []WarningView) string {
+	if len(infos) == 0 && len(warnings) == 0 {
 		return ""
 	}
-	first := infos[0]
-	r := result{Title: first.Title, Uploader: first.Uploader, Duration: first.Duration, WebpageURL: first.WebpageURL}
-	if playlist && len(infos) > 1 && first.PlaylistTitle != "" {
-		r.PlaylistTitle = first.PlaylistTitle
-		r.Duration = nil
+	r := result{Warnings: warnings}
+	if len(infos) > 0 {
+		first := infos[0]
+		r.Title, r.Uploader, r.Duration, r.WebpageURL = first.Title, first.Uploader, first.Duration, first.WebpageURL
+		if playlist && len(infos) > 1 && first.PlaylistTitle != "" {
+			r.PlaylistTitle = first.PlaylistTitle
+			r.Duration = nil
+		}
 	}
 	b, _ := json.Marshal(r)
 	return string(b)
+}
+
+// keepFinishedEntries handles a playlist run that exited with an error.
+// yt-dlp skips an entry it can't download (private, deleted, blocked in the
+// region) and goes on with the next one, but exits non-zero at the end.
+// The entries that finished are kept: those with an after_move metadata
+// line whose file is in the staging folder. Everything else in the folder,
+// such as the leftovers of a failed entry, is deleted.
+//
+// It returns no files, and the job fails as a whole, for a single video, a
+// run the egress proxy blocked, a yt-dlp too old for the options, or when
+// no entry finished.
+func keepFinishedEntries(opts ytdlp.Options, res ytdlp.Result, blocked int64, staging string) ([]store.JobFile, error) {
+	if !opts.AllowPlaylist || blocked > 0 || res.UnknownOption {
+		return nil, nil
+	}
+	done := make(map[string]bool)
+	for _, in := range res.Infos {
+		if rel, ok := stagingRel(staging, in.Filepath); ok {
+			done[rel] = true
+		}
+	}
+	if len(done) == 0 {
+		return nil, nil
+	}
+	all, err := scanFiles(staging)
+	if err != nil {
+		return nil, err
+	}
+	var kept []store.JobFile
+	for _, f := range all {
+		if done[f.Path] {
+			f.Index = len(kept)
+			kept = append(kept, f)
+		}
+	}
+	if len(kept) == 0 {
+		return nil, nil
+	}
+	if err := pruneStaging(staging, done); err != nil {
+		return nil, err
+	}
+	return kept, nil
+}
+
+// stagingRel turns a file path yt-dlp reported into a slash-separated path
+// relative to the staging folder. It fails for a path outside the folder.
+func stagingRel(staging, p string) (string, bool) {
+	if p == "" {
+		return "", false
+	}
+	if filepath.IsAbs(p) {
+		r, err := filepath.Rel(staging, p)
+		if err != nil {
+			return "", false
+		}
+		p = r
+	}
+	p = filepath.Clean(p)
+	if p == "." || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(p), true
+}
+
+// pruneStaging deletes every file in the staging folder that isn't in keep
+// (slash-separated paths relative to the folder).
+func pruneStaging(staging string, keep map[string]bool) error {
+	return filepath.WalkDir(staging, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(staging, p)
+		if err != nil {
+			return err
+		}
+		if keep[filepath.ToSlash(rel)] {
+			return nil
+		}
+		return os.Remove(p)
+	})
+}
+
+// skippedWarnings lists the playlist entries yt-dlp couldn't download, one
+// warning per "ERROR:" line, up to ytdlp.MaxErrors, then one for the rest.
+func skippedWarnings(res ytdlp.Result, staging string) []WarningView {
+	var w []WarningView
+	for _, msg := range res.Errors {
+		w = append(w, WarningView{Code: WarnEntrySkipped, Message: cleanMessage(msg, staging)})
+	}
+	if more := res.ErrorCount - len(res.Errors); more > 0 {
+		w = append(w, WarningView{Code: WarnEntrySkipped, Message: fmt.Sprintf("%d more entries couldn't be downloaded.", more)})
+	}
+	if len(w) == 0 {
+		w = append(w, WarningView{Code: WarnEntrySkipped, Message: fmt.Sprintf(
+			"yt-dlp stopped with exit code %d before the playlist was complete, so some entries may be missing.", res.ExitCode)})
+	}
+	return w
+}
+
+// cleanMessage removes the staging folder from a yt-dlp message, so no
+// server path reaches the user, and shortens it.
+func cleanMessage(msg, staging string) string {
+	msg = strings.ReplaceAll(msg, staging+string(os.PathSeparator), "")
+	msg = strings.ReplaceAll(msg, staging, "")
+	if len(msg) > 500 {
+		msg = msg[:500] + "…"
+	}
+	return msg
 }
 
 func blockedError(target string) *jobError {
@@ -494,12 +623,7 @@ func classify(res ytdlp.Result, blocked int64, target, staging string) *jobError
 	if res.UnknownOption {
 		return fail("ytdlp_unavailable", "The installed yt-dlp is too old for VortexDL. An admin needs to update it.")
 	}
-	msg := res.Error
-	msg = strings.ReplaceAll(msg, staging+string(os.PathSeparator), "")
-	msg = strings.ReplaceAll(msg, staging, "")
-	if len(msg) > 500 {
-		msg = msg[:500] + "…"
-	}
+	msg := cleanMessage(res.Error, staging)
 	lower := strings.ToLower(msg)
 	switch {
 	case strings.Contains(lower, "unsupported url"):
