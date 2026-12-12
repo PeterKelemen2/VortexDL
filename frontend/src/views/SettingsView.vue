@@ -22,7 +22,7 @@ const menuItems = computed(() => {
       route: 'settings',
       query: { tab: 'account' },
       component: AccountSettings,
-      description: 'Manage your profile photo, username, email and password.',
+      description: 'Manage your profile photo, username and password.',
     },
     {
       id: 'security',

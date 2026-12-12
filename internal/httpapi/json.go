@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,22 +48,6 @@ func jsonErrorMessage(err error) string {
 		return "The request body is empty."
 	}
 	return "The request body is not valid JSON: " + err.Error()
-}
-
-// optString is a JSON field that may be absent, null, or a string.
-type optString struct {
-	Set   bool
-	Null  bool
-	Value string
-}
-
-func (o *optString) UnmarshalJSON(b []byte) error {
-	o.Set = true
-	if bytes.Equal(b, []byte("null")) {
-		o.Null = true
-		return nil
-	}
-	return json.Unmarshal(b, &o.Value)
 }
 
 // fields maps a request field to what is wrong with it.

@@ -69,16 +69,17 @@ func insertImage(t *testing.T, st *store.Store, userID int64, active bool, versi
 func TestAdminListAndGet(t *testing.T) {
 	st, svc := setup(t)
 	ctx := context.Background()
-	alice, err := svc.Create(ctx, audit.CLI, users.CreateParams{Username: "Alice", Email: "alice@example.com", Role: "admin", Password: goodPassword})
+	alice, err := svc.Create(ctx, audit.CLI, users.CreateParams{Username: "Alice", Role: "admin", Password: goodPassword})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// A Python-era address is still in the legacy column; the search ignores it.
+	if _, err := st.W.Exec(`UPDATE users SET email = 'alice@example.com' WHERE id = ?`, alice.ID); err != nil {
 		t.Fatal(err)
 	}
 	xy := create(t, svc, "x_y", "user")
 	create(t, svc, "xay", "user")
-	pct, err := svc.Create(ctx, audit.CLI, users.CreateParams{Username: "pct", Email: "50%off@example.com", Role: "user", Password: goodPassword})
-	if err != nil {
-		t.Fatal(err)
-	}
+	pct := create(t, svc, "pct", "user")
 
 	now := time.Now()
 	insertSession(t, st, alice.ID, "a1", now.Add(-time.Hour), now.Add(time.Hour), false)
@@ -94,7 +95,7 @@ func TestAdminListAndGet(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a.ActiveSessions != 2 || a.LastSeenAt == nil || !a.LastSeenAt.Equal(store.NewTime(now.Add(-time.Second)).Time) ||
-		a.AvatarID != img || !a.AvatarUpdatedAt.Equal(store.NewTime(now.Add(-time.Minute)).Time) || a.Email != "alice@example.com" {
+		a.AvatarID != img || !a.AvatarUpdatedAt.Equal(store.NewTime(now.Add(-time.Minute)).Time) {
 		t.Fatalf("alice: %+v", a)
 	}
 	x, err := svc.AdminGet(ctx, xy.ID)
@@ -118,9 +119,9 @@ func TestAdminListAndGet(t *testing.T) {
 	}{
 		{"", "Alice,x_y,xay,pct", 4},
 		{"ALI", "Alice", 1},
-		{"EXAMPLE.COM", "Alice,pct", 2},
-		{"x_y", "x_y", 1}, // _ is not a wildcard
-		{"%", "pct", 1},   // nor is %
+		{"EXAMPLE.COM", "", 0}, // the legacy email column isn't searched
+		{"x_y", "x_y", 1},      // _ is not a wildcard
+		{"%", "", 0},           // nor is %
 		{"nobody", "", 0},
 	} {
 		list, total, err := svc.AdminList(ctx, tc.q, 1, 20)
@@ -140,9 +141,6 @@ func TestAdminUpdate(t *testing.T) {
 	admin := create(t, svc, "admin", "admin")
 	bob := create(t, svc, "bob", "user")
 	create(t, svc, "taken", "user")
-	if _, err := svc.Create(ctx, audit.CLI, users.CreateParams{Username: "other", Email: "used@example.com", Role: "user", Password: goodPassword}); err != nil {
-		t.Fatal(err)
-	}
 	act := adminActor(admin)
 
 	for _, tc := range []struct {
@@ -151,12 +149,8 @@ func TestAdminUpdate(t *testing.T) {
 	}{
 		{users.AdminUpdate{ConfirmUsername: "Bob", Username: strp("bobby")}, users.ErrConfirmationMismatch},
 		{users.AdminUpdate{ConfirmUsername: "bob", Username: strp("b")}, users.ErrInvalidUsername},
-		{users.AdminUpdate{ConfirmUsername: "bob", Email: strp("nope")}, users.ErrInvalidEmail},
 		{users.AdminUpdate{ConfirmUsername: "bob", Role: strp("root")}, users.ErrInvalidRole},
 		{users.AdminUpdate{ConfirmUsername: "bob", Username: strp("taken")}, users.ErrUsernameTaken},
-		{users.AdminUpdate{ConfirmUsername: "bob", Email: strp("USED@example.com")}, users.ErrEmailTaken},
-		// A failing part rolls back the parts before it.
-		{users.AdminUpdate{ConfirmUsername: "bob", Username: strp("bobby"), Email: strp("used@example.com")}, users.ErrEmailTaken},
 	} {
 		if _, err := svc.AdminUpdate(ctx, act, bob.ID, tc.upd); !errors.Is(err, tc.want) {
 			t.Errorf("%+v: %v, want %v", tc.upd, err, tc.want)
@@ -168,25 +162,28 @@ func TestAdminUpdate(t *testing.T) {
 	if n := auditCount(t, st, audit.UserUpdated) + auditCount(t, st, audit.UserRoleChanged); n != 0 {
 		t.Fatalf("refused updates wrote %d audit rows", n)
 	}
-	if u, _ := svc.GetByID(ctx, bob.ID); u.Username != "bob" || u.Email != "" {
+	if u, _ := svc.GetByID(ctx, bob.ID); u.Username != "bob" {
 		t.Fatalf("bob changed: %+v", u)
 	}
-
-	// A pending reset link (sent to the old address) stops working.
-	if err := store.SetToken(ctx, st.W, store.TokenPasswordReset, bob.ID, "hash", sql.Null[store.Time]{V: store.NewTime(time.Now().Add(time.Hour)), Valid: true}); err != nil {
-		t.Fatal(err)
+	// A failing part rolls back the parts before it: the rename happens in
+	// the transaction before the last-admin check refuses the demotion.
+	if _, err := svc.AdminUpdate(ctx, act, admin.ID, users.AdminUpdate{ConfirmUsername: "admin", Username: strp("boss"), Role: strp("user")}); !errors.Is(err, users.ErrLastAdmin) {
+		t.Fatalf("demote the last admin: %v", err)
 	}
+	if u, _ := svc.GetByID(ctx, admin.ID); u.Username != "admin" || u.Role != "admin" {
+		t.Fatalf("refused update kept a part: %+v", u)
+	}
+	if n := auditCount(t, st, audit.UserUpdated); n != 0 {
+		t.Fatalf("refused update wrote %d audit rows", n)
+	}
+
 	addSession(t, st, bob.ID, "bob-1")
-	res, err := svc.AdminUpdate(ctx, act, bob.ID, users.AdminUpdate{ConfirmUsername: "bob", Username: strp("bobby"), Email: strp(" Bob@Example.com ")})
+	res, err := svc.AdminUpdate(ctx, act, bob.ID, users.AdminUpdate{ConfirmUsername: "bob", Username: strp("bobby")})
 	if err != nil || res.RoleChanged {
 		t.Fatalf("rename: %+v %v", res, err)
 	}
-	u, _ := svc.GetByID(ctx, bob.ID)
-	if u.Username != "bobby" || u.Email != "bob@example.com" || !u.EmailVerified {
+	if u, _ := svc.GetByID(ctx, bob.ID); u.Username != "bobby" {
 		t.Fatalf("after rename: %+v", u)
-	}
-	if _, _, err := store.GetUserByToken(ctx, st.R, store.TokenPasswordReset, "hash"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("reset token kept: %v", err)
 	}
 	if activeSessions(t, st, bob.ID) != 1 {
 		t.Fatal("a rename revoked sessions")
@@ -195,24 +192,16 @@ func TestAdminUpdate(t *testing.T) {
 	if err := st.R.QueryRow(`SELECT details FROM audit_logs WHERE action = ?`, string(audit.UserUpdated)).Scan(&details); err != nil {
 		t.Fatal(err)
 	}
-	if details != `{"email_removed":false,"fields":["username","email"],"new_username":"bobby","old_username":"bob"}` {
+	if details != `{"fields":["username"],"new_username":"bobby","old_username":"bob"}` {
 		t.Fatalf("details: %s", details)
 	}
 
 	// Same values: nothing changes and nothing is audited.
-	if _, err := svc.AdminUpdate(ctx, act, bob.ID, users.AdminUpdate{ConfirmUsername: "bobby", Username: strp("bobby"), Email: strp("bob@example.com"), Role: strp("user")}); err != nil {
+	if _, err := svc.AdminUpdate(ctx, act, bob.ID, users.AdminUpdate{ConfirmUsername: "bobby", Username: strp("bobby"), Role: strp("user")}); err != nil {
 		t.Fatal(err)
 	}
 	if auditCount(t, st, audit.UserUpdated) != 1 || auditCount(t, st, audit.UserRoleChanged) != 0 {
 		t.Fatal("a no-op update was audited")
-	}
-
-	// Removing the email.
-	if _, err := svc.AdminUpdate(ctx, act, bob.ID, users.AdminUpdate{ConfirmUsername: "bobby", Email: strp("")}); err != nil {
-		t.Fatal(err)
-	}
-	if u, _ := svc.GetByID(ctx, bob.ID); u.Email != "" {
-		t.Fatalf("email not removed: %+v", u)
 	}
 
 	// Promotion revokes the sessions.

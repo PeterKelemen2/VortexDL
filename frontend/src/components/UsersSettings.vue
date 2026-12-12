@@ -32,7 +32,6 @@ const ERROR_MESSAGES = {
   cannot_delete_self: "You can't delete your own account.",
   confirmation_mismatch: "The confirmation doesn't match the user's current username.",
   username_taken: 'That username is already taken.',
-  email_taken: 'That email address is already used by another account.',
 }
 
 function errorText(error, fallback = 'Failed to complete action.') {
@@ -73,7 +72,6 @@ const generatedPassword = ref('')
 
 const actionForm = reactive({
   username: '',
-  email: '',
   passwordMode: 'set', // 'set' | 'generate'
   newPassword: '',
   newPasswordConfirm: '',
@@ -83,7 +81,7 @@ const actionForm = reactive({
 const actionDetails = {
   editDetails: {
     title: 'Edit user',
-    description: 'Change the username or email address of this user.',
+    description: 'Change the username of this user.',
   },
   changePassword: {
     title: 'Change password',
@@ -120,7 +118,6 @@ function openAction(user, actionType) {
   currentUser.value = user
   currentAction.value = actionType
   actionForm.username = user.username
-  actionForm.email = user.email ?? ''
   actionForm.role = user.role
   actionForm.passwordMode = 'set'
   actionForm.newPassword = ''
@@ -201,13 +198,11 @@ async function submitAction() {
 
   if (currentAction.value === 'editDetails') {
     const username = actionForm.username.trim()
-    const email = actionForm.email.trim()
     if (!username) {
       actionError.value = 'Username cannot be empty.'
       return
     }
     if (username !== user.username) payload.username = username
-    if (email !== (user.email ?? '')) payload.email = email || null
     if (Object.keys(payload).length === 1) {
       actionError.value = 'No changes were made.'
       return
@@ -287,7 +282,6 @@ const createError = ref('')
 const createdUser = ref(null)
 const createForm = reactive({
   username: '',
-  email: '',
   role: 'user',
   passwordMode: 'generate', // 'set' | 'generate'
   password: '',
@@ -296,7 +290,6 @@ const createForm = reactive({
 
 function openCreate() {
   createForm.username = ''
-  createForm.email = ''
   createForm.role = 'user'
   createForm.passwordMode = 'generate'
   createForm.password = ''
@@ -321,8 +314,6 @@ async function submitCreate() {
     return
   }
   const payload = { username, role: createForm.role }
-  const email = createForm.email.trim()
-  if (email) payload.email = email
   if (createForm.passwordMode === 'generate') {
     payload.generate_password = true
   } else {
@@ -409,7 +400,7 @@ onMounted(async () => {
           <input
             v-model="search"
             type="search"
-            placeholder="Search users…"
+            placeholder="Search usernames…"
             class="rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 outline-none transition focus:border-slate-400 dark:focus:border-slate-500 sm:w-48"
           />
           <button type="button" class="btn shrink-0" @click="openCreate">Add user</button>
@@ -476,9 +467,6 @@ onMounted(async () => {
                         <div class="min-w-0">
                           <p class="text-base font-semibold text-slate-900 dark:text-slate-100">
                             {{ user.username }}
-                          </p>
-                          <p class="text-sm text-slate-500 dark:text-slate-400 break-words">
-                            {{ user.email || '—' }}
                           </p>
                         </div>
                       </div>
@@ -549,11 +537,6 @@ onMounted(async () => {
                       <th
                         class="px-4 py-3 text-left text-sm font-semibold text-slate-700 dark:text-slate-300"
                       >
-                        Email
-                      </th>
-                      <th
-                        class="px-4 py-3 text-left text-sm font-semibold text-slate-700 dark:text-slate-300"
-                      >
                         Role
                       </th>
                       <th
@@ -587,11 +570,6 @@ onMounted(async () => {
                           </span>
                           {{ user.username }}
                         </span>
-                      </td>
-                      <td
-                        class="px-4 py-3 text-sm text-slate-500 dark:text-slate-400 wrap-break-word"
-                      >
-                        {{ user.email || '—' }}
                       </td>
                       <td class="px-4 py-3 text-sm text-slate-700 dark:text-slate-200">
                         {{ user.role }}
@@ -715,12 +693,6 @@ onMounted(async () => {
 
         <div v-if="currentAction === 'editDetails'" class="space-y-4">
           <TextInput v-model="actionForm.username" label="Username" autocomplete="off" required />
-          <TextInput
-            v-model="actionForm.email"
-            label="Email (empty removes it)"
-            type="email"
-            autocomplete="off"
-          />
         </div>
 
         <div v-if="currentAction === 'changePassword'" class="space-y-4">
@@ -849,12 +821,6 @@ onMounted(async () => {
       <div class="space-y-4">
         <template v-if="!createdUser">
           <TextInput v-model="createForm.username" label="Username" autocomplete="off" required />
-          <TextInput
-            v-model="createForm.email"
-            label="Email (optional)"
-            type="email"
-            autocomplete="off"
-          />
           <div>
             <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">Role</label>
             <select

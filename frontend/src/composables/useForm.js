@@ -5,19 +5,19 @@ import { computed, reactive, ref, watch } from 'vue'
  *
  * Usage:
  *   const form = useForm({
- *     fields: { email: '', password: '' },
+ *     fields: { username: '', password: '' },
  *     rules: {
- *       email: [rules.required(), rules.email()],
+ *       username: [rules.required(), rules.maxLength(32)],
  *       password: [rules.required(), rules.minLength(12)],
  *     },
  *   })
  *
- *   form.values.email           // reactive field value
- *   form.errors.email           // first error message for the field (or '')
- *   form.touched.email          // whether the field has been blurred/validated
+ *   form.values.username        // reactive field value
+ *   form.errors.username        // first error message for the field (or '')
+ *   form.touched.username       // whether the field has been blurred/validated
  *   form.isValid                // all rules currently pass
  *   form.isDirty                // any value differs from its initial value
- *   form.handleBlur('email')    // mark touched + validate that field
+ *   form.handleBlur('username') // mark touched + validate that field
  *   form.validate()             // validate all fields, returns boolean
  *   form.reset()                // restore initial values and clear state
  */
@@ -114,10 +114,6 @@ export const rules = {
     (message = 'This field is required') =>
     (value) =>
       (value !== null && value !== undefined && String(value).trim() !== '') || message,
-  email:
-    (message = 'Enter a valid email address') =>
-    (value) =>
-      !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || message,
   minLength: (length, message) => (value) =>
     !value || String(value).length >= length || message || `Must be at least ${length} characters`,
   maxLength: (length, message) => (value) =>

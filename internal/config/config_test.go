@@ -56,7 +56,7 @@ func TestFileSecrets(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not both") {
 		t.Fatalf("both NAME and NAME_FILE: %v", err)
 	}
-	_, err = Load(env(map[string]string{"SMTP_PASSWORD_FILE": "/does/not/exist"}))
+	_, err = Load(env(map[string]string{"GITHUB_TOKEN_FILE": "/does/not/exist"}))
 	if err == nil {
 		t.Fatal("missing secret file accepted")
 	}
@@ -74,7 +74,7 @@ func TestFileSecrets(t *testing.T) {
 }
 
 func TestBootstrapValidation(t *testing.T) {
-	c, _ := Load(env(map[string]string{"INITIAL_ADMIN_EMAIL": "a@b.c"}))
+	c, _ := Load(env(map[string]string{"INITIAL_ADMIN_USERNAME": "admin"}))
 	if c.Bootstrap.Validate() == nil {
 		t.Fatal("incomplete bootstrap accepted")
 	}
@@ -100,8 +100,7 @@ func TestAuthDefaults(t *testing.T) {
 	}
 	if c.RegistrationMode != RegistrationFirstUser || c.CookieSecure != "auto" || len(c.TrustedProxies) != 0 ||
 		c.SessionIdleTimeout != 7*24*time.Hour || c.SessionMaxLifetime != 30*24*time.Hour ||
-		c.SMTP.Enabled() || c.RequireEmailVerification || c.EmailVerificationTTL != 24*time.Hour ||
-		c.PasswordResetTTL != 30*time.Minute || !c.RateLimits.Enabled || c.RateLimits.Login != (Rate{5, time.Minute}) {
+		!c.RateLimits.Enabled || c.RateLimits.Login != (Rate{5, time.Minute}) {
 		t.Fatalf("auth defaults: %+v", c)
 	}
 }
@@ -133,15 +132,11 @@ func TestAuthOptions(t *testing.T) {
 	}
 
 	for name, bad := range map[string]map[string]string{
-		"mode":          {"REGISTRATION_MODE": "invite"},
-		"cookie":        {"COOKIE_SECURE": "maybe"},
-		"proxy":         {"TRUSTED_PROXIES": "10.0.0.0/33"},
-		"idle > max":    {"SESSION_IDLE_TIMEOUT": "40d"},
-		"rate":          {"RATE_LIMIT_LOGIN": "5/fortnight"},
-		"smtp no from":  {"SMTP_HOST": "mail", "PUBLIC_URL": "http://nas"},
-		"smtp no url":   {"SMTP_HOST": "mail", "EMAIL_FROM": "a@b.c"},
-		"smtp bad url":  {"SMTP_HOST": "mail", "EMAIL_FROM": "a@b.c", "PUBLIC_URL": "nas.local?x=1"},
-		"smtp security": {"SMTP_HOST": "mail", "EMAIL_FROM": "a@b.c", "PUBLIC_URL": "http://nas", "SMTP_SECURITY": "ssl3"},
+		"mode":       {"REGISTRATION_MODE": "invite"},
+		"cookie":     {"COOKIE_SECURE": "maybe"},
+		"proxy":      {"TRUSTED_PROXIES": "10.0.0.0/33"},
+		"idle > max": {"SESSION_IDLE_TIMEOUT": "40d"},
+		"rate":       {"RATE_LIMIT_LOGIN": "5/fortnight"},
 	} {
 		if _, err := Load(env(bad)); err == nil {
 			t.Errorf("%s: %v accepted", name, bad)
@@ -151,32 +146,41 @@ func TestAuthOptions(t *testing.T) {
 
 func TestLegacyAuthNames(t *testing.T) {
 	c, err := Load(env(map[string]string{
-		"SECURE_COOKIES":                        "true",
-		"SMTP_HOST":                             "mail.example.com",
-		"SMTP_USE_SSL":                          "true",
-		"EMAIL_FROM":                            "noreply@example.com",
-		"FRONTEND_URL":                          "http://nas.local:5173/",
-		"EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS": "48",
-		"PASSWORD_RESET_TOKEN_EXPIRE_MINUTES":   "15",
-		"RATE_LIMIT_LOGIN":                      "3/minute",
-		"JWT_SECRET":                            "old",
+		"SECURE_COOKIES":   "true",
+		"RATE_LIMIT_LOGIN": "3/minute",
+		"JWT_SECRET":       "old",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.CookieSecure != "true" || c.SMTP.Security != SMTPTLS || c.SMTP.Port != 465 ||
-		c.PublicURL != "http://nas.local:5173" || c.EmailVerificationTTL != 48*time.Hour ||
-		c.PasswordResetTTL != 15*time.Minute || c.RateLimits.Login != (Rate{3, time.Minute}) {
+	if c.CookieSecure != "true" || c.RateLimits.Login != (Rate{3, time.Minute}) {
 		t.Fatalf("legacy names: %+v", c)
 	}
 	joined := strings.Join(c.Warnings, "\n")
-	if !strings.Contains(joined, "FRONTEND_URL") || !strings.Contains(joined, "JWT_SECRET") {
+	if !strings.Contains(joined, "JWT_SECRET") {
 		t.Fatalf("warnings: %v", c.Warnings)
 	}
+}
 
-	c, _ = Load(env(map[string]string{"SMTP_HOST": "localhost", "SMTP_USE_TLS": "false", "EMAIL_FROM": "a@b.c", "PUBLIC_URL": "http://nas"}))
-	if c.SMTP.Security != SMTPNone || c.SMTP.Port != 587 {
-		t.Fatalf("SMTP_USE_TLS=false: %+v", c.SMTP)
+// VortexDL sends no email: the old email settings are ignored with a
+// warning each, even when they would once have been invalid.
+func TestEmailSettingsAreIgnored(t *testing.T) {
+	names := []string{"SMTP_HOST", "PUBLIC_URL", "INITIAL_ADMIN_EMAIL"}
+	c, err := Load(env(map[string]string{"SMTP_HOST": "mail", "PUBLIC_URL": "nas.local?x=1", "INITIAL_ADMIN_EMAIL": "a@b.c"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Warnings) != len(names) {
+		t.Fatalf("want %d warnings, got %v", len(names), c.Warnings)
+	}
+	joined := strings.Join(c.Warnings, "\n")
+	for _, name := range names {
+		if !strings.Contains(joined, name+" is no longer used and can be removed: VortexDL sends no email") {
+			t.Errorf("no warning for %s: %v", name, c.Warnings)
+		}
+	}
+	if c.Bootstrap.Enabled() {
+		t.Fatalf("INITIAL_ADMIN_EMAIL alone enabled the bootstrap: %+v", c.Bootstrap)
 	}
 }
 

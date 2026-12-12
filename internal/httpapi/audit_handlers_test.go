@@ -189,7 +189,7 @@ func TestAuditLogEndpoint(t *testing.T) {
 
 func TestAdminSettingsEndpoint(t *testing.T) {
 	gh := managertest.New(t)
-	s := newStack(t, stackOpts{jobs: true, email: true, ytdlpGH: gh, trusted: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
+	s := newStack(t, stackOpts{jobs: true, ytdlpGH: gh, trusted: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
 	admin := setupAdmin(t, s)
 
 	r := admin.must(200, "GET", "/admin/settings", nil)
@@ -197,7 +197,7 @@ func TestAdminSettingsEndpoint(t *testing.T) {
 		t.Fatalf("keys %v, want %v", got, spec)
 	}
 	want := map[string]any{
-		"version": "test", "registration_mode": "first-user", "email_enabled": true, "cookie_secure": "auto",
+		"version": "test", "registration_mode": "first-user", "cookie_secure": "auto",
 		"trusted_proxies": []any{"10.0.0.0/8"}, "destinations": []any{"Videos"}, "allow_create_folders": true,
 		"device_download_retention_seconds": float64(3600), "device_download_quota_bytes": float64(1 << 30),
 		"min_free_bytes": float64(0), "allow_private_download_targets": false, "job_worker_concurrency": float64(2),
@@ -219,14 +219,14 @@ func TestAdminSettingsEndpoint(t *testing.T) {
 	}
 	s.client().must(401, "GET", "/admin/settings", nil)
 
-	// Without email, downloads or the version manager.
+	// Without downloads or the version manager.
 	for _, tc := range []struct {
 		o       stackOpts
 		managed bool
 	}{{stackOpts{}, false}, {stackOpts{ytdlpPath: "/opt/yt-dlp"}, false}} {
 		s := newStack(t, tc.o)
 		r := setupAdmin(t, s).must(200, "GET", "/admin/settings", nil)
-		if r.body["email_enabled"] != false || r.body["ytdlp_managed"] != tc.managed ||
+		if r.body["ytdlp_managed"] != tc.managed ||
 			len(r.body["destinations"].([]any)) != 0 || len(r.body["trusted_proxies"].([]any)) != 0 {
 			t.Errorf("%+v: %s", tc.o, r.raw)
 		}
@@ -235,26 +235,25 @@ func TestAdminSettingsEndpoint(t *testing.T) {
 
 // The configuration holds secrets; none may reach GET /admin/settings.
 func TestEffectiveSettingsHasNoSecrets(t *testing.T) {
-	secrets := []string{"smtp-password-s3cret", "ghp_github-token-s3cret", "initial-admin-s3cret", "smtp-user-s3cret"}
+	secrets := []string{"ghp_github-token-s3cret", "initial-admin-s3cret"}
 	cfg := config.Config{
 		DatabasePath:     "/data/app.db",
 		RegistrationMode: config.RegistrationOpen,
 		CookieSecure:     "true",
 		TrustedProxies:   []netip.Prefix{netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("::1/128")},
-		Bootstrap:        config.BootstrapAdmin{Username: "root", Email: "root@example.com", Password: secrets[2]},
-		SMTP:             config.SMTP{Host: "smtp.example.com", Port: 587, Username: secrets[3], Password: secrets[0]},
+		Bootstrap:        config.BootstrapAdmin{Username: "root", Password: secrets[1]},
 		Downloads: config.Downloads{
 			Retention: 90 * time.Minute, Quota: 5 << 30, MinFreeBytes: 1 << 20, Workers: 3, PlaylistMaxItems: 50,
 			AllowPrivateTargets: true, AllowCreateFolders: true,
 			Destinations: []config.Destination{{Name: "Movies", Path: "/mnt/secret-host-path"}},
 		},
-		Ytdlp: config.Ytdlp{GitHubToken: secrets[1], Dir: "/data/yt-dlp"},
+		Ytdlp: config.Ytdlp{GitHubToken: secrets[0], Dir: "/data/yt-dlp"},
 	}
-	b, err := json.Marshal(effectiveSettings(cfg, "2.0.0", true, true, []string{"Movies"}))
+	b, err := json.Marshal(effectiveSettings(cfg, "2.0.0", true, []string{"Movies"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range append(secrets, "/mnt/secret-host-path", "root@example.com") {
+	for _, s := range append(secrets, "/mnt/secret-host-path") {
 		if strings.Contains(string(b), s) {
 			t.Errorf("response contains %q: %s", s, b)
 		}
@@ -264,7 +263,7 @@ func TestEffectiveSettingsHasNoSecrets(t *testing.T) {
 	if got, spec := keysOf(got), specRequired(t, "EffectiveSettings"); !slices.Equal(got, spec) {
 		t.Fatalf("keys %v, want %v", got, spec)
 	}
-	want := `{"version":"2.0.0","registration_mode":"open","email_enabled":true,"cookie_secure":"true",` +
+	want := `{"version":"2.0.0","registration_mode":"open","cookie_secure":"true",` +
 		`"trusted_proxies":["172.16.0.0/12","::1/128"],"destinations":["Movies"],"allow_create_folders":true,` +
 		`"device_download_retention_seconds":5400,"device_download_quota_bytes":5368709120,"min_free_bytes":1048576,` +
 		`"allow_private_download_targets":true,"job_worker_concurrency":3,"playlist_max_items":50,"ytdlp_managed":true}`

@@ -89,8 +89,13 @@ func TestLegacyDatabaseKeepsDataAndLosesOrphans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Role != store.RoleAdmin || u.Email.String != "admin@example.com" || !u.EmailVerified {
+	if u.Role != store.RoleAdmin || u.Username != storetest.LegacyAdmin {
 		t.Fatalf("legacy admin read back wrong: %+v", u)
+	}
+	// The legacy email column is no longer read, but it is kept as it was.
+	var email string
+	if err := st.R.QueryRowContext(ctx, `SELECT email FROM users WHERE id = ?`, u.ID).Scan(&email); err != nil || email != "admin@example.com" {
+		t.Fatalf("legacy email column: %q, %v", email, err)
 	}
 	want := time.Date(2026, 1, 5, 10, 0, 0, 123456000, time.UTC)
 	if !u.CreatedAt.Equal(want) {

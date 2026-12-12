@@ -32,9 +32,9 @@ var auditActions = func() map[string]bool {
 //
 // Rows the Python version wrote have only the legacy columns. Its action
 // names that have an equivalent here (user.login, user.logout,
-// user.register, user.password_changed, user.password_reset,
-// user.email_verified, admin.user_updated, admin.user_deleted) are spelled
-// the same, so they need no renaming. The rest (user.2fa_enabled,
+// user.register, user.password_changed, admin.user_updated,
+// admin.user_deleted) are spelled the same, so they need no renaming. The
+// rest (user.password_reset, user.email_verified, user.2fa_enabled,
 // user.2fa_disabled, user.api_key_created, user.api_key_revoked) belong to
 // removed features and are returned unchanged.
 type auditEventJSON struct {
@@ -120,13 +120,11 @@ func (h *handlers) listAuditEvents(w http.ResponseWriter, r *http.Request, _ *au
 }
 
 // effectiveSettingsJSON is the EffectiveSettings schema. Every field is
-// copied explicitly: the configuration also holds secrets (the SMTP
-// password, GITHUB_TOKEN, the initial admin's password), and none of them
-// may reach this response.
+// copied explicitly: the configuration also holds secrets (GITHUB_TOKEN,
+// the initial admin's password), and none of them may reach this response.
 type effectiveSettingsJSON struct {
 	Version                        string   `json:"version"`
 	RegistrationMode               string   `json:"registration_mode"`
-	EmailEnabled                   bool     `json:"email_enabled"`
 	CookieSecure                   string   `json:"cookie_secure"`
 	TrustedProxies                 []string `json:"trusted_proxies"`
 	Destinations                   []string `json:"destinations"`
@@ -143,7 +141,7 @@ type effectiveSettingsJSON struct {
 // effectiveSettings builds the EffectiveSettings response. destinations are
 // the names of the host folders in use (none when the default folder is
 // missing or downloads are off).
-func effectiveSettings(cfg config.Config, version string, emailEnabled, ytdlpManaged bool, destinations []string) effectiveSettingsJSON {
+func effectiveSettings(cfg config.Config, version string, ytdlpManaged bool, destinations []string) effectiveSettingsJSON {
 	proxies := make([]string, len(cfg.TrustedProxies))
 	for i, p := range cfg.TrustedProxies {
 		proxies[i] = p.String()
@@ -155,7 +153,6 @@ func effectiveSettings(cfg config.Config, version string, emailEnabled, ytdlpMan
 	return effectiveSettingsJSON{
 		Version:                        version,
 		RegistrationMode:               cfg.RegistrationMode,
-		EmailEnabled:                   emailEnabled,
 		CookieSecure:                   cfg.CookieSecure,
 		TrustedProxies:                 proxies,
 		Destinations:                   destinations,
@@ -180,5 +177,5 @@ func (h *handlers) getSettings(w http.ResponseWriter, r *http.Request, _ *auth.P
 		}
 	}
 	managed := h.deps.Ytdlp != nil && h.deps.Ytdlp.Managed()
-	writeJSON(w, http.StatusOK, effectiveSettings(h.deps.Config, h.deps.Version, h.emailEnabled(), managed, dests))
+	writeJSON(w, http.StatusOK, effectiveSettings(h.deps.Config, h.deps.Version, managed, dests))
 }

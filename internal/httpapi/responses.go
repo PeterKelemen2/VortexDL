@@ -12,33 +12,24 @@ import (
 
 // meJSON is the Me schema.
 type meJSON struct {
-	ID            int64     `json:"id"`
-	Username      string    `json:"username"`
-	Email         *string   `json:"email"`
-	EmailVerified bool      `json:"email_verified"`
-	Role          string    `json:"role"`
-	ProfileImage  any       `json:"profile_image"` // avatars arrive in phase 5
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
-}
-
-func optEmail(e string) *string {
-	if e == "" {
-		return nil
-	}
-	return &e
+	ID           int64     `json:"id"`
+	Username     string    `json:"username"`
+	Role         string    `json:"role"`
+	ProfileImage any       `json:"profile_image"` // avatars arrive in phase 5
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 func meFromUser(u users.User) meJSON {
 	return meJSON{
-		ID: u.ID, Username: u.Username, Email: optEmail(u.Email), EmailVerified: u.EmailVerified,
+		ID: u.ID, Username: u.Username,
 		Role: u.Role, CreatedAt: u.CreatedAt.UTC(), UpdatedAt: u.UpdatedAt.UTC(),
 	}
 }
 
 func meFromRow(u store.User) meJSON {
 	return meJSON{
-		ID: u.ID, Username: u.Username, Email: optEmail(u.Email.String), EmailVerified: u.EmailVerified,
+		ID: u.ID, Username: u.Username,
 		Role: u.Role, CreatedAt: u.CreatedAt.UTC(), UpdatedAt: u.UpdatedAt.UTC(),
 	}
 }
@@ -82,8 +73,6 @@ func sessionFromRow(s store.Session, currentID int64) sessionJSON {
 type adminUserJSON struct {
 	ID             int64      `json:"id"`
 	Username       string     `json:"username"`
-	Email          *string    `json:"email"`
-	EmailVerified  bool       `json:"email_verified"`
 	Role           string     `json:"role"`
 	AvatarURL      *string    `json:"avatar_url"`
 	ActiveSessions int64      `json:"active_sessions"`
@@ -101,14 +90,10 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 		writeValidation(w, fields{passwordField: pe.Message})
 	case errors.Is(err, users.ErrInvalidUsername):
 		writeValidation(w, fields{"username": err.Error()})
-	case errors.Is(err, users.ErrInvalidEmail), errors.Is(err, users.ErrEmailRequired):
-		writeValidation(w, fields{"email": err.Error()})
 	case errors.Is(err, users.ErrInvalidRole):
 		writeValidation(w, fields{"role": err.Error()})
 	case errors.Is(err, users.ErrUsernameTaken):
 		writeError(w, http.StatusConflict, "username_taken", "This username is taken.")
-	case errors.Is(err, users.ErrEmailTaken):
-		writeError(w, http.StatusConflict, "email_taken", "This email address is used by another account.")
 	case errors.Is(err, users.ErrNotFound), errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "Not found.")
 	default:

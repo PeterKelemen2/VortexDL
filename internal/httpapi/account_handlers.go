@@ -34,9 +34,8 @@ func (h *handlers) wrongPassword(w http.ResponseWriter, key string) {
 }
 
 type updateMeRequest struct {
-	CurrentPassword string    `json:"current_password"`
-	Username        *string   `json:"username"`
-	Email           optString `json:"email"`
+	CurrentPassword string `json:"current_password"`
+	Username        string `json:"username"`
 }
 
 func (h *handlers) updateMe(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -44,8 +43,8 @@ func (h *handlers) updateMe(w http.ResponseWriter, r *http.Request, p *auth.Prin
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if req.Username == nil && !req.Email.Set {
-		writeValidation(w, fields{"username": "Give a new username or email."})
+	if strings.TrimSpace(req.Username) == "" {
+		writeValidation(w, fields{"username": "Give a new username."})
 		return
 	}
 	key := h.passwordBackoffKey(p)
@@ -53,20 +52,9 @@ func (h *handlers) updateMe(w http.ResponseWriter, r *http.Request, p *auth.Prin
 		writeRateLimited(w, wait)
 		return
 	}
-	upd := users.ProfileUpdate{CurrentPassword: req.CurrentPassword, EmailNeedsVerification: h.emailEnabled()}
-	if req.Username != nil {
-		name := strings.TrimSpace(*req.Username)
-		upd.Username = &name
-	}
-	if req.Email.Set {
-		email := ""
-		if !req.Email.Null {
-			email = req.Email.Value
-		}
-		upd.Email = &email
-	}
+	upd := users.ProfileUpdate{CurrentPassword: req.CurrentPassword, Username: strings.TrimSpace(req.Username)}
 	ci := auth.ClientInfoFrom(r.Context())
-	u, emailChanged, err := h.deps.Users.UpdateProfile(r.Context(), p.Actor(ci), p.User.ID, upd)
+	u, err := h.deps.Users.UpdateProfile(r.Context(), p.Actor(ci), p.User.ID, upd)
 	if errors.Is(err, users.ErrWrongPassword) {
 		h.wrongPassword(w, key)
 		return
@@ -76,9 +64,6 @@ func (h *handlers) updateMe(w http.ResponseWriter, r *http.Request, p *auth.Prin
 		return
 	}
 	h.deps.Limits.Accounts.Reset(key)
-	if emailChanged && h.emailEnabled() {
-		h.sendVerification(r.Context(), u.ID)
-	}
 	me := meFromUser(u)
 	if !h.withProfileImage(w, r, &me) {
 		return

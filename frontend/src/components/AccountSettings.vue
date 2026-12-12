@@ -17,7 +17,6 @@ const auth = useAuthStore()
 
 const profileForm = reactive({
   username: auth.user?.username ?? '',
-  email: auth.user?.email ?? '',
   currentPassword: '',
 })
 const passwordForm = reactive({
@@ -32,12 +31,9 @@ const confirmTouched = ref(false)
 const showUnsavedModal = ref(false)
 const pendingRouteLeave = ref(null)
 const originalUsername = ref(auth.user?.username ?? '')
-const originalEmail = ref(auth.user?.email ?? '')
 const { isPasswordValid } = usePasswordStrength(computed(() => passwordForm.newPassword))
 const hasProfileChanges = computed(
-  () =>
-    profileForm.username.trim() !== (originalUsername.value ?? '') ||
-    profileForm.email.trim() !== (originalEmail.value ?? ''),
+  () => profileForm.username.trim() !== (originalUsername.value ?? ''),
 )
 const hasPasswordChanges = computed(
   () =>
@@ -280,14 +276,12 @@ function setShowUnsavedModal(value) {
 }
 
 watch(
-  () => [auth.user?.username, auth.user?.email],
-  ([username, email]) => {
+  () => auth.user?.username,
+  (username) => {
     if (username) {
       originalUsername.value = username
       profileForm.username = username
     }
-    originalEmail.value = email ?? ''
-    profileForm.email = email ?? ''
   },
 )
 
@@ -350,11 +344,8 @@ async function updateProfile() {
   }
 
   const trimmedUsername = profileForm.username.trim()
-  const trimmedEmail = profileForm.email.trim()
   const payload = { current_password: profileForm.currentPassword }
   if (trimmedUsername !== auth.user.username) payload.username = trimmedUsername
-  // An empty email field removes the address.
-  if (trimmedEmail !== (auth.user.email ?? '')) payload.email = trimmedEmail || null
 
   if (Object.keys(payload).length === 1) {
     profileError.value = 'No changes were made.'
@@ -370,11 +361,7 @@ async function updateProfile() {
     const updatedUser = await api.updateCurrentUser(payload)
     auth.user = updatedUser
     originalUsername.value = updatedUser.username
-    originalEmail.value = updatedUser.email ?? ''
-    profileSuccess.value =
-      'email' in payload && updatedUser.email && !updatedUser.email_verified
-        ? 'Profile updated. Check your inbox to verify the new email address.'
-        : 'Profile updated successfully.'
+    profileSuccess.value = 'Profile updated successfully.'
     profileForm.currentPassword = ''
   } catch (e) {
     profileError.value =
@@ -523,12 +510,11 @@ async function updatePassword() {
             <p
               class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500 mb-2"
             >
-              Username &amp; email
+              Username
             </p>
             <p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-              Update your account name or email address. Your current username is
+              Update your account name. Your current username is
               <strong class="text-slate-700 dark:text-slate-200">{{ auth.user?.username }}</strong>.
-              Leave the email empty to remove it.
             </p>
           </div>
           <div class="space-y-4">
@@ -538,18 +524,6 @@ async function updatePassword() {
               autocomplete="username"
               required
             />
-            <TextInput
-              v-model="profileForm.email"
-              label="Email (optional)"
-              type="email"
-              autocomplete="email"
-            />
-            <p
-              v-if="auth.user?.email && !auth.user?.email_verified"
-              class="text-xs text-amber-600 dark:text-amber-400 -mt-2"
-            >
-              This email address isn't verified yet.
-            </p>
             <PasswordInput
               v-model="profileForm.currentPassword"
               label="Current password"

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -83,12 +82,12 @@ func TestCreate(t *testing.T) {
 	st, svc := setup(t)
 
 	u, err := svc.Create(ctx, audit.CLI, users.CreateParams{
-		Username: "alice", Email: "  Alice@Example.COM ", Role: "admin", Password: goodPassword, EmailVerified: true,
+		Username: "alice", Role: "admin", Password: goodPassword,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Email != "alice@example.com" || u.Role != "admin" || !u.EmailVerified {
+	if u.Username != "alice" || u.Role != "admin" {
 		t.Fatalf("created %+v", u)
 	}
 
@@ -105,10 +104,8 @@ func TestCreate(t *testing.T) {
 		want error
 	}{
 		{users.CreateParams{Username: "alice", Role: "user", Password: goodPassword}, users.ErrUsernameTaken},
-		{users.CreateParams{Username: "alice2", Email: "ALICE@example.com", Role: "user", Password: goodPassword}, users.ErrEmailTaken},
 		{users.CreateParams{Username: "a", Role: "user", Password: goodPassword}, users.ErrInvalidUsername},
 		{users.CreateParams{Username: "bad name", Role: "user", Password: goodPassword}, users.ErrInvalidUsername},
-		{users.CreateParams{Username: "carol", Email: "Carol <c@x.io>", Role: "user", Password: goodPassword}, users.ErrInvalidEmail},
 		{users.CreateParams{Username: "carol", Role: "root", Password: goodPassword}, users.ErrInvalidRole},
 	}
 	for _, c := range cases {
@@ -198,64 +195,23 @@ func TestBootstrapAdmin(t *testing.T) {
 	st, svc := setup(t)
 
 	create(t, svc, "taken", "user")
-	if res, err := svc.BootstrapAdmin(ctx, "taken", "", goodPassword); err != nil || res != users.BootstrapSkippedUsernameTaken {
+	if res, err := svc.BootstrapAdmin(ctx, "taken", goodPassword); err != nil || res != users.BootstrapSkippedUsernameTaken {
 		t.Fatalf("taken username: %v %v", res, err)
 	}
-	if res, err := svc.BootstrapAdmin(ctx, "boss", "boss@example.com", goodPassword); err != nil || res != users.BootstrapCreated {
+	if res, err := svc.BootstrapAdmin(ctx, "boss", goodPassword); err != nil || res != users.BootstrapCreated {
 		t.Fatalf("first bootstrap: %v %v", res, err)
 	}
-	if res, err := svc.BootstrapAdmin(ctx, "boss2", "", goodPassword); err != nil || res != users.BootstrapSkippedAdminExists {
+	if res, err := svc.BootstrapAdmin(ctx, "boss2", goodPassword); err != nil || res != users.BootstrapSkippedAdminExists {
 		t.Fatalf("second bootstrap: %v %v", res, err)
 	}
 	var pe *password.PolicyError
 	st2, svc2 := setup(t)
 	_ = st2
-	if _, err := svc2.BootstrapAdmin(ctx, "boss", "", "weak"); !errors.As(err, &pe) {
+	if _, err := svc2.BootstrapAdmin(ctx, "boss", "weak"); !errors.As(err, &pe) {
 		t.Fatalf("weak bootstrap password: %v, want PolicyError", err)
 	}
 	if got := auditActions(t, st); got[len(got)-1] != "admin.user_created:system" {
 		t.Fatalf("bootstrap audit actor: %v", got)
-	}
-}
-
-func TestTokens(t *testing.T) {
-	ctx := context.Background()
-	st, svc := setup(t)
-	u, err := svc.Create(ctx, audit.CLI, users.CreateParams{Username: "bob", Role: "user", Password: goodPassword, Email: "bob@example.com"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	token, _, err := svc.IssuePasswordReset(ctx, "BOB@example.com", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stored string
-	_ = st.R.QueryRow(`SELECT password_reset_token FROM users WHERE id = ?`, u.ID).Scan(&stored)
-	if stored == token || len(stored) != 64 {
-		t.Fatalf("stored token %q; want the hex SHA-256 only", stored)
-	}
-	if err := svc.VerifyEmail(ctx, audit.System, token); !errors.Is(err, users.ErrInvalidToken) {
-		t.Fatalf("reset token used for verification: %v", err)
-	}
-	// A newer token replaces the older one.
-	token2, _, _ := svc.IssuePasswordReset(ctx, "bob@example.com", time.Hour)
-	if err := svc.ResetPassword(ctx, audit.System, token, "another-good-password"); !errors.Is(err, users.ErrInvalidToken) {
-		t.Fatalf("superseded token: %v", err)
-	}
-	if err := svc.ResetPassword(ctx, audit.System, token2, "another-good-password"); err != nil {
-		t.Fatal(err)
-	}
-
-	expired, _, _ := svc.IssuePasswordReset(ctx, "bob@example.com", -time.Minute)
-	if err := svc.ResetPassword(ctx, audit.System, expired, "a-third-good-password"); !errors.Is(err, users.ErrInvalidToken) {
-		t.Fatalf("expired token: %v", err)
-	}
-	if _, _, err := svc.IssuePasswordReset(ctx, "nobody@example.com", time.Hour); !errors.Is(err, users.ErrNotFound) {
-		t.Fatalf("unknown address: %v", err)
-	}
-	if err := svc.ResetPassword(ctx, audit.System, "", "a-third-good-password"); !errors.Is(err, users.ErrInvalidToken) {
-		t.Fatalf("empty token: %v", err)
 	}
 }
 
@@ -283,59 +239,14 @@ func TestRegister(t *testing.T) {
 	ctx := context.Background()
 	_, svc := setup(t)
 	u, first, err := svc.Register(ctx, audit.System, users.RegisterParams{Username: "root", Password: goodPassword})
-	if err != nil || !first || u.Role != "admin" || !u.EmailVerified {
+	if err != nil || !first || u.Role != "admin" {
 		t.Fatalf("first: %+v %v %v", u, first, err)
 	}
 	if _, _, err := svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Password: goodPassword}); !errors.Is(err, users.ErrRegistrationClosed) {
 		t.Fatalf("closed: %v", err)
 	}
-	if _, _, err := svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Password: goodPassword, Open: true, EmailEnabled: true}); !errors.Is(err, users.ErrEmailRequired) {
-		t.Fatalf("email required: %v", err)
-	}
-	u, first, err = svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Email: "b@x.io", Password: goodPassword, Open: true, EmailEnabled: true})
-	if err != nil || first || u.Role != "user" || u.EmailVerified {
+	u, first, err = svc.Register(ctx, audit.System, users.RegisterParams{Username: "bob", Password: goodPassword, Open: true})
+	if err != nil || first || u.Role != "user" {
 		t.Fatalf("open: %+v %v %v", u, first, err)
-	}
-}
-
-// Any password change cancels a pending reset link, so whoever holds the
-// link (someone in the user's mailbox, say) can't undo it.
-func TestPasswordChangeCancelsResetLink(t *testing.T) {
-	ctx := context.Background()
-	_, svc := setup(t)
-	u, err := svc.Create(ctx, audit.CLI, users.CreateParams{Username: "bob", Role: "user", Password: goodPassword, Email: "bob@example.com"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Create(ctx, audit.CLI, users.CreateParams{Username: "root", Role: "admin", Password: goodPassword}); err != nil {
-		t.Fatal(err)
-	}
-	current := goodPassword
-	for name, change := range map[string]func(pw string) error{
-		"own change": func(pw string) error {
-			_, err := svc.ChangePassword(ctx, audit.System, u.ID, current, pw, 0)
-			return err
-		},
-		"admin set": func(pw string) error {
-			_, err := svc.AdminSetPassword(ctx, audit.System, u.ID, "bob", pw, false)
-			return err
-		},
-		"cli set": func(pw string) error {
-			_, err := svc.SetPassword(ctx, audit.CLI, users.SetPasswordParams{Username: "bob", Password: pw})
-			return err
-		},
-	} {
-		token, _, err := svc.IssuePasswordReset(ctx, "bob@example.com", time.Hour)
-		if err != nil {
-			t.Fatal(err)
-		}
-		next := "changed-by-" + strings.ReplaceAll(name, " ", "-") + "-pw"
-		if err := change(next); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		current = next
-		if err := svc.ResetPassword(ctx, audit.System, token, "attacker-chosen-password"); !errors.Is(err, users.ErrInvalidToken) {
-			t.Fatalf("%s: the old reset link still works: %v", name, err)
-		}
 	}
 }

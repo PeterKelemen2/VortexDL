@@ -34,7 +34,7 @@ func (h *handlers) adminUserRoutes(mux *http.ServeMux) {
 // user has no active image or avatars are off.
 func (h *handlers) adminUserFrom(u users.AdminUser) adminUserJSON {
 	out := adminUserJSON{
-		ID: u.ID, Username: u.Username, Email: optEmail(u.Email), EmailVerified: u.EmailVerified,
+		ID: u.ID, Username: u.Username,
 		Role: u.Role, ActiveSessions: u.ActiveSessions, CreatedAt: u.CreatedAt.UTC(), UpdatedAt: u.UpdatedAt.UTC(),
 	}
 	if u.LastSeenAt != nil {
@@ -115,10 +115,9 @@ func (h *handlers) adminGetUser(w http.ResponseWriter, r *http.Request, _ *auth.
 }
 
 type adminUpdateRequest struct {
-	ConfirmUsername string    `json:"confirm_username"`
-	Username        *string   `json:"username"`
-	Email           optString `json:"email"`
-	Role            *string   `json:"role"`
+	ConfirmUsername string  `json:"confirm_username"`
+	Username        *string `json:"username"`
+	Role            *string `json:"role"`
 }
 
 func (h *handlers) adminUpdateUser(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -135,8 +134,8 @@ func (h *handlers) adminUpdateUser(w http.ResponseWriter, r *http.Request, p *au
 	if req.ConfirmUsername == "" {
 		f["confirm_username"] = "Type the user's current username to confirm."
 	}
-	if req.Username == nil && !req.Email.Set && req.Role == nil {
-		f["username"] = "Give a new username, email or role."
+	if req.Username == nil && req.Role == nil {
+		f["username"] = "Give a new username or role."
 	}
 	if len(f) > 0 {
 		writeValidation(w, f)
@@ -146,13 +145,6 @@ func (h *handlers) adminUpdateUser(w http.ResponseWriter, r *http.Request, p *au
 	if req.Username != nil {
 		name := strings.TrimSpace(*req.Username)
 		upd.Username = &name
-	}
-	if req.Email.Set {
-		email := ""
-		if !req.Email.Null {
-			email = req.Email.Value
-		}
-		upd.Email = &email
 	}
 	ci := auth.ClientInfoFrom(r.Context())
 	if _, err := h.deps.Users.AdminUpdate(r.Context(), p.Actor(ci), id, upd); err != nil {

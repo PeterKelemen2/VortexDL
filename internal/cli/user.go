@@ -212,7 +212,6 @@ func readPassword(pf passwordFlags, env Env) (pw string, generated bool, err err
 func cmdUserCreate(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("user create", "Create an account.", env)
 	username := fs.String("username", "", "username (3-64 characters: letters, digits, '_' or '-')")
-	email := fs.String("email", "", "email address (optional)")
 	role := fs.String("role", "user", "admin or user")
 	ifNotExists := fs.Bool("if-not-exists", false, "succeed without changes if the username already exists")
 	pf := addPasswordFlags(fs)
@@ -251,12 +250,10 @@ func cmdUserCreate(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	u, err := svc.Create(ctx, audit.CLI, users.CreateParams{
-		Username:      *username,
-		Email:         *email,
-		Role:          *role,
-		Password:      pw,
-		EmailVerified: true,
-		SkipPolicy:    *pf.force,
+		Username:   *username,
+		Role:       *role,
+		Password:   pw,
+		SkipPolicy: *pf.force,
 	})
 	if errors.Is(err, users.ErrUsernameTaken) && *ifNotExists {
 		fmt.Fprintf(env.Stderr, "User %q already exists; nothing changed.\n", *username)
@@ -375,13 +372,11 @@ func cmdUserRevokeSessions(ctx context.Context, args []string, env Env) error {
 }
 
 type userJSON struct {
-	ID            int64     `json:"id"`
-	Username      string    `json:"username"`
-	Email         *string   `json:"email"`
-	Role          string    `json:"role"`
-	EmailVerified bool      `json:"email_verified"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID        int64     `json:"id"`
+	Username  string    `json:"username"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func cmdUserList(ctx context.Context, args []string, env Env) error {
@@ -403,25 +398,17 @@ func cmdUserList(ctx context.Context, args []string, env Env) error {
 	if *asJSON {
 		out := make([]userJSON, 0, len(list))
 		for _, u := range list {
-			j := userJSON{ID: u.ID, Username: u.Username, Role: u.Role, EmailVerified: u.EmailVerified,
-				CreatedAt: u.CreatedAt.UTC(), UpdatedAt: u.UpdatedAt.UTC()}
-			if u.Email != "" {
-				j.Email = &u.Email
-			}
-			out = append(out, j)
+			out = append(out, userJSON{ID: u.ID, Username: u.Username, Role: u.Role,
+				CreatedAt: u.CreatedAt.UTC(), UpdatedAt: u.UpdatedAt.UTC()})
 		}
 		enc := json.NewEncoder(env.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(out)
 	}
 	tw := tabwriter.NewWriter(env.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tUSERNAME\tROLE\tEMAIL\tCREATED")
+	fmt.Fprintln(tw, "ID\tUSERNAME\tROLE\tCREATED")
 	for _, u := range list {
-		email := u.Email
-		if email == "" {
-			email = "-"
-		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", u.ID, u.Username, u.Role, email, u.CreatedAt.UTC().Format("2006-01-02"))
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", u.ID, u.Username, u.Role, u.CreatedAt.UTC().Format("2006-01-02"))
 	}
 	return tw.Flush()
 }

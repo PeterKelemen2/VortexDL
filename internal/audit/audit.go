@@ -30,10 +30,7 @@ const (
 	Logout             Action = "user.logout"
 	Register           Action = "user.register"
 	PasswordChanged    Action = "user.password_changed"
-	PasswordReset      Action = "user.password_reset"
 	UsernameChanged    Action = "user.username_changed"
-	EmailChanged       Action = "user.email_changed"
-	EmailVerified      Action = "user.email_verified"
 	OwnSessionsRevoked Action = "user.sessions_revoked"
 	AvatarChanged      Action = "user.avatar_changed"
 
@@ -50,8 +47,8 @@ const (
 // Actions lists every Action.
 var Actions = []Action{
 	UserCreated, UserUpdated, UserRoleChanged, UserPasswordSet, UserSessionsRevoked, UserDeleted,
-	Login, LoginFailed, Logout, Register, PasswordChanged, PasswordReset, UsernameChanged,
-	EmailChanged, EmailVerified, OwnSessionsRevoked, AvatarChanged,
+	Login, LoginFailed, Logout, Register, PasswordChanged, UsernameChanged,
+	OwnSessionsRevoked, AvatarChanged,
 	DestinationFolderCreated, JobCompletedToDestination,
 	YtdlpChecked, YtdlpInstalled, YtdlpInstallFailed, YtdlpActivated, YtdlpSettingsChanged,
 }

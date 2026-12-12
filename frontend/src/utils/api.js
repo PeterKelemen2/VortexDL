@@ -111,23 +111,6 @@ const api = {
     request('/auth/register', { method: 'POST', body: payload, authRedirect: false }),
   logout: () => request('/auth/logout', { method: 'POST', authRedirect: false }),
 
-  requestEmailVerification: (email) =>
-    request('/auth/verify-email/request', { method: 'POST', body: { email }, authRedirect: false }),
-  verifyEmail: (token) =>
-    request('/auth/verify-email', { method: 'POST', body: { token }, authRedirect: false }),
-  requestPasswordReset: (email) =>
-    request('/auth/password-reset/request', {
-      method: 'POST',
-      body: { email },
-      authRedirect: false,
-    }),
-  resetPassword: (token, newPassword) =>
-    request('/auth/password-reset', {
-      method: 'POST',
-      body: { token, new_password: newPassword },
-      authRedirect: false,
-    }),
-
   // --- Account ---
   // `probe` is for the start-up check: a 401 there just means "not logged in".
   getCurrentUser: ({ probe = false } = {}) => request('/auth/me', { authRedirect: !probe }),

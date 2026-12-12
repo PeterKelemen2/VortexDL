@@ -36,10 +36,6 @@ type Config struct {
 	MigrateOnStart bool
 	Bootstrap      BootstrapAdmin
 
-	// PublicURL is the address users open in the browser, for links in
-	// emails. Required when SMTP is configured.
-	PublicURL string
-
 	// RegistrationMode is first-user, open or disabled.
 	RegistrationMode string
 	// CookieSecure is auto, true or false.
@@ -49,11 +45,6 @@ type Config struct {
 	TrustedProxies     []netip.Prefix
 	SessionIdleTimeout time.Duration
 	SessionMaxLifetime time.Duration
-
-	SMTP                     SMTP
-	RequireEmailVerification bool
-	EmailVerificationTTL     time.Duration
-	PasswordResetTTL         time.Duration
 
 	RateLimits RateLimits
 
@@ -75,7 +66,6 @@ const (
 // BootstrapAdmin is the optional initial admin account from INITIAL_ADMIN_*.
 type BootstrapAdmin struct {
 	Username string
-	Email    string
 	Password string
 	// PasswordFileMissing is set when INITIAL_ADMIN_PASSWORD_FILE names a
 	// file that doesn't exist. Admins often delete it once the account
@@ -86,7 +76,7 @@ type BootstrapAdmin struct {
 
 // Enabled reports whether any INITIAL_ADMIN_* variable is set.
 func (b BootstrapAdmin) Enabled() bool {
-	return b.Username != "" || b.Email != "" || b.Password != ""
+	return b.Username != "" || b.Password != ""
 }
 
 // Validate checks that the bootstrap settings are complete.
@@ -100,29 +90,6 @@ func (b BootstrapAdmin) Validate() error {
 	return nil
 }
 
-// SMTP security modes.
-const (
-	SMTPStartTLS = "starttls"
-	SMTPTLS      = "tls"
-	SMTPNone     = "none"
-)
-
-// SMTP configures outgoing email. Email features are off when Host is empty.
-type SMTP struct {
-	Host     string
-	Port     int
-	Username string
-	Password string
-	// Security is starttls, tls (implicit TLS, usually port 465) or none.
-	Security string
-	From     string
-	FromName string
-	Timeout  time.Duration
-}
-
-// Enabled reports whether email can be sent.
-func (s SMTP) Enabled() bool { return s.Host != "" }
-
 // Rate is "Count requests per Per".
 type Rate struct {
 	Count int
@@ -132,12 +99,10 @@ type Rate struct {
 // RateLimits are the per-IP limits on unauthenticated endpoints, plus the
 // per-user limit on new download jobs.
 type RateLimits struct {
-	Enabled           bool
-	Login             Rate
-	Register          Rate
-	PasswordReset     Rate
-	EmailVerification Rate
-	Download          Rate
+	Enabled  bool
+	Login    Rate
+	Register Rate
+	Download Rate
 }
 
 // Filename modes.
@@ -255,7 +220,6 @@ func Load(getenv func(string) string) (Config, error) {
 
 	c.Bootstrap = BootstrapAdmin{
 		Username: r.str("INITIAL_ADMIN_USERNAME", ""),
-		Email:    r.str("INITIAL_ADMIN_EMAIL", ""),
 	}
 	if f := getenv("INITIAL_ADMIN_PASSWORD_FILE"); f != "" && getenv("INITIAL_ADMIN_PASSWORD") == "" {
 		if _, err := os.Stat(f); errors.Is(err, fs.ErrNotExist) {
@@ -273,7 +237,6 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	c.loadAuth(&r)
-	c.loadEmail(&r)
 	c.loadRateLimits(&r)
 	c.loadDownloads(&r)
 	c.loadYtdlp(&r)
@@ -283,6 +246,15 @@ func Load(getenv func(string) string) (Config, error) {
 		"REMOTE_SECRET_KEY", "SSH_CONNECT_TIMEOUT", "REMOTE_BROWSE_MAX_ENTRIES", "APP_VERSION"} {
 		if getenv(name) != "" {
 			c.warn(name + " is no longer used and can be removed")
+		}
+	}
+	// VortexDL sends no email: admins reset passwords with the CLI.
+	for _, name := range []string{"SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_SECURITY",
+		"SMTP_USE_SSL", "SMTP_USE_TLS", "SMTP_TIMEOUT", "EMAIL_FROM", "EMAIL_FROM_NAME", "REQUIRE_EMAIL_VERIFICATION",
+		"EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS", "PASSWORD_RESET_TOKEN_EXPIRE_MINUTES", "RATE_LIMIT_PASSWORD_RESET",
+		"RATE_LIMIT_EMAIL_VERIFICATION", "INITIAL_ADMIN_EMAIL", "PUBLIC_URL", "FRONTEND_URL"} {
+		if getenv(name) != "" {
+			c.warn(name + " is no longer used and can be removed: VortexDL sends no email")
 		}
 	}
 
@@ -335,75 +307,12 @@ func (c *Config) loadAuth(r *reader) {
 	}
 }
 
-func (c *Config) loadEmail(r *reader) {
-	s := SMTP{
-		Host:     r.str("SMTP_HOST", ""),
-		Username: r.str("SMTP_USERNAME", ""),
-		Password: r.str("SMTP_PASSWORD", ""),
-		Security: strings.ToLower(r.str("SMTP_SECURITY", "")),
-		From:     r.str("EMAIL_FROM", ""),
-		FromName: r.str("EMAIL_FROM_NAME", "VortexDL"),
-	}
-	if s.Security == "" {
-		// Python-era flags: SMTP_USE_SSL (implicit TLS) and SMTP_USE_TLS (STARTTLS, default on).
-		switch {
-		case r.boolean("SMTP_USE_SSL", false):
-			s.Security = SMTPTLS
-		case !r.boolean("SMTP_USE_TLS", true):
-			s.Security = SMTPNone
-		default:
-			s.Security = SMTPStartTLS
-		}
-	}
-	defaultPort := 587
-	if s.Security == SMTPTLS {
-		defaultPort = 465
-	}
-	s.Port = r.integer("SMTP_PORT", defaultPort)
-	s.Timeout = r.secondsOrDuration("SMTP_TIMEOUT", 10*time.Second)
-	c.SMTP = s
-
-	c.RequireEmailVerification = r.boolean("REQUIRE_EMAIL_VERIFICATION", false)
-	c.EmailVerificationTTL = time.Duration(r.integer("EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS", 24)) * time.Hour
-	c.PasswordResetTTL = time.Duration(r.integer("PASSWORD_RESET_TOKEN_EXPIRE_MINUTES", 30)) * time.Minute
-
-	c.PublicURL = strings.TrimRight(r.str("PUBLIC_URL", ""), "/")
-	if c.PublicURL == "" {
-		if legacy := strings.TrimRight(r.str("FRONTEND_URL", ""), "/"); legacy != "" {
-			c.PublicURL = legacy
-			c.warn("FRONTEND_URL is deprecated; set PUBLIC_URL=" + legacy + " instead")
-		}
-	}
-
-	if !s.Enabled() {
-		return
-	}
-	switch s.Security {
-	case SMTPStartTLS, SMTPTLS, SMTPNone:
-	default:
-		r.fail(fmt.Errorf("SMTP_SECURITY must be starttls, tls or none, got %q", s.Security))
-	}
-	if s.From == "" {
-		r.fail(errors.New("EMAIL_FROM is required when SMTP_HOST is set"))
-	}
-	if c.PublicURL == "" {
-		r.fail(errors.New("PUBLIC_URL is required when SMTP_HOST is set, for the links in emails (for example http://192.168.1.10:8080)"))
-	} else if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
-		r.fail(fmt.Errorf("PUBLIC_URL must be an http(s) URL without query or fragment, got %q", c.PublicURL))
-	}
-	if s.Security == SMTPNone && s.Username != "" {
-		c.warn("SMTP_SECURITY=none with SMTP_USERNAME: the SMTP password will only be sent to localhost")
-	}
-}
-
 func (c *Config) loadRateLimits(r *reader) {
 	c.RateLimits = RateLimits{
-		Enabled:           r.boolean("RATE_LIMIT_ENABLED", true),
-		Login:             r.rate("RATE_LIMIT_LOGIN", Rate{5, time.Minute}),
-		Register:          r.rate("RATE_LIMIT_REGISTER", Rate{5, time.Minute}),
-		PasswordReset:     r.rate("RATE_LIMIT_PASSWORD_RESET", Rate{5, time.Hour}),
-		EmailVerification: r.rate("RATE_LIMIT_EMAIL_VERIFICATION", Rate{5, time.Hour}),
-		Download:          r.rate("RATE_LIMIT_DOWNLOAD", Rate{20, time.Minute}),
+		Enabled:  r.boolean("RATE_LIMIT_ENABLED", true),
+		Login:    r.rate("RATE_LIMIT_LOGIN", Rate{5, time.Minute}),
+		Register: r.rate("RATE_LIMIT_REGISTER", Rate{5, time.Minute}),
+		Download: r.rate("RATE_LIMIT_DOWNLOAD", Rate{20, time.Minute}),
 	}
 }
 
@@ -736,15 +645,6 @@ func ParseSize(s string) (int64, error) {
 		return 0, fmt.Errorf("%q is not a size (examples: 0, 500MB, 20GiB)", s)
 	}
 	return int64(f * mult), nil
-}
-
-// secondsOrDuration accepts a plain number of seconds (the Python format) or a duration.
-func (r *reader) secondsOrDuration(name string, def time.Duration) time.Duration {
-	v := strings.TrimSpace(r.str(name, ""))
-	if n, err := strconv.Atoi(v); err == nil && n > 0 {
-		return time.Duration(n) * time.Second
-	}
-	return r.duration(name, def)
 }
 
 func (r *reader) rate(name string, def Rate) Rate {

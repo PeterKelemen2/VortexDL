@@ -15,7 +15,6 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/config"
 	"github.com/PeterKelemen2/VortexDL/internal/events"
 	"github.com/PeterKelemen2/VortexDL/internal/jobs"
-	"github.com/PeterKelemen2/VortexDL/internal/mail"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/manager"
 )
@@ -37,10 +36,8 @@ type Deps struct {
 	Users    *users.Service
 	Sessions *auth.Sessions
 	Proxies  auth.ProxyResolver
-	// Mailer is nil when SMTP isn't configured; email features are then off.
-	Mailer *mail.Mailer
-	Auth   AuthSettings
-	Limits Limits
+	Auth     AuthSettings
+	Limits   Limits
 
 	// Jobs and Hub serve the download endpoints and /events; both nil
 	// leaves them out.
@@ -60,22 +57,14 @@ type Deps struct {
 
 // AuthSettings are the account-related settings handlers need.
 type AuthSettings struct {
-	AppName                  string
-	RegistrationMode         string
-	PublicURL                string
-	RequireEmailVerification bool
-	EmailVerificationTTL     time.Duration
-	PasswordResetTTL         time.Duration
+	RegistrationMode string
 	// CookieSecure is auto, true or false; it also decides HSTS.
 	CookieSecure string
 }
 
 // Limits throttle unauthenticated endpoints and password guessing.
 type Limits struct {
-	Login, Register, PasswordReset, EmailVerification *auth.Limiter
-	// PerAddress allows one email per address per period, so the forms
-	// can't be used to flood someone's inbox.
-	PerAddress *auth.Limiter
+	Login, Register *auth.Limiter
 	// Accounts slows down repeated wrong passwords per account.
 	Accounts *auth.Backoff
 	// Download limits new jobs per user.
@@ -128,10 +117,6 @@ func (h *handlers) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /auth/register", h.register)
 	mux.HandleFunc("POST /auth/login", h.login)
 	mux.HandleFunc("POST /auth/logout", h.logout)
-	mux.HandleFunc("POST /auth/verify-email/request", h.requestEmailVerification)
-	mux.HandleFunc("POST /auth/verify-email", h.verifyEmail)
-	mux.HandleFunc("POST /auth/password-reset/request", h.requestPasswordReset)
-	mux.HandleFunc("POST /auth/password-reset", h.resetPassword)
 
 	mux.HandleFunc("GET /auth/me", h.user(h.getMe))
 	mux.HandleFunc("PATCH /auth/me", h.user(h.updateMe))

@@ -15,12 +15,10 @@ import (
 // destinations or yt-dlp must be audited and asserted with expectAudit
 // instead.
 var auditExempt = map[string]string{
-	"requestEmailVerification": "only emails a link; the account changes when the link is used, which verifyEmail audits",
-	"requestPasswordReset":     "only emails a link; the password changes when the link is used, which resetPassword audits",
-	"cancelJob":                "acts on the caller's own job only; the job's history (status, finished_at, error) is the record",
-	"retryJob":                 "acts on the caller's own job only; the job's history (status, finished_at, error) is the record",
-	"deleteJob":                "acts on the caller's own stopped job only; it removes that job's record and device files, nothing shared or security-relevant",
-	"dismissYtdlpUpdate":       "a per-admin display preference (hides the update banner); changes no setting",
+	"cancelJob":          "acts on the caller's own job only; the job's history (status, finished_at, error) is the record",
+	"retryJob":           "acts on the caller's own job only; the job's history (status, finished_at, error) is the record",
+	"deleteJob":          "acts on the caller's own stopped job only; it removes that job's record and device files, nothing shared or security-relevant",
+	"dismissYtdlpUpdate": "a per-admin display preference (hides the update banner); changes no setting",
 }
 
 // specPath is api/openapi.yaml, relative to this package.

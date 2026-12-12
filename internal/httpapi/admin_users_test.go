@@ -62,7 +62,7 @@ func expectFields(t *testing.T, r resp, names ...string) {
 // expectAdminUser checks that body has exactly the AdminUser fields.
 func expectAdminUser(t *testing.T, body map[string]any) {
 	t.Helper()
-	want := []string{"id", "username", "email", "email_verified", "role", "avatar_url", "active_sessions", "last_seen_at", "created_at", "updated_at"}
+	want := []string{"id", "username", "role", "avatar_url", "active_sessions", "last_seen_at", "created_at", "updated_at"}
 	if len(body) != len(want) {
 		t.Fatalf("AdminUser has %d fields, want %d: %v", len(body), len(want), body)
 	}
@@ -120,10 +120,10 @@ func TestAdminUserRoutesAccess(t *testing.T) {
 func TestAdminListAndGetUsers(t *testing.T) {
 	s := newStack(t, stackOpts{})
 	admin := setupAdmin(t, s)
-	r := admin.must(201, "POST", "/admin/users", map[string]any{"username": "Carol_1", "email": "carol@example.com", "role": "user", "password": pw})
+	r := admin.must(201, "POST", "/admin/users", map[string]any{"username": "Carol_1", "role": "user", "password": pw})
 	created := r.body["user"].(map[string]any)
 	expectAdminUser(t, created)
-	if created["avatar_url"] != nil || created["active_sessions"] != float64(0) || created["last_seen_at"] != nil || created["email"] != "carol@example.com" {
+	if created["avatar_url"] != nil || created["active_sessions"] != float64(0) || created["last_seen_at"] != nil {
 		t.Fatalf("created: %v", created)
 	}
 	s.expectAudit("adminCreateUser", audit.UserCreated, s.userID("admin"), audit.UserTarget(s.userID("Carol_1")))
@@ -148,7 +148,7 @@ func TestAdminListAndGetUsers(t *testing.T) {
 
 	r = admin.must(200, "GET", userPath(carolID, ""), nil)
 	expectAdminUser(t, r.body)
-	if r.body["username"] != "Carol_1" || r.body["role"] != "user" || r.body["email_verified"] != true ||
+	if r.body["username"] != "Carol_1" || r.body["role"] != "user" ||
 		r.body["active_sessions"] != float64(1) || r.body["last_seen_at"] == nil ||
 		r.body["avatar_url"] != avatars.URL(imgID, "avatar", updated) {
 		t.Fatalf("get: %v", r.body)
@@ -171,7 +171,7 @@ func TestAdminListAndGetUsers(t *testing.T) {
 	for q, want := range map[string]string{
 		"carol":       "Carol_1,Carol1",
 		"CAROL_":      "Carol_1",
-		"EXAMPLE.com": "Carol_1",
+		"EXAMPLE.com": "", // only usernames are searched
 		"%":           "",
 		"zzz":         "",
 	} {
@@ -202,7 +202,7 @@ func TestAdminUpdateUserHTTP(t *testing.T) {
 	adminID := s.userID("admin")
 	bob := s.addUser(admin, "bob", "user")
 	bobID := s.userID("bob")
-	admin.must(201, "POST", "/admin/users", map[string]any{"username": "taken", "email": "taken@example.com", "role": "user", "password": pw})
+	admin.must(201, "POST", "/admin/users", map[string]any{"username": "taken", "role": "user", "password": pw})
 	p := userPath(bobID, "")
 
 	// Refused requests change nothing and audit nothing.
@@ -210,36 +210,31 @@ func TestAdminUpdateUserHTTP(t *testing.T) {
 	expectFields(t, admin.do("PATCH", p, map[string]any{"confirm_username": "bob"}), "username")
 	expectCode(t, admin.do("PATCH", p, map[string]any{"confirm_username": "Bob", "username": "bobby"}), 422, "confirmation_mismatch")
 	expectFields(t, admin.do("PATCH", p, map[string]any{"confirm_username": "bob", "username": "b!"}), "username")
-	expectFields(t, admin.do("PATCH", p, map[string]any{"confirm_username": "bob", "email": "nope"}), "email")
 	expectFields(t, admin.do("PATCH", p, map[string]any{"confirm_username": "bob", "role": "root"}), "role")
 	expectCode(t, admin.do("PATCH", p, map[string]any{"confirm_username": "bob", "username": "taken"}), 409, "username_taken")
-	expectCode(t, admin.do("PATCH", p, map[string]any{"confirm_username": "bob", "email": "taken@example.com"}), 409, "email_taken")
+	expectCode(t, admin.do("PATCH", p, map[string]any{"confirm_username": "bob", "email": "bob@example.com"}), 400, "invalid_request")
 	expectCode(t, admin.do("PATCH", p, map[string]any{"confirm_username": "bob", "password": "x"}), 400, "invalid_request")
 	if n := s.auditCount(audit.UserUpdated) + s.auditCount(audit.UserRoleChanged); n != 0 {
 		t.Fatalf("refused updates wrote %d audit rows", n)
 	}
 	bob.must(200, "GET", "/auth/me", nil)
 
-	// Rename and set an email: bob stays signed in.
-	r := admin.must(200, "PATCH", p, map[string]any{"confirm_username": "bob", "username": " bobby ", "email": "Bobby@Example.com"})
+	// A rename: bob stays signed in.
+	r := admin.must(200, "PATCH", p, map[string]any{"confirm_username": "bob", "username": " bobby "})
 	expectAdminUser(t, r.body)
-	if r.body["username"] != "bobby" || r.body["email"] != "bobby@example.com" || r.body["email_verified"] != true || r.body["active_sessions"] != float64(1) {
+	if r.body["username"] != "bobby" || r.body["active_sessions"] != float64(1) {
 		t.Fatalf("rename: %v", r.body)
 	}
 	d := s.expectAudit("adminUpdateUser", audit.UserUpdated, adminID, audit.UserTarget(bobID)).Details
-	if d["old_username"] != "bob" || d["new_username"] != "bobby" || len(d["fields"].([]any)) != 2 {
+	if d["old_username"] != "bob" || d["new_username"] != "bobby" || len(d["fields"].([]any)) != 1 {
 		t.Fatalf("update audit: %v", d)
 	}
 	bob.must(200, "GET", "/auth/me", nil)
 
 	// Same values again: 200, no audit row.
-	admin.must(200, "PATCH", p, map[string]any{"confirm_username": "bobby", "username": "bobby", "email": "bobby@example.com", "role": "user"})
+	admin.must(200, "PATCH", p, map[string]any{"confirm_username": "bobby", "username": "bobby", "role": "user"})
 	if s.auditCount(audit.UserUpdated) != 1 || s.auditCount(audit.UserRoleChanged) != 0 {
 		t.Fatal("a no-op update was audited")
-	}
-	// email: null removes the address.
-	if r := admin.must(200, "PATCH", p, map[string]any{"confirm_username": "bobby", "email": nil}); r.body["email"] != nil {
-		t.Fatalf("remove email: %v", r.body)
 	}
 
 	// Promotion ends bob's sessions at once: requests get 401 and the

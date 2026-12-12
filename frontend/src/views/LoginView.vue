@@ -31,11 +31,7 @@ async function onLogin() {
     await new Promise((resolve) => setTimeout(resolve, 1000))
     await router.push(redirectTarget())
   } catch (e) {
-    if (e.code === 'email_not_verified') {
-      error.value = 'Please verify your email address first. Check your inbox for the link.'
-    } else {
-      error.value = e.message || 'Login failed.'
-    }
+    error.value = e.message || 'Login failed.'
   } finally {
     loading.value = false
   }
@@ -68,10 +64,8 @@ async function onLogin() {
         </button>
         <div v-if="error" class="text-red-600 text-center font-medium">{{ error }}</div>
         <div v-if="success" class="text-green-600 text-center font-medium">{{ success }}</div>
-        <div v-if="auth.setup.email_enabled" class="text-center mt-2">
-          <router-link to="/forgot-password" class="text-blue-600 hover:underline"
-            >Forgot your password?</router-link
-          >
+        <div class="text-center mt-2 text-sm text-slate-600 dark:text-slate-300">
+          Forgot your password? Ask an admin.
         </div>
         <div v-if="auth.setup.registration_open" class="text-center mt-2">
           <router-link to="/register" class="text-blue-600 hover:underline"

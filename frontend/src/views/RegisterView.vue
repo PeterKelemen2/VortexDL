@@ -9,7 +9,7 @@ import { usePasswordStrength } from '@/composables/usePasswordStrength'
 
 const router = useRouter()
 const auth = useAuthStore()
-const form = ref({ username: '', email: '', password: '', password_confirm: '' })
+const form = ref({ username: '', password: '', password_confirm: '' })
 const loading = ref(false)
 const error = ref('')
 const success = ref('')
@@ -20,10 +20,6 @@ const { isPasswordValid } = usePasswordStrength(computed(() => form.value.passwo
 
 // First run: this page creates the admin account.
 const isSetup = computed(() => auth.setup.needs_setup)
-// The email field is shown only when the server can send mail. It's required
-// then, except for the first (admin) account.
-const showEmail = computed(() => auth.setup.email_enabled)
-const emailRequired = computed(() => auth.setup.email_enabled && !auth.setup.needs_setup)
 
 const showConfirmMismatch = computed(
   () =>
@@ -36,7 +32,6 @@ const canSubmit = computed(() => {
   return (
     !loading.value &&
     form.value.username &&
-    (!emailRequired.value || form.value.email) &&
     form.value.password &&
     form.value.password_confirm &&
     form.value.password === form.value.password_confirm &&
@@ -53,17 +48,10 @@ async function onRegister() {
     if (form.value.password !== form.value.password_confirm) {
       throw new Error('Passwords do not match')
     }
-    const res = await auth.register({
+    await auth.register({
       username: form.value.username.trim(),
       password: form.value.password,
-      email: showEmail.value ? form.value.email.trim() : '',
     })
-    if (!res.logged_in) {
-      success.value = res.verification_required
-        ? 'Account created. Check your inbox and click the verification link, then log in.'
-        : 'Account created. You can now log in.'
-      return
-    }
     success.value = wasSetup
       ? 'Admin account created! Redirecting...'
       : 'Registration successful! Redirecting...'
@@ -95,14 +83,6 @@ async function onRegister() {
       </p>
       <form @submit.prevent="onRegister" class="space-y-5">
         <TextInput v-model="form.username" label="Username" autocomplete="username" required />
-        <TextInput
-          v-if="showEmail"
-          v-model="form.email"
-          :label="emailRequired ? 'Email' : 'Email (optional)'"
-          type="email"
-          autocomplete="email"
-          :required="emailRequired"
-        />
         <div>
           <PasswordInput
             v-model="form.password"

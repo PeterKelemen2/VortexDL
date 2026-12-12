@@ -44,7 +44,7 @@ func fromAdminRow(r store.AdminUser) AdminUser {
 }
 
 // AdminList returns a page of users ordered by ID and the number of users
-// that match search (a case-insensitive substring of username or email).
+// that match search (a case-insensitive substring of the username).
 func (s *Service) AdminList(ctx context.Context, search string, page, pageSize int) ([]AdminUser, int, error) {
 	rows, total, err := store.ListAdminUsers(ctx, s.st.R, search, store.NewTime(s.now()), pageSize, (page-1)*pageSize)
 	if err != nil {
@@ -103,13 +103,11 @@ func checkNotLastAdmin(ctx context.Context, q store.Querier, u store.User) error
 	return nil
 }
 
-// AdminUpdate is an admin's change to a user. Nil fields are left alone;
-// an empty Email removes the address.
+// AdminUpdate is an admin's change to a user. Nil fields are left alone.
 type AdminUpdate struct {
 	// ConfirmUsername must equal the user's current username.
 	ConfirmUsername string
 	Username        *string
-	Email           *string
 	Role            *string
 }
 
@@ -121,24 +119,16 @@ type AdminUpdateResult struct {
 	SessionsRevoked int64
 }
 
-// AdminUpdate renames a user, changes or removes their email, or changes
-// their role. Only fields that differ from the current values count: a
-// request that changes nothing succeeds and audits nothing.
+// AdminUpdate renames a user or changes their role. Only fields that differ
+// from the current values count: a request that changes nothing succeeds
+// and audits nothing.
 //
-// An email an admin sets counts as verified, like on accounts admins
-// create. A role change revokes all of the user's sessions, and demoting
-// the last admin returns ErrLastAdmin.
+// A role change revokes all of the user's sessions, and demoting the last
+// admin returns ErrLastAdmin.
 func (s *Service) AdminUpdate(ctx context.Context, actor audit.Actor, id int64, p AdminUpdate) (AdminUpdateResult, error) {
 	var res AdminUpdateResult
 	if p.Username != nil {
 		if err := ValidateUsername(*p.Username); err != nil {
-			return res, err
-		}
-	}
-	var email string
-	if p.Email != nil {
-		var err error
-		if email, err = NormalizeEmail(*p.Email); err != nil {
 			return res, err
 		}
 	}
@@ -158,7 +148,7 @@ func (s *Service) AdminUpdate(ctx context.Context, actor audit.Actor, id int64, 
 		var changed []string
 		details := map[string]any{}
 		if p.Username != nil && *p.Username != u.Username {
-			if err := checkUnique(ctx, tx, *p.Username, "", id); err != nil {
+			if err := checkUnique(ctx, tx, *p.Username, id); err != nil {
 				return err
 			}
 			if err := store.UpdateUsername(ctx, tx, id, *p.Username, store.NewTime(now)); err != nil {
@@ -166,20 +156,6 @@ func (s *Service) AdminUpdate(ctx context.Context, actor audit.Actor, id int64, 
 			}
 			changed = append(changed, "username")
 			details["old_username"], details["new_username"] = u.Username, *p.Username
-		}
-		if p.Email != nil && email != u.Email.String {
-			if err := checkUnique(ctx, tx, "", email, id); err != nil {
-				return err
-			}
-			if err := store.UpdateEmail(ctx, tx, id, sql.NullString{String: email, Valid: email != ""}, true, store.NewTime(now)); err != nil {
-				return err
-			}
-			// A reset link sent to the old address must not keep working.
-			if err := store.SetToken(ctx, tx, store.TokenPasswordReset, id, "", sql.Null[store.Time]{}); err != nil {
-				return err
-			}
-			changed = append(changed, "email")
-			details["email_removed"] = email == ""
 		}
 		if len(changed) > 0 {
 			details["fields"] = changed

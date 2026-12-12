@@ -20,7 +20,6 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/httpapi"
 	"github.com/PeterKelemen2/VortexDL/internal/jobs"
 	"github.com/PeterKelemen2/VortexDL/internal/library"
-	"github.com/PeterKelemen2/VortexDL/internal/mail"
 	"github.com/PeterKelemen2/VortexDL/internal/reaper"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/users"
@@ -70,20 +69,10 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	sessions := auth.NewSessions(st, cfg.SessionIdleTimeout, cfg.SessionMaxLifetime, cfg.CookieSecure, log)
 	rl := cfg.RateLimits
 	limits := httpapi.Limits{
-		Login:             auth.NewLimiter(rl.Login.Count, rl.Login.Per, rl.Enabled),
-		Register:          auth.NewLimiter(rl.Register.Count, rl.Register.Per, rl.Enabled),
-		PasswordReset:     auth.NewLimiter(rl.PasswordReset.Count, rl.PasswordReset.Per, rl.Enabled),
-		EmailVerification: auth.NewLimiter(rl.EmailVerification.Count, rl.EmailVerification.Per, rl.Enabled),
-		PerAddress:        auth.NewLimiter(1, 2*time.Minute, rl.Enabled),
-		Accounts:          auth.NewBackoff(),
-		Download:          auth.NewLimiter(rl.Download.Count, rl.Download.Per, rl.Enabled),
-	}
-	var mailer *mail.Mailer
-	if cfg.SMTP.Enabled() {
-		mailer = mail.NewMailer(mail.NewSMTPSender(cfg.SMTP), log)
-		log.Info("email enabled", "smtp_host", cfg.SMTP.Host, "security", cfg.SMTP.Security)
-	} else {
-		log.Info("email disabled (SMTP_HOST not set): no verification or password-reset emails")
+		Login:    auth.NewLimiter(rl.Login.Count, rl.Login.Per, rl.Enabled),
+		Register: auth.NewLimiter(rl.Register.Count, rl.Register.Per, rl.Enabled),
+		Accounts: auth.NewBackoff(),
+		Download: auth.NewLimiter(rl.Download.Count, rl.Download.Per, rl.Enabled),
 	}
 	if len(cfg.TrustedProxies) == 0 {
 		log.Info("no TRUSTED_PROXIES: client IPs are the connection peers and X-Forwarded-* headers are ignored")
@@ -148,16 +137,10 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			Users:    svc,
 			Sessions: sessions,
 			Proxies:  auth.ProxyResolver{Trusted: cfg.TrustedProxies},
-			Mailer:   mailer,
 			Limits:   limits,
 			Auth: httpapi.AuthSettings{
-				AppName:                  "VortexDL",
-				RegistrationMode:         cfg.RegistrationMode,
-				PublicURL:                cfg.PublicURL,
-				RequireEmailVerification: cfg.RequireEmailVerification,
-				EmailVerificationTTL:     cfg.EmailVerificationTTL,
-				PasswordResetTTL:         cfg.PasswordResetTTL,
-				CookieSecure:             cfg.CookieSecure,
+				RegistrationMode: cfg.RegistrationMode,
+				CookieSecure:     cfg.CookieSecure,
 			},
 			Jobs:    jobSvc,
 			Hub:     hub,
@@ -198,11 +181,6 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err := jobSvc.Stop(shutdownCtx); err != nil {
 		log.Warn("shutdown: workers did not stop in time", "err", err)
 	}
-	if mailer != nil {
-		if err := mailer.Wait(shutdownCtx); err != nil {
-			log.Warn("shutdown: some emails may not have been sent", "err", err)
-		}
-	}
 	log.Info("stopped")
 	return nil
 }
@@ -219,7 +197,7 @@ func bootstrapAdmin(ctx context.Context, svc *users.Service, b config.BootstrapA
 		log.Debug("initial admin not created: an admin exists (INITIAL_ADMIN_PASSWORD_FILE is gone and no longer needed)")
 		return nil
 	}
-	res, err := svc.BootstrapAdmin(ctx, b.Username, b.Email, b.Password)
+	res, err := svc.BootstrapAdmin(ctx, b.Username, b.Password)
 	if err != nil {
 		return fmt.Errorf("create initial admin from INITIAL_ADMIN_*: %w", err)
 	}
@@ -305,7 +283,7 @@ func janitor(ctx context.Context, sessions *auth.Sessions, limits httpapi.Limits
 		} else if n > 0 {
 			log.Info("expired sessions deleted", "count", n)
 		}
-		for _, l := range []*auth.Limiter{limits.Login, limits.Register, limits.PasswordReset, limits.EmailVerification, limits.PerAddress, limits.Download} {
+		for _, l := range []*auth.Limiter{limits.Login, limits.Register, limits.Download} {
 			l.Prune()
 		}
 		limits.Accounts.Prune()

@@ -26,7 +26,7 @@ type AdminUser struct {
 // adminUserSelect is one query for the whole page: the session figures are
 // correlated subqueries and the image is a join (a user has at most one
 // active image, ux_user_images_active), so there is no query per user.
-const adminUserSelect = `SELECT u.id, u.username, u.email, u.hashed_password, r.name, u.is_verified, u.created_at, u.updated_at,
+const adminUserSelect = `SELECT u.id, u.username, u.hashed_password, r.name, u.created_at, u.updated_at,
 	(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND ` + activeSession + `),
 	(SELECT max(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id),
 	i.id, i.updated_at
@@ -35,7 +35,7 @@ LEFT JOIN user_images i ON i.user_id = u.id AND i.is_active = 1 AND i.storage_ve
 
 func scanAdminUser(row interface{ Scan(...any) error }) (AdminUser, error) {
 	var a AdminUser
-	err := row.Scan(&a.ID, &a.Username, &a.Email, &a.PasswordHash, &a.Role, &a.EmailVerified, &a.CreatedAt, &a.UpdatedAt,
+	err := row.Scan(&a.ID, &a.Username, &a.PasswordHash, &a.Role, &a.CreatedAt, &a.UpdatedAt,
 		&a.ActiveSessions, &a.LastSeenAt, &a.AvatarID, &a.AvatarUpdatedAt)
 	return a, err
 }
@@ -45,13 +45,13 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // ListAdminUsers returns a page of users ordered by ID, and how many users
 // match. search, if not empty, is a case-insensitive substring of the
-// username or the email.
+// username.
 func ListAdminUsers(ctx context.Context, q Querier, search string, now Time, limit, offset int) ([]AdminUser, int, error) {
 	where, args := `1 = 1`, []any{}
 	if search != "" {
 		pat := "%" + likeEscaper.Replace(strings.ToLower(search)) + "%"
-		where = `(lower(u.username) LIKE ? ESCAPE '\' OR lower(coalesce(u.email, '')) LIKE ? ESCAPE '\')`
-		args = append(args, pat, pat)
+		where = `lower(u.username) LIKE ? ESCAPE '\'`
+		args = append(args, pat)
 	}
 	var total int
 	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM users u WHERE `+where, args...).Scan(&total); err != nil {

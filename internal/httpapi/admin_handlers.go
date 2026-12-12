@@ -11,7 +11,6 @@ import (
 
 type adminCreateUserRequest struct {
 	Username         string  `json:"username"`
-	Email            *string `json:"email"`
 	Role             string  `json:"role"`
 	Password         *string `json:"password"`
 	GeneratePassword bool    `json:"generate_password"`
@@ -36,17 +35,11 @@ func (h *handlers) adminCreateUser(w http.ResponseWriter, r *http.Request, p *au
 	} else {
 		pw = *req.Password
 	}
-	email := ""
-	if req.Email != nil {
-		email = *req.Email
-	}
 	ci := auth.ClientInfoFrom(r.Context())
 	u, err := h.deps.Users.Create(r.Context(), p.Actor(ci), users.CreateParams{
-		Username:      strings.TrimSpace(req.Username),
-		Email:         email,
-		Role:          req.Role,
-		Password:      pw,
-		EmailVerified: true, // an admin vouches for the accounts they create
+		Username: strings.TrimSpace(req.Username),
+		Role:     req.Role,
+		Password: pw,
 	})
 	if err != nil {
 		h.serviceError(w, r, err, "password")

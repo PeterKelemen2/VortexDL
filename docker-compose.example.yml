@@ -34,12 +34,9 @@ services:
       DESTINATIONS: "Videos=/media/videos,Music=/media/music"
       # Creates the first admin on the first start.
       INITIAL_ADMIN_USERNAME: admin
-      INITIAL_ADMIN_EMAIL: admin@example.com
       INITIAL_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
       # Time zone for the nightly yt-dlp update check.
       TZ: UTC
-      # The address users open, needed for links in emails (with SMTP_HOST).
-      # PUBLIC_URL: http://192.168.1.10:8080
       # Set when a reverse proxy (Caddy, Traefik, ...) sits in front: its exact
       # address, not a whole Docker range, or clients that reach the port
       # directly through the bridge gateway could fake their IP. With a proxy

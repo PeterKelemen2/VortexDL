@@ -66,9 +66,9 @@ const activeSession = `s.revoked_at IS NULL AND s.idle_expires_at > ? AND s.abso
 func GetActiveSession(ctx context.Context, q Querier, tokenHash []byte, now Time) (Session, User, error) {
 	var s Session
 	var u User
-	dest := append(sessionDest(&s), &u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.EmailVerified, &u.CreatedAt, &u.UpdatedAt)
+	dest := append(sessionDest(&s), &u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.UpdatedAt)
 	err := q.QueryRowContext(ctx, `SELECT `+sessionCols+`,
-		u.id, u.username, u.email, u.hashed_password, r.name, u.is_verified, u.created_at, u.updated_at
+		u.id, u.username, u.hashed_password, r.name, u.created_at, u.updated_at
 		FROM sessions s JOIN users u ON u.id = s.user_id JOIN roles r ON r.id = u.role_id
 		WHERE s.token_hash = ? AND `+activeSession, tokenHash, now, now).Scan(dest...)
 	if errors.Is(err, sql.ErrNoRows) {

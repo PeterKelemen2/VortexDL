@@ -13,10 +13,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -29,7 +27,6 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/events"
 	"github.com/PeterKelemen2/VortexDL/internal/jobs"
 	"github.com/PeterKelemen2/VortexDL/internal/library"
-	"github.com/PeterKelemen2/VortexDL/internal/mail"
 	"github.com/PeterKelemen2/VortexDL/internal/password"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/store/storetest"
@@ -51,22 +48,8 @@ func TestMain(m *testing.M) {
 
 const pw = "a-long-enough-password"
 
-type recordingSender struct {
-	mu   sync.Mutex
-	msgs []mail.Message
-}
-
-func (r *recordingSender) Send(_ context.Context, m mail.Message) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.msgs = append(r.msgs, m)
-	return nil
-}
-
 type stackOpts struct {
 	mode           string
-	email          bool
-	requireVerify  bool
 	rateLimits     bool
 	loginPerMinute int
 	trusted        []netip.Prefix
@@ -82,15 +65,13 @@ type stackOpts struct {
 }
 
 type stack struct {
-	t      *testing.T
-	srv    *httptest.Server
-	st     *store.Store
-	sent   *recordingSender
-	mailer *mail.Mailer
-	jobs   *jobs.Service
-	hub    *events.Hub
-	cfg    config.Downloads
-	ytdlp  *manager.Manager
+	t     *testing.T
+	srv   *httptest.Server
+	st    *store.Store
+	jobs  *jobs.Service
+	hub   *events.Hub
+	cfg   config.Downloads
+	ytdlp *manager.Manager
 	// avatars is always on; avatarCfg.Dir is a temp folder.
 	avatars   *avatars.Service
 	avatarCfg config.Avatars
@@ -119,10 +100,7 @@ func newStack(t *testing.T, o stackOpts) *stack {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
-	s := &stack{t: t, st: st, sent: &recordingSender{}}
-	if o.email {
-		s.mailer = mail.NewMailer(s.sent, log)
-	}
+	s := &stack{t: t, st: st}
 	var jobSvc *jobs.Service
 	var hub *events.Hub
 	if o.jobs {
@@ -194,30 +172,19 @@ func newStack(t *testing.T, o stackOpts) *stack {
 	s.avatars = avatars.New(s.avatarCfg, st, log)
 	s.config = config.Config{
 		DatabasePath: o.dbPath, RegistrationMode: o.mode, CookieSecure: "auto", TrustedProxies: o.trusted,
-		RequireEmailVerification: o.requireVerify, Downloads: s.cfg, Avatars: s.avatarCfg,
-	}
-	if o.email {
-		s.config.SMTP.Host = "smtp.test"
+		Downloads: s.cfg, Avatars: s.avatarCfg,
 	}
 	h := New(Deps{
 		DB: st, Log: log, Version: "test", Static: fstest.MapFS{},
 		Users:    users.NewService(st),
 		Sessions: auth.NewSessions(st, time.Hour, 24*time.Hour, "auto", log),
 		Proxies:  auth.ProxyResolver{Trusted: o.trusted},
-		Mailer:   s.mailer,
-		Auth: AuthSettings{
-			AppName: "VortexDL", RegistrationMode: o.mode, PublicURL: "http://nas.local:8080",
-			RequireEmailVerification: o.requireVerify, EmailVerificationTTL: time.Hour,
-			PasswordResetTTL: 30 * time.Minute, CookieSecure: "auto",
-		},
+		Auth:     AuthSettings{RegistrationMode: o.mode, CookieSecure: "auto"},
 		Limits: Limits{
-			Login:             auth.NewLimiter(o.loginPerMinute, time.Minute, o.rateLimits),
-			Register:          auth.NewLimiter(100, time.Minute, o.rateLimits),
-			PasswordReset:     auth.NewLimiter(100, time.Minute, o.rateLimits),
-			EmailVerification: auth.NewLimiter(100, time.Minute, o.rateLimits),
-			PerAddress:        auth.NewLimiter(1, time.Minute, o.rateLimits),
-			Accounts:          auth.NewBackoff(),
-			Download:          auth.NewLimiter(100, time.Minute, o.rateLimits),
+			Login:    auth.NewLimiter(o.loginPerMinute, time.Minute, o.rateLimits),
+			Register: auth.NewLimiter(100, time.Minute, o.rateLimits),
+			Accounts: auth.NewBackoff(),
+			Download: auth.NewLimiter(100, time.Minute, o.rateLimits),
 		},
 		Jobs:    jobSvc,
 		Hub:     hub,
@@ -234,34 +201,6 @@ func newStack(t *testing.T, o stackOpts) *stack {
 		t.Cleanup(hub.Close)
 	}
 	return s
-}
-
-// mails waits for queued emails and returns them.
-func (s *stack) mails() []mail.Message {
-	s.t.Helper()
-	if s.mailer != nil {
-		if err := s.mailer.Wait(context.Background()); err != nil {
-			s.t.Fatal(err)
-		}
-	}
-	s.sent.mu.Lock()
-	defer s.sent.mu.Unlock()
-	return append([]mail.Message(nil), s.sent.msgs...)
-}
-
-var tokenRE = regexp.MustCompile(`token=([A-Za-z0-9_-]+)`)
-
-func (s *stack) lastToken() string {
-	s.t.Helper()
-	m := s.mails()
-	if len(m) == 0 {
-		s.t.Fatal("no email sent")
-	}
-	match := tokenRE.FindStringSubmatch(m[len(m)-1].Text)
-	if match == nil {
-		s.t.Fatalf("no token in email: %q", m[len(m)-1].Text)
-	}
-	return match[1]
 }
 
 func (s *stack) auditActions() []string {
@@ -361,17 +300,18 @@ func TestFirstUserSetup(t *testing.T) {
 	c := s.client()
 
 	r := c.must(200, "GET", "/auth/setup", nil)
-	if r.body["needs_setup"] != true || r.body["registration_open"] != true || r.body["email_enabled"] != false {
+	if keys(r.body) != "needs_setup,registration_open" || r.body["needs_setup"] != true || r.body["registration_open"] != true {
 		t.Fatalf("setup before: %v", r.body)
 	}
 	c.must(401, "GET", "/auth/me", nil)
 
 	r = c.must(201, "POST", "/auth/register", map[string]any{"username": "admin", "password": pw})
-	if r.body["logged_in"] != true || r.body["verification_required"] != false {
+	if keys(r.body) != "user" || r.body["user"].(map[string]any)["username"] != "admin" {
 		t.Fatalf("register: %v", r.body)
 	}
 	me := c.must(200, "GET", "/auth/me", nil)
-	if me.body["role"] != "admin" || me.body["email_verified"] != true || me.body["profile_image"] != nil {
+	if me.body["role"] != "admin" || me.body["profile_image"] != nil ||
+		keys(me.body) != "created_at,id,profile_image,role,updated_at,username" {
 		t.Fatalf("me: %v", me.body)
 	}
 	adminID := int64(me.body["id"].(float64))
@@ -415,7 +355,6 @@ func TestRegisterValidation(t *testing.T) {
 		{map[string]any{"username": "x", "password": pw}, "username"},
 		{map[string]any{"username": "admin", "password": "short"}, "password"},
 		{map[string]any{"username": "admin", "password": "password1234"}, "password"},
-		{map[string]any{"username": "admin", "password": pw, "email": "not-an-email"}, "email"},
 	} {
 		r := c.do("POST", "/auth/register", tc.body)
 		f, _ := r.body["error"].(map[string]any)["fields"].(map[string]any)
@@ -442,45 +381,47 @@ func TestRegisterValidation(t *testing.T) {
 	}
 }
 
-func TestOpenRegistrationWithVerification(t *testing.T) {
-	s := newStack(t, stackOpts{mode: config.RegistrationOpen, email: true, requireVerify: true})
+func TestOpenRegistration(t *testing.T) {
+	s := newStack(t, stackOpts{mode: config.RegistrationOpen})
 	setupAdmin(t, s)
 
+	// There is no email field any more; the strict decoder refuses it.
 	c := s.client()
-	if r := c.do("POST", "/auth/register", map[string]any{"username": "bob", "password": pw}); r.status != 422 {
-		t.Fatalf("no email with SMTP on: %d %s", r.status, r.raw)
+	r := c.do("POST", "/auth/register", map[string]any{"username": "bob", "password": pw, "email": "bob@example.com"})
+	if r.status != 400 || r.code() != "invalid_request" {
+		t.Fatalf("register with email: %d %s", r.status, r.raw)
 	}
-	r := c.must(201, "POST", "/auth/register", map[string]any{"username": "bob", "password": pw, "email": "Bob@Example.com"})
-	if r.body["logged_in"] != false || r.body["verification_required"] != true {
+	if n := s.auditCount(audit.Register); n != 1 {
+		t.Fatalf("refused registration audited: %d register rows", n)
+	}
+	if _, err := store.GetUserByUsername(context.Background(), s.st.R, "bob"); err != store.ErrNotFound {
+		t.Fatalf("refused registration created bob: %v", err)
+	}
+
+	// Every account is signed in at once: nothing to verify first.
+	r = c.must(201, "POST", "/auth/register", map[string]any{"username": "bob", "password": pw})
+	if keys(r.body) != "user" || keys(r.body["user"].(map[string]any)) != "created_at,id,profile_image,role,updated_at,username" {
 		t.Fatalf("register bob: %v", r.body)
 	}
 	bobID := int64(r.body["user"].(map[string]any)["id"].(float64))
 	if d := s.expectAudit("register", audit.Register, bobID, audit.UserTarget(bobID)).Details; d["role"] != "user" || d["first_user"] != false {
 		t.Fatalf("register audit details: %v", d)
 	}
-	if n := s.auditCount(audit.Login); n != 1 {
-		t.Fatalf("unverified registration audited a login: %d login rows", n)
+	s.expectAudit("register", audit.Login, bobID, audit.UserTarget(bobID))
+	if me := c.must(200, "GET", "/auth/me", nil); me.body["username"] != "bob" || me.body["role"] != "user" {
+		t.Fatalf("bob's session: %v", me.body)
 	}
-	if r := c.login("bob", pw); r.status != 403 || r.code() != "email_not_verified" {
-		t.Fatalf("login before verifying: %d %s", r.status, r.raw)
-	}
-	mails := s.mails()
-	if len(mails) != 1 || mails[0].To != "bob@example.com" || !strings.Contains(mails[0].Text, "http://nas.local:8080/verify-email?token=") {
-		t.Fatalf("verification mail: %+v", mails)
-	}
-	c.must(204, "POST", "/auth/verify-email", map[string]string{"token": s.lastToken()})
-	if a := s.expectAudit("verifyEmail", audit.EmailVerified, bobID, audit.UserTarget(bobID)); a.ActorType != audit.ActorUser || a.IP != "127.0.0.1" {
-		t.Fatalf("verify-email audit: %+v", a)
-	}
-	if r := c.do("POST", "/auth/verify-email", map[string]string{"token": s.lastToken()}); r.status != 400 || r.code() != "invalid_token" {
-		t.Fatalf("token reuse: %d %s", r.status, r.raw)
-	}
-	if n := s.auditCount(audit.EmailVerified); n != 1 {
-		t.Fatalf("reused token audited: %d rows", n)
-	}
-	r = c.must(200, "POST", "/auth/login", map[string]string{"username": "bob", "password": pw})
-	if r.body["user"].(map[string]any)["role"] != "user" {
-		t.Fatalf("bob: %v", r.body)
+}
+
+// The email routes are gone: they get the API's JSON 404, not the SPA.
+func TestEmailRoutesAreGone(t *testing.T) {
+	s := newStack(t, stackOpts{})
+	c := s.client()
+	for _, path := range []string{"/auth/password-reset/request", "/auth/password-reset", "/auth/verify-email/request", "/auth/verify-email"} {
+		r := c.do("POST", path, map[string]string{"email": "a@b.c"})
+		if r.status != 404 || r.code() != "not_found" {
+			t.Errorf("POST %s: %d %s, want the JSON 404", path, r.status, r.raw)
+		}
 	}
 }
 
@@ -656,90 +597,35 @@ func TestChangePasswordRotatesSession(t *testing.T) {
 }
 
 func TestUpdateMe(t *testing.T) {
-	s := newStack(t, stackOpts{mode: config.RegistrationOpen, email: true})
+	s := newStack(t, stackOpts{mode: config.RegistrationOpen})
 	a := setupAdmin(t, s)
-	s.client().must(201, "POST", "/auth/register", map[string]any{"username": "bob", "password": pw, "email": "bob@example.com"})
+	s.client().must(201, "POST", "/auth/register", map[string]any{"username": "bob", "password": pw})
 
 	a.must(422, "PATCH", "/auth/me", map[string]any{"current_password": pw})
+	if r := a.do("PATCH", "/auth/me", map[string]any{"current_password": pw, "email": "boss@example.com"}); r.status != 400 || r.code() != "invalid_request" {
+		t.Fatalf("email field: %d %s", r.status, r.raw)
+	}
 	if r := a.do("PATCH", "/auth/me", map[string]any{"current_password": "wrong-wrong-wrong", "username": "boss"}); r.status != 403 {
 		t.Fatalf("wrong password: %d", r.status)
 	}
 	if r := a.do("PATCH", "/auth/me", map[string]any{"current_password": pw, "username": "bob"}); r.status != 409 || r.code() != "username_taken" {
 		t.Fatalf("taken username: %d %s", r.status, r.raw)
 	}
-	if r := a.do("PATCH", "/auth/me", map[string]any{"current_password": pw, "email": "BOB@example.com"}); r.status != 409 || r.code() != "email_taken" {
-		t.Fatalf("taken email: %d %s", r.status, r.raw)
-	}
-	before := len(s.mails())
-	r := a.must(200, "PATCH", "/auth/me", map[string]any{"current_password": pw, "username": "boss", "email": "boss@example.com"})
-	if r.body["username"] != "boss" || r.body["email"] != "boss@example.com" || r.body["email_verified"] != false {
+	r := a.must(200, "PATCH", "/auth/me", map[string]any{"current_password": pw, "username": " boss "})
+	if r.body["username"] != "boss" || keys(r.body) != "created_at,id,profile_image,role,updated_at,username" {
 		t.Fatalf("updated: %v", r.body)
-	}
-	if m := s.mails(); len(m) != before+1 || m[len(m)-1].To != "boss@example.com" {
-		t.Fatalf("no verification mail for the new address: %+v", m)
 	}
 	adminID := a.myID()
 	if d := s.expectAudit("updateMe", audit.UsernameChanged, adminID, audit.UserTarget(adminID)).Details; d["from"] != "admin" || d["to"] != "boss" {
 		t.Fatalf("username audit details: %v", d)
 	}
-	if d := s.expectAudit("updateMe", audit.EmailChanged, adminID, audit.UserTarget(adminID)).Details; d["removed"] != false {
-		t.Fatalf("email audit details: %v", d)
+	if n := s.auditCount(audit.UsernameChanged); n != 1 {
+		t.Fatalf("refused updates audited: %d username rows", n)
 	}
-	if n, m := s.auditCount(audit.UsernameChanged), s.auditCount(audit.EmailChanged); n != 1 || m != 1 {
-		t.Fatalf("refused updates audited: %d username, %d email rows", n, m)
-	}
-	r = a.must(200, "PATCH", "/auth/me", map[string]any{"current_password": pw, "email": nil})
-	if r.body["email"] != nil {
-		t.Fatalf("email not removed: %v", r.body)
-	}
-	if d := s.expectAudit("updateMe", audit.EmailChanged, adminID, audit.UserTarget(adminID)).Details; d["removed"] != true {
-		t.Fatalf("email removal audit details: %v", d)
-	}
-}
-
-func TestPasswordReset(t *testing.T) {
-	s := newStack(t, stackOpts{mode: config.RegistrationOpen, email: true})
-	setupAdmin(t, s)
-	s.client().must(201, "POST", "/auth/register", map[string]any{"username": "bob", "password": pw, "email": "bob@example.com"})
-	bob := s.client()
-	bob.must(200, "POST", "/auth/login", map[string]string{"username": "bob", "password": pw})
-	bobID := bob.myID()
-	sentBefore := len(s.mails())
-
-	c := s.client()
-	c.must(202, "POST", "/auth/password-reset/request", map[string]string{"email": "nobody@example.com"})
-	if len(s.mails()) != sentBefore {
-		t.Fatal("mail sent for an unknown address")
-	}
-	c.must(202, "POST", "/auth/password-reset/request", map[string]string{"email": "BOB@example.com"})
-	m := s.mails()
-	if len(m) != sentBefore+1 || !strings.Contains(m[len(m)-1].Text, "http://nas.local:8080/reset-password?token=") {
-		t.Fatalf("reset mail: %+v", m)
-	}
-	token := s.lastToken()
-
-	if r := c.do("POST", "/auth/password-reset", map[string]string{"token": token, "new_password": "short"}); r.status != 422 {
-		t.Fatalf("weak password: %d", r.status)
-	}
-	c.must(204, "POST", "/auth/password-reset", map[string]string{"token": token, "new_password": "bobs-new-password"})
-	if d := s.expectAudit("resetPassword", audit.PasswordReset, bobID, audit.UserTarget(bobID)).Details; d["sessions_revoked"] != float64(2) {
-		t.Fatalf("reset audit details: %v", d)
-	}
-	if r := c.do("POST", "/auth/password-reset", map[string]string{"token": token, "new_password": "bobs-new-password"}); r.status != 400 {
-		t.Fatalf("token reuse: %d", r.status)
-	}
-	if n := s.auditCount(audit.PasswordReset); n != 1 {
-		t.Fatalf("weak or reused reset audited: %d rows", n)
-	}
-	bob.must(401, "GET", "/auth/me", nil)
-	if r := s.client().login("bob", pw); r.status != 401 {
-		t.Fatal("old password still works")
-	}
-	s.client().must(200, "POST", "/auth/login", map[string]string{"username": "bob", "password": "bobs-new-password"})
-
-	noMail := newStack(t, stackOpts{})
-	if r := noMail.client().do("POST", "/auth/password-reset/request", map[string]string{"email": "a@b.c"}); r.status != 409 || r.code() != "email_disabled" {
-		t.Fatalf("without SMTP: %d %s", r.status, r.raw)
+	// The same name again changes nothing and audits nothing.
+	a.must(200, "PATCH", "/auth/me", map[string]any{"current_password": pw, "username": "boss"})
+	if n := s.auditCount(audit.UsernameChanged); n != 1 {
+		t.Fatalf("a no-op rename was audited: %d rows", n)
 	}
 }
 
@@ -754,7 +640,7 @@ func TestAdminCreateUser(t *testing.T) {
 
 	r := a.must(201, "POST", "/admin/users", map[string]any{"username": "carol", "role": "user", "generate_password": true})
 	gen, _ := r.body["generated_password"].(string)
-	if len(gen) != password.GeneratedLength || r.body["user"].(map[string]any)["email_verified"] != true {
+	if len(gen) != password.GeneratedLength || r.body["user"].(map[string]any)["username"] != "carol" {
 		t.Fatalf("create: %v", r.body)
 	}
 	carol := s.client()

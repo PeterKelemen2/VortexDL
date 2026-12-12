@@ -120,7 +120,6 @@ I confirmed each item below in the code. These problems are the reasons for the 
 | Release signature check | `ProtonMail/go-crypto/openpgp` | Checks the yt-dlp `SHA2-256SUMS.sig` against yt-dlp's signing key, which is embedded in the binary. |
 | Filesystem confinement | `os.Root` (stdlib) | Every read and write in a destination folder is confined to that folder, including through symlinks. |
 | Images | stdlib `image/*` + `x/image/webp` (decode) + `x/image/draw` | `image.DecodeConfig` checks dimensions **before** decoding. |
-| Email | stdlib `net/smtp` + `html/template` | STARTTLS (required, no plain-text fallback), implicit TLS, or none for a local relay. Sent in the background, at most 4 at a time. Auto-escaped templates. One less dependency than `go-mail`, which this small mail volume doesn't need. |
 | Rate limiting | `x/time/rate`, keyed buckets with TTL eviction | |
 | CLI | stdlib `flag`, one `FlagSet` per subcommand | About ten commands don't need a framework. |
 | Password prompt | `golang.org/x/term` | No-echo prompt in `docker exec -it`. |
@@ -168,6 +167,8 @@ web/                     //go:embed dist (built SPA)
 
 **No 2FA (decided).** Login is one step: `POST /auth/login {username, password}` sets the session cookie. For a home server on a LAN, a strong password, throttling and the session controls are enough. Accounts that had 2FA in the Python app log in with their password alone after cutover.
 
+**No email (decided 2026-12-12).** VortexDL sends no email at all: no verification, no reset links, no SMTP settings. Users sign up with a username and password. The admin has access to the Docker container, so a forgotten password is reset by an admin, in Settings or with `vortexdl user set-password`. The `mail` package, the four verify/reset endpoints, `PUBLIC_URL` and every email field in the API, the UI and the CLI were removed. The Python-era columns (`users.email`, `is_verified` and the token columns) stay in the database, unread, so a rollback to the Python version still works. Old email settings are ignored with a warning.
+
 **Throttling**
 - Per-IP token bucket on the unauthenticated endpoints.
 - **Per-account** failure counter with exponential back-off (1 s, 2 s, … capped at 15 min). There is no hard lockout, so an attacker can't lock the admin out.
@@ -177,13 +178,12 @@ web/                     //go:embed dist (built SPA)
 
 **Registration (decided): the first user signs up openly, after that admins add people.** Set with `REGISTRATION_MODE=first-user|open|disabled`, default `first-user`.
 - `GET /auth/setup` returns `{needs_setup: true}` while there are no users. The frontend then shows a "Create admin account" page instead of the login page.
-- `POST /auth/register` while there are no users creates an **admin**, with no email verification, and logs that user in. The "no users exist" check and the insert are one `BEGIN IMMEDIATE` transaction, so two people opening the setup page at the same time can't both become admin.
+- `POST /auth/register` while there are no users creates an **admin** and logs that user in. The "no users exist" check and the insert are one `BEGIN IMMEDIATE` transaction, so two people opening the setup page at the same time can't both become admin.
 - Once a user exists, `register` returns `403 registration_closed`. Admins add accounts from Settings with `POST /admin/users` (an endpoint the current app is missing), or with `vortexdl user create`.
 - `open` lets anyone register as a regular user. It's for a household that prefers self-signup.
 - `disabled` also closes the setup page: the first admin must come from `INITIAL_ADMIN_*` or `vortexdl user create`.
-- Admin-created and CLI-created accounts start with a verified email. Self-registered ones (mode `open`) don't. They can log in at once unless `REQUIRE_EMAIL_VERIFICATION=true` and SMTP is configured.
 - **Setup window:** until the first account exists, anyone on the LAN who opens the page can become admin. If the instance can be reached before you finish setup, seed the admin with `INITIAL_ADMIN_*` or the CLI instead. The setup page then never appears.
-- Email is optional on a home server. When SMTP isn't configured, email verification is skipped and "forgot password" is hidden. Admins reset passwords from Settings or with `vortexdl user set-password`.
+- There is no email (see "No email" above). Admins reset passwords from Settings or with `vortexdl user set-password`.
 
 ### 3.5 Jobs and downloads
 
@@ -342,7 +342,7 @@ Further rules:
 - **Admin users** (`internal/users/admin.go`):
   - `confirm_username` must match the current username exactly. The last-admin check runs inside the `BEGIN IMMEDIATE` transaction; concurrent mutual demotion is tested.
   - A role change, a password set and a sign-out revoke the user's sessions. The user's open event streams lose admin events at once and end with `session_revoked` without waiting for the heartbeat (`Hub.Recheck`).
-  - An email set by an admin counts as verified and cancels a pending password-reset link. A PATCH that changes nothing is not audited.
+  - A PATCH that changes nothing is not audited.
   - Every password change (own, admin, CLI, but not the transparent rehash at login) cancels a pending password-reset link, so whoever holds an old link can't undo it.
   - A new event stream checks its session once more right after subscribing, so a demotion that lands between the request's authentication and the subscription isn't missed.
   - **Delete:**
@@ -360,7 +360,6 @@ Further rules:
   - Details stay a map: a struct per action, as sketched above, would have added ~25 types for no checked benefit. This is a deviation.
   - New action `user.avatar_changed` (details `change`: uploaded, cropped, activated or deleted).
   - **Exit criterion as enforced:** `TestMain` in `internal/httpapi` scans `api/openapi.yaml` for every POST/PUT/PATCH/DELETE operation. After a full, passing run it fails unless each one was asserted with `expectAudit` (actor, target and details checked) or is in a short exemption list with a reason. The list is:
-    - `requestEmailVerification` and `requestPasswordReset`: they only send a link; using it is audited.
     - `cancelJob`, `retryJob` and `deleteJob`: the caller's own job, whose history is the record.
     - `dismissYtdlpUpdate`: a display preference.
 
@@ -471,7 +470,7 @@ The image does **not** contain yt-dlp. The app downloads it on first run, keeps 
 The same binary is the CLI. It opens the same SQLite file, and WAL mode plus `busy_timeout` make it safe to run **while the server is running**. Changes apply at once, because the server reads session state from the DB on every request.
 
 ```
-vortexdl user create        --username NAME --email EMAIL [--role admin|user]
+vortexdl user create        --username NAME [--role admin|user]
                             [--password-stdin | --generate]      # default: interactive prompt
 vortexdl user set-password  --username NAME [--password-stdin | --generate]
                             [--keep-sessions]                     # default: revoke all sessions
@@ -497,12 +496,12 @@ docker exec -it vortex-dl vortexdl user set-password --username admin
 printf '%s' "$NEW_PW" | docker exec -i vortex-dl vortexdl user set-password --username admin --password-stdin
 
 # Generate a strong one, printed once to stdout:
-docker compose exec vortex-dl vortexdl user create --username admin --email a@example.com --role admin --generate
+docker compose exec vortex-dl vortexdl user create --username admin --role admin --generate
 ```
 
 Details:
 - `create` is **idempotent when used with `--if-not-exists`**, so a compose `post_start` hook or an init script can run it on every start.
-- First-run seeding without exec, for compatibility with the current env vars: `INITIAL_ADMIN_USERNAME`, `INITIAL_ADMIN_EMAIL`, and `INITIAL_ADMIN_PASSWORD_FILE`. The `_FILE` form works with Docker/compose secrets. A plain `INITIAL_ADMIN_PASSWORD` still works, but it logs a deprecation warning.
+- First-run seeding without exec, for compatibility with the current env vars: `INITIAL_ADMIN_USERNAME` and `INITIAL_ADMIN_PASSWORD_FILE`. The `_FILE` form works with Docker/compose secrets. A plain `INITIAL_ADMIN_PASSWORD` still works, but it logs a deprecation warning.
 - The CLI runs the same password-policy check as the API. `--force` bypasses it, with an audit entry.
 - Every CLI action writes an audit row with actor `cli`.
 - `set-role` follows the last-admin rule, and `--force` overrides it for recovery.
@@ -562,8 +561,8 @@ Errors use one shape: `{"error": {"code": "invalid_credentials", "message": "...
   - All `*_confirm` password fields are dropped. Comparing the two inputs is the frontend's job.
 - **Account:**
   - Changing the password moves to its own `POST /auth/me/password`.
-  - `PATCH /auth/me` changes the username and email, and both need `current_password`.
-- **Admin confirmations:** `confirm_username` replaces `confirm_email`, because email is now optional. For `DELETE` it's a query parameter, because some proxies drop `DELETE` bodies.
+  - `PATCH /auth/me` changes the username and needs `current_password`.
+- **Admin confirmations:** `confirm_username` replaces the Python version's `confirm_email`. For `DELETE` it's a query parameter, because some proxies drop `DELETE` bodies.
 - **New admin endpoints:** set or generate a user's password, and revoke a user's sessions. `GET /admin/roles` is gone, because the roles are a fixed enum.
 - **Avatars:**
   - Crop coordinates are in pixels of the re-encoded master.
@@ -686,7 +685,6 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
       environment:
         DESTINATIONS: "Videos=/media/videos,Music=/media/music"
         INITIAL_ADMIN_USERNAME: admin
-        INITIAL_ADMIN_EMAIL: admin@example.com
         INITIAL_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
       volumes:
         - ./data:/app/data                   # SQLite, profile images, temporary device downloads
@@ -748,7 +746,7 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
     - Dialogs have no `role="dialog"` / `aria-modal`.
     - The yt-dlp "Next check" time is midnight UTC, not local midnight.
     - The yt-dlp version list shows every release (about 60) without paging.
-    - Not checked in the browser: clicking the download buttons and auto-download (their URLs were checked), retry, username and email change, the admin's edit, role, sign-out and delete actions, and email.
+    - Not checked in the browser: clicking the download buttons and auto-download (their URLs were checked), retry, username change, and the admin's edit, role, sign-out and delete actions.
 - **Upgrade test:** `TestUpgradeFromPythonVolume` (`internal/app`) lays out a Python-era volume:
   - `data/app.db` at alembic `0014_add_jobs_user_status_index` with bcrypt hashes;
   - `uploads/profile_images/2/me.jpg` with its row and a float crop;
@@ -771,7 +769,7 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 |---|---|---|
 | **0. Contract** ✅ | `api/openapi.yaml` written. Cookie sessions decided (§10). | Contract reviewed |
 | **1. Skeleton + CLI** ✅ | Config, store (pragmas, pools, goose baseline over the existing DB), `migrate`, `user *` commands, `healthcheck`, `serve` with `/health` and the SPA handler. | **The seed and reset commands work against a copy of the current production DB.** Covered by `TestLegacyDatabaseSeedAndReset` on a generated legacy-shaped DB. Still to do once: run it against a copy of the real DB (see `docs/phase1-legacy-check.md`). |
-| **2. Auth** ✅ | First-user setup, `POST /admin/users`, sessions (`COOKIE_SECURE=auto`), login, throttling, trusted proxies, CrossOriginProtection, sessions UI endpoints, email verify/reset, legacy password verifier. | Auth integration tests pass (`internal/httpapi/auth_test.go`, real handler stack + cookie jar). The old frontend's login change moved to phase 6, where `api.js` and `stores/auth.js` are adapted anyway. |
+| **2. Auth** ✅ | First-user setup, `POST /admin/users`, sessions (`COOKIE_SECURE=auto`), login, throttling, trusted proxies, CrossOriginProtection, sessions UI endpoints, email verify/reset (removed again on 2026-12-12, see §3.4 "No email"), legacy password verifier. | Auth integration tests pass (`internal/httpapi/auth_test.go`, real handler stack + cookie jar). The old frontend's login change moved to phase 6, where `api.js` and `stores/auth.js` are adapted anyway. |
 | **3. Jobs + device downloads** ✅ | DB queue, yt-dlp runner, egress guard, cancel, events hub, SSE, device download area, file and zip serving, retention, quota, free-space check, janitor. | Fake yt-dlp script tests. The SSRF test suite blocks every listed range. Expired files are removed. A user over quota is refused. All four are covered by tests. Still to do once: one run against a real yt-dlp (see §3.5, "As built"). The child subreaper from §7 moves to phase 6: until then, run the container with `init: true`. |
 | **4. Host destinations** ✅ | Destination config and startup checks, admin-only browse and mkdir, staging and atomic move, no-overwrite naming, playlist subfolders, role re-check before the move. | Fuzz tests on subfolder paths. A symlink pointing outside the root is refused. A cancel leaves the library untouched. A regular user gets 403, and a user demoted while the job waits gets a failed job. All covered by tests, including a user demoted *while yt-dlp runs*; see §3.6, "As built". |
 | **4b. yt-dlp manager** ✅ | Release listing (stable/nightly), asset selection, download + SHA-256 + signature check + smoke test, install/activate/rollback/pin, first-run setup with queued jobs held, nightly check, auto-update modes, admin banner + SSE events, `vortexdl ytdlp …` commands. | Against a fake GitHub server (`httptest`): a bad checksum, a bad signature, a binary that fails the smoke test and an oversized asset are each rejected and never activated. First run with no network keeps jobs queued and retries. A pinned version isn't auto-updated. All covered by tests in `internal/ytdlp/manager` (the size cap four ways), plus `TestJobsWaitForYtdlp`. A real release (2026.12.06) installed with the real key, and real jobs ran in the image (2026-12-12). |

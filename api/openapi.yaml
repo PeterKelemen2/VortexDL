@@ -108,7 +108,6 @@ paths:
       description: |
         - While `needs_setup` is true, the frontend shows "Create admin account" instead of the login form.
         - `registration_open` controls the "Sign up" link.
-        - `email_enabled` controls the "Forgot password" link and whether the email field is shown.
       security: []
       responses:
         "200":
@@ -127,12 +126,12 @@ paths:
 
         | Users exist? | Mode | Result |
         |---|---|---|
-        | no | `first-user` / `open` | Creates an **admin** whose email (if given) counts as verified. The new user is logged in (sets the cookie). |
+        | no | `first-user` / `open` | Creates an **admin**. |
         | no | `disabled` | `403 registration_closed`. Create the first admin with `vortexdl user create` or `INITIAL_ADMIN_*` instead. |
-        | yes | `open` | Creates a regular user with an unverified email. If SMTP is configured, `email` is required and a verification link is sent. |
+        | yes | `open` | Creates a regular user. |
         | yes | `first-user` / `disabled` | `403 registration_closed` |
 
-        The new user is logged in unless `verification_required` is true. That is the case only when `REQUIRE_EMAIL_VERIFICATION=true`, SMTP is configured and the email isn't verified yet.
+        The new user is logged in (the session cookie is set). VortexDL has no email: a forgotten password is reset by an admin, in the UI or with `vortexdl user set-password`.
 
         The "no users yet" check and the insert run in one transaction, so concurrent setup requests can't create two admins. The endpoint is rate-limited per IP.
       security: []
@@ -146,7 +145,7 @@ paths:
           description: User created
           headers:
             Set-Cookie:
-              description: Session cookie, sent only when `logged_in` is true
+              description: Session cookie
               schema: { type: string }
           content:
             application/json:
@@ -157,7 +156,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: "`username_taken` or `email_taken`"
+          description: "`username_taken`"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -197,11 +196,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-        "403":
-          description: "`email_not_verified`: only when `REQUIRE_EMAIL_VERIFICATION=true` and SMTP is configured"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /auth/logout:
@@ -221,82 +215,6 @@ paths:
               description: Expired session cookie
               schema: { type: string }
 
-  /auth/verify-email/request:
-    post:
-      tags: [auth]
-      operationId: requestEmailVerification
-      summary: Send a new verification email
-      description: Returns `202` whether or not the address belongs to an account, so the response doesn't reveal which addresses are registered.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/EmailRequest" }
-      responses:
-        "202": { description: Accepted }
-        "409": { $ref: "#/components/responses/EmailDisabled" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-
-  /auth/verify-email:
-    post:
-      tags: [auth]
-      operationId: verifyEmail
-      summary: Confirm an email address with the token from the email
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/TokenRequest" }
-      responses:
-        "204": { description: Verified }
-        "400":
-          description: "`invalid_token` (unknown, used, or expired)"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-
-  /auth/password-reset/request:
-    post:
-      tags: [auth]
-      operationId: requestPasswordReset
-      summary: Email a password-reset link
-      description: Returns `202` whether or not the address belongs to an account.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/EmailRequest" }
-      responses:
-        "202": { description: Accepted }
-        "409": { $ref: "#/components/responses/EmailDisabled" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-
-  /auth/password-reset:
-    post:
-      tags: [auth]
-      operationId: resetPassword
-      summary: Set a new password with a reset token
-      description: Revokes every session of that user.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/PasswordResetConfirm" }
-      responses:
-        "204": { description: Password changed }
-        "400":
-          description: "`invalid_token`"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-
   # ------------------------------------------------------------- account
   /auth/me:
     get:
@@ -313,11 +231,8 @@ paths:
     patch:
       tags: [account]
       operationId: updateMe
-      summary: Change own username or email
-      description: |
-        Requires `current_password`.
-        - If SMTP is configured, changing the email marks it unverified and sends a verification email.
-        - `email: null` removes the address.
+      summary: Change own username
+      description: Requires `current_password`.
       requestBody:
         required: true
         content:
@@ -336,7 +251,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: "`username_taken` or `email_taken`"
+          description: "`username_taken`"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -922,7 +837,7 @@ paths:
         - name: q
           in: query
           required: false
-          description: Case-insensitive substring match on username or email
+          description: Case-insensitive substring match on the username
           schema: { type: string, maxLength: 255 }
       responses:
         "200":
@@ -938,7 +853,7 @@ paths:
       operationId: adminCreateUser
       summary: Add a user
       description: |
-        Give either `password` or `generate_password: true`. A generated password is returned **once**, in `generated_password`. Accounts that an admin creates count as email-verified.
+        Give either `password` or `generate_password: true`. A generated password is returned **once**, in `generated_password`.
       x-required-role: admin
       requestBody:
         required: true
@@ -954,7 +869,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409":
-          description: "`username_taken` or `email_taken`"
+          description: "`username_taken`"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -980,9 +895,9 @@ paths:
     patch:
       tags: [admin]
       operationId: adminUpdateUser
-      summary: Rename, change email or change role
+      summary: Rename or change role
       description: |
-        - `confirm_username` must equal the user's **current** username. It replaces the old `confirm_email`, because email is now optional.
+        - `confirm_username` must equal the user's **current** username.
         - A role change revokes all of the user's sessions.
         - Demoting the last admin returns `409 last_admin`.
       x-required-role: admin
@@ -1001,7 +916,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: "`last_admin`, `username_taken` or `email_taken`"
+          description: "`last_admin` or `username_taken`"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1404,11 +1319,6 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-    EmailDisabled:
-      description: "`email_disabled`: SMTP isn't configured, so email flows are off"
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
     YtdlpUnmanaged:
       description: "`ytdlp_unmanaged`: `YTDLP_PATH` is set, so the version manager is off"
       content:
@@ -1428,10 +1338,6 @@ components:
       maxLength: 128
       description: |
         At least 12 and at most 128 characters, and not on the embedded list of common passwords (`password_too_common`). There are no character-class rules.
-    Email:
-      type: string
-      format: email
-      maxLength: 255
     Role:
       type: string
       enum: [admin, user]
@@ -1487,7 +1393,7 @@ components:
     # ---------------------------------------------------------------- setup
     SetupStatus:
       type: object
-      required: [needs_setup, registration_open, email_enabled]
+      required: [needs_setup, registration_open]
       additionalProperties: false
       properties:
         needs_setup:
@@ -1496,9 +1402,6 @@ components:
         registration_open:
           type: boolean
           description: True when `REGISTRATION_MODE=open`, or when `needs_setup` is true and the mode isn't `disabled`.
-        email_enabled:
-          type: boolean
-          description: SMTP is configured, so email verification and password reset are available.
     RegisterRequest:
       type: object
       required: [username, password]
@@ -1506,23 +1409,12 @@ components:
       properties:
         username: { $ref: "#/components/schemas/Username" }
         password: { $ref: "#/components/schemas/Password" }
-        email:
-          description: Optional. Required only when `email_enabled` is true and the user isn't the first one.
-          oneOf:
-            - $ref: "#/components/schemas/Email"
-            - type: "null"
     RegisterResponse:
       type: object
-      required: [user, logged_in, verification_required]
+      required: [user]
       additionalProperties: false
       properties:
         user: { $ref: "#/components/schemas/Me" }
-        logged_in:
-          type: boolean
-          description: A session cookie was set. False only when `verification_required` is true.
-        verification_required:
-          type: boolean
-          description: True when the user must click the verification link before logging in (`REQUIRE_EMAIL_VERIFICATION=true` with SMTP configured).
 
     # ----------------------------------------------------------------- auth
     LoginRequest:
@@ -1538,39 +1430,15 @@ components:
       additionalProperties: false
       properties:
         user: { $ref: "#/components/schemas/Me" }
-    EmailRequest:
-      type: object
-      required: [email]
-      additionalProperties: false
-      properties:
-        email: { $ref: "#/components/schemas/Email" }
-    TokenRequest:
-      type: object
-      required: [token]
-      additionalProperties: false
-      properties:
-        token: { type: string, minLength: 1, maxLength: 512 }
-    PasswordResetConfirm:
-      type: object
-      required: [token, new_password]
-      additionalProperties: false
-      properties:
-        token: { type: string, minLength: 1, maxLength: 512 }
-        new_password: { $ref: "#/components/schemas/Password" }
 
     # -------------------------------------------------------------- account
     Me:
       type: object
-      required: [id, username, email, email_verified, role, profile_image, created_at, updated_at]
+      required: [id, username, role, profile_image, created_at, updated_at]
       additionalProperties: false
       properties:
         id: { type: integer }
         username: { $ref: "#/components/schemas/Username" }
-        email:
-          oneOf:
-            - $ref: "#/components/schemas/Email"
-            - type: "null"
-        email_verified: { type: boolean }
         role: { $ref: "#/components/schemas/Role" }
         profile_image:
           oneOf:
@@ -1580,16 +1448,11 @@ components:
         updated_at: { $ref: "#/components/schemas/Timestamp" }
     UpdateMeRequest:
       type: object
-      required: [current_password]
-      minProperties: 2
+      required: [current_password, username]
       additionalProperties: false
       properties:
         current_password: { type: string, minLength: 1, maxLength: 128 }
         username: { $ref: "#/components/schemas/Username" }
-        email:
-          oneOf:
-            - $ref: "#/components/schemas/Email"
-            - type: "null"
     ChangePasswordRequest:
       type: object
       required: [current_password, new_password]
@@ -1917,16 +1780,11 @@ components:
     # ------------------------------------------------------------ admin
     AdminUser:
       type: object
-      required: [id, username, email, email_verified, role, avatar_url, active_sessions, last_seen_at, created_at, updated_at]
+      required: [id, username, role, avatar_url, active_sessions, last_seen_at, created_at, updated_at]
       additionalProperties: false
       properties:
         id: { type: integer }
         username: { $ref: "#/components/schemas/Username" }
-        email:
-          oneOf:
-            - $ref: "#/components/schemas/Email"
-            - type: "null"
-        email_verified: { type: boolean }
         role: { $ref: "#/components/schemas/Role" }
         avatar_url:
           type: [string, "null"]
@@ -1953,10 +1811,6 @@ components:
       additionalProperties: false
       properties:
         username: { $ref: "#/components/schemas/Username" }
-        email:
-          oneOf:
-            - $ref: "#/components/schemas/Email"
-            - type: "null"
         role: { $ref: "#/components/schemas/Role" }
         password: { $ref: "#/components/schemas/Password" }
         generate_password:
@@ -1980,10 +1834,6 @@ components:
       properties:
         confirm_username: { $ref: "#/components/schemas/Username" }
         username: { $ref: "#/components/schemas/Username" }
-        email:
-          oneOf:
-            - $ref: "#/components/schemas/Email"
-            - type: "null"
         role: { $ref: "#/components/schemas/Role" }
     AdminSetPasswordRequest:
       type: object
@@ -2009,10 +1859,7 @@ components:
         - user.logout
         - user.register
         - user.password_changed
-        - user.password_reset
         - user.username_changed
-        - user.email_changed
-        - user.email_verified
         - user.sessions_revoked
         - user.avatar_changed
         - admin.user_created
@@ -2072,11 +1919,10 @@ components:
     EffectiveSettings:
       type: object
       additionalProperties: false
-      required: [version, registration_mode, email_enabled, cookie_secure, trusted_proxies, destinations, allow_create_folders, device_download_retention_seconds, device_download_quota_bytes, min_free_bytes, allow_private_download_targets, job_worker_concurrency, playlist_max_items, ytdlp_managed]
+      required: [version, registration_mode, cookie_secure, trusted_proxies, destinations, allow_create_folders, device_download_retention_seconds, device_download_quota_bytes, min_free_bytes, allow_private_download_targets, job_worker_concurrency, playlist_max_items, ytdlp_managed]
       properties:
         version: { type: string }
         registration_mode: { type: string, enum: [first-user, open, disabled] }
-        email_enabled: { type: boolean }
         cookie_secure: { type: string, enum: [auto, "true", "false"] }
         trusted_proxies:
           type: array

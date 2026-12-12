@@ -35,7 +35,7 @@ The HTTP API is described in [`api/openapi.yaml`](api/openapi.yaml). The design 
 **Accounts**
 - The first user to register becomes the admin. After that, admins add users. Open registration can be turned on.
 - Cookie sessions. You can see your sessions and sign out the ones you don't recognise.
-- Optional email verification and password reset (needs SMTP).
+- No email: users sign up with a username and password. A forgotten password is reset by an admin, in the UI or with `vortexdl user set-password`.
 - Profile photos. Uploads are re-encoded and all metadata (EXIF, GPS) is removed.
 
 **Admin**
@@ -97,6 +97,7 @@ The Go server takes over the Python version's data volume in place:
 What changes for users:
 - **Everyone signs in once more.** Old sessions and API keys stop working.
 - **2FA is gone.** Users who had it sign in with their password alone.
+- **Email is gone:** no verification and no reset links. Admins reset passwords. The stored addresses stay in the database but aren't used.
 - **SFTP remote machines are gone.** Admins save to server folders (`DESTINATIONS`) instead. Old remote jobs stay in the history.
 - The app listens on **port 8080** (it was 80), and nginx and supervisord are gone.
 
@@ -112,13 +113,18 @@ What changes for users:
    - Mount the old uploads read-only, so the photos can be imported: `./uploads:/app/uploads:ro`. Keep it until the log's import summary says `skipped=0`. Photos that can't be found are kept and retried at every start, never deleted.
    - Old finished downloads stay in `./downloads`. To browse them as a server folder, mount it and add it to `DESTINATIONS`, for example `- ./downloads:/media/old` with `DESTINATIONS: "Old=/media/old,…"`.
    - Change the port to `8080:8080`.
+   - Run the container as your own user: add `user: "1000:1000"` (`id -u` and `id -g` show your UID and GID). The files the app writes then belong to you on the host, like the rest of your library. The folders must belong to that user too. The old image ran as UID 10001, so check with `ls -ln data uploads downloads` and, if they belong to someone else, take them over:
+     ```sh
+     sudo chown -R 1000:1000 data uploads downloads
+     ```
    - Remove the old `healthcheck:` block: it calls `curl`, which the new image doesn't have, so the container would stay "unhealthy". The image brings its own health check.
    - Remove `JWT_SECRET`, `CORS_ORIGINS`, `COOKIE_SAMESITE`, `REMOTE_SECRET_KEY` and the `PROFILE_IMAGE_*` sizes, also from an `env_file:`. The server logs a warning for each old setting it ignores.
-   - `SECURE_COOKIES`, `SQLALCHEMY_DATABASE_URI` and `FRONTEND_URL` are still read; their new names are `COOKIE_SECURE`, `DATABASE_PATH` and `PUBLIC_URL`.
+   - Remove the email settings (`SMTP_*`, `EMAIL_FROM*`, `FRONTEND_URL`, `INITIAL_ADMIN_EMAIL` and the like). They are ignored, with a warning.
+   - `SECURE_COOKIES` and `SQLALCHEMY_DATABASE_URI` are still read; their new names are `COOKIE_SECURE` and `DATABASE_PATH`.
 3. **Start it:** `docker compose pull && docker compose up -d`, then follow `docker compose logs -f`. You should see the migrations applied, the photo import summary and the yt-dlp install.
 4. **Sign in** with an existing account. If a login fails, set a new password from the command line: `docker compose exec vortex-dl vortexdl user set-password --username NAME`.
 
-Check who owns the old folders first: `ls -ln data uploads downloads`. The old image ran as UID 10001, but folders that were copied or moved can belong to your own user, and then the old app couldn't write them either. The new container must run as the owner. Set `user:` to the folders' UID:GID (the example compose file has `1000:1000`), or `sudo chown -R` the folders to the UID you run as.
+Without a `user:` line the container runs as 10001:10001, and the folders must belong to that UID instead (`sudo chown -R 10001:10001 data uploads downloads`).
 
 **Automatic image updates** (Watchtower and the like): the Go version is published as `:latest`. If an old install follows `:latest`, it would get the new image on the old compose file, without the backup step and on the wrong port. Pin the old version's tag until you have done the steps above.
 
@@ -130,8 +136,9 @@ Run the new image on a **copy** of the old volume and sign in with a real accoun
 # sudo keeps the owner, so the container can write the copy.
 sudo cp -a data /tmp/vortex-upgrade-test
 sudo cp -a uploads /tmp/vortex-upgrade-uploads
-# --user: the UID:GID that owns the copy (see `ls -ln /tmp/vortex-upgrade-test`).
-docker run --rm -p 18080:8080 --user 10001:10001 \
+# --user: the UID:GID that owns the copy (see `ls -ln /tmp/vortex-upgrade-test`),
+# the same as the `user:` line you will use.
+docker run --rm -p 18080:8080 --user 1000:1000 \
   -v /tmp/vortex-upgrade-test:/app/data \
   -v /tmp/vortex-upgrade-uploads:/app/uploads:ro \
   ghcr.io/peterkelemen2/vortex-dl:latest
@@ -168,7 +175,7 @@ docker compose exec vortex-dl vortexdl migrate --status
 
 ## Configuration
 
-Everything is set with environment variables. Each one can also be read from a file with the `_FILE` suffix (for example `SMTP_PASSWORD_FILE=/run/secrets/smtp`), which is the safer way to pass secrets. Durations use Go syntax (`90m`, `24h`). Sizes accept `MB`/`MiB`/`GB`/`GiB`.
+Everything is set with environment variables. Each one can also be read from a file with the `_FILE` suffix (for example `INITIAL_ADMIN_PASSWORD_FILE=/run/secrets/admin_password`), which is the safer way to pass secrets. Durations use Go syntax (`90m`, `24h`). Sizes accept `MB`/`MiB`/`GB`/`GiB`.
 
 ### Server
 
@@ -178,7 +185,6 @@ Everything is set with environment variables. Each one can also be read from a f
 | `DATABASE_PATH` | `/app/data/app.db` | SQLite file. The other data folders default to its folder. |
 | `MIGRATE_ON_START` | `true` | Apply database migrations on start. With `false`, run `vortexdl migrate` yourself. |
 | `LOG_LEVEL` / `LOG_FORMAT` | `info` / `json` | `debug`, `info`, `warn`, `error` / `json`, `text`. |
-| `PUBLIC_URL` | – | The address users open, for links in emails. Required with `SMTP_HOST`. |
 | `TRUSTED_PROXIES` | – | CIDRs of reverse proxies whose `X-Forwarded-For`/`-Proto` headers are believed. |
 | `TZ` | `UTC` | Time zone, used for the nightly yt-dlp check. |
 
@@ -187,29 +193,13 @@ Everything is set with environment variables. Each one can also be read from a f
 | Variable | Default | Description |
 |---|---|---|
 | `REGISTRATION_MODE` | `first-user` | `first-user` (only the first account self-registers and becomes admin), `open`, or `disabled`. |
-| `INITIAL_ADMIN_USERNAME`, `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_PASSWORD_FILE` | – | Create this admin on start while no admin exists. A deleted password file is fine once an admin exists. |
+| `INITIAL_ADMIN_USERNAME`, `INITIAL_ADMIN_PASSWORD_FILE` | – | Create this admin on start while no admin exists. A deleted password file is fine once an admin exists. |
 | `COOKIE_SECURE` | `auto` | `auto` (Secure when the request is HTTPS), `true`, `false`. |
 | `SESSION_IDLE_TIMEOUT` | `168h` | A session ends after this long unused. |
 | `SESSION_MAX_LIFETIME` | `720h` | And after this long in any case. |
 | `RATE_LIMIT_ENABLED` | `true` | Turn the limits below on or off. |
 | `RATE_LIMIT_LOGIN`, `RATE_LIMIT_REGISTER` | `5/minute` | Per client IP. |
-| `RATE_LIMIT_PASSWORD_RESET`, `RATE_LIMIT_EMAIL_VERIFICATION` | `5/hour` | Per client IP. |
 | `RATE_LIMIT_DOWNLOAD` | `20/minute` | New jobs per user. |
-
-### Email (optional)
-
-Without `SMTP_HOST`, email is off: no verification, and password resets go through the CLI.
-
-| Variable | Default | Description |
-|---|---|---|
-| `SMTP_HOST`, `SMTP_PORT` | –, `587` | Mail server. |
-| `SMTP_USERNAME`, `SMTP_PASSWORD_FILE` | – | Login. |
-| `SMTP_SECURITY` | `starttls` | `starttls`, `tls` (implicit, usually port 465) or `none`. |
-| `SMTP_TIMEOUT` | `10s` | |
-| `EMAIL_FROM`, `EMAIL_FROM_NAME` | –, `VortexDL` | Sender. `EMAIL_FROM` is required with `SMTP_HOST`. |
-| `REQUIRE_EMAIL_VERIFICATION` | `false` | Users must verify their email before they can sign in. |
-| `EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS` | `24` | |
-| `PASSWORD_RESET_TOKEN_EXPIRE_MINUTES` | `30` | |
 
 ### Downloads
 

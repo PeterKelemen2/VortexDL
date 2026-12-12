@@ -124,7 +124,11 @@ func TestUnmigratedDatabaseIsNotTouched(t *testing.T) {
 
 func TestCreateWithStdinAndList(t *testing.T) {
 	h := newHarness(t)
-	h.mustRun("first-admin-password\n", "user", "create", "--username", "root", "--email", "Root@Example.com", "--role", "admin", "--password-stdin")
+	// There is no --email any more: VortexDL sends no email.
+	if r := h.run("first-admin-password\n", "user", "create", "--username", "root", "--email", "root@example.com", "--role", "admin", "--password-stdin"); r.code != ExitUsage {
+		t.Fatalf("--email: exit %d, want %d (stderr %q)", r.code, ExitUsage, r.stderr)
+	}
+	h.mustRun("first-admin-password\n", "user", "create", "--username", "root", "--role", "admin", "--password-stdin")
 	if ok, _ := h.verify("root", "first-admin-password"); !ok {
 		t.Fatal("trailing newline was not stripped, or the password wasn't stored")
 	}
@@ -142,10 +146,10 @@ func TestCreateWithStdinAndList(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.stdout), &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].Username != "root" || list[0].Role != "admin" || list[0].Email == nil || *list[0].Email != "root@example.com" {
+	if len(list) != 1 || list[0].Username != "root" || list[0].Role != "admin" {
 		t.Fatalf("list: %+v", list)
 	}
-	if r := h.mustRun("", "user", "list"); !strings.Contains(r.stdout, "root") || !strings.Contains(r.stdout, "USERNAME") {
+	if r := h.mustRun("", "user", "list"); !strings.Contains(r.stdout, "root") || !strings.Contains(r.stdout, "USERNAME") || strings.Contains(r.stdout, "EMAIL") {
 		t.Fatalf("table: %q", r.stdout)
 	}
 }
