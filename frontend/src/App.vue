@@ -37,6 +37,16 @@ watch(
   },
   { immediate: true },
 )
+
+// Close the stream when the page is left. Chrome keeps a left page alive in
+// its back/forward cache, stream included, and over plain HTTP it allows only
+// six connections per server: a few reloads used them all and every request
+// hung. `pagehide` fires both on unload and on entering that cache.
+window.addEventListener('pagehide', () => jobs.disconnectSSE())
+// Back from the cache: reconnect. The `ready` event reloads the job list.
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && auth.isAuthenticated) jobs.connectSSE()
+})
 </script>
 
 <template>
