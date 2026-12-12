@@ -1,7 +1,7 @@
 // Run with: npm test (node --test, no dependencies).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { jobGlass, contrast, PANE_TEXTS } from './glass.js'
+import { jobGlass, contrast, saturate, DRAIN, PANE_TEXTS } from './glass.js'
 
 // A small seeded generator, so a failure can be reproduced.
 function rng(seed) {
@@ -33,49 +33,66 @@ const FIXED = [
   ['#ffff00', '#00ffff', '#ff00ff', '#00ff00'],
 ]
 
+const mix = (a, b, t) => a.map((v, i) => Math.round(v * (1 - t) + b[i] * t))
+
+// Every surface text can sit on: the colours, blends between them (finer than
+// the solver checks), and the drained pane.
+function surfaces(colors) {
+  const out = [...colors]
+  for (let i = 0; i < colors.length; i++)
+    for (let j = i + 1; j < colors.length; j++)
+      for (let t = 0.1; t < 1; t += 0.1) out.push(mix(colors[i], colors[j], t))
+  return [...out, ...out.map((c) => saturate(c, DRAIN))]
+}
+
 for (const dark of [false, true]) {
   const theme = dark ? 'dark' : 'light'
-  test(`every text colour reads on every pane (${theme})`, () => {
+  test(`every text colour reads everywhere on every pane (${theme})`, () => {
     const next = rng(dark ? 7 : 3)
-    const palettes = [...FIXED, ...Array.from({ length: 3000 }, () => randomPalette(next))]
+    const palettes = [...FIXED, ...Array.from({ length: 1500 }, () => randomPalette(next))]
     for (const palette of palettes) {
-      for (const failed of [false, true]) {
-        const { bg, muted } = jobGlass(palette, dark, { failed })
-        if (muted) assert.ok(contrast(muted, bg) >= 4.5, `${theme} ${palette}: muted on ${bg}`)
-        for (const text of PANE_TEXTS[theme]) {
-          const c = contrast(text, bg)
-          assert.ok(
-            c >= 4.5,
-            `${theme} ${palette} failed=${failed}: ${text} on ${bg} is ${c.toFixed(2)}`,
-          )
+      for (const opts of [{}, { failed: true }, { lit: false }]) {
+        const { colors, muted } = jobGlass(palette, dark, opts)
+        const texts = muted ? [...PANE_TEXTS[theme], muted] : PANE_TEXTS[theme]
+        for (const bg of surfaces(colors)) {
+          for (const text of texts) {
+            const c = contrast(text, bg)
+            assert.ok(
+              c >= 4.5,
+              `${theme} ${palette} ${JSON.stringify(opts)}: ${text} on ${bg} is ${c.toFixed(2)}`,
+            )
+          }
         }
       }
     }
   })
 }
 
-test('the colours go to the transom at full strength', () => {
-  const { pieces } = jobGlass(['#1b1f4a', '#f2a541', '#c4304b', '#5ec2d6'], true)
-  assert.equal(pieces.length, 4)
-  for (const p of pieces) assert.match(p, /^rgb\(\d+ \d+ \d+\)$/)
+test('the wash keeps the palette’s hues and real colour', () => {
+  const { colors } = jobGlass(['#1b1f4a', '#f2a541', '#c4304b', '#5ec2d6'], true)
+  assert.equal(colors.length, 4)
+  const spread = ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b)
+  assert.ok(
+    colors.some((c) => spread(c) > 25),
+    `too grey: ${JSON.stringify(colors)}`,
+  )
 })
 
-test('the body is tinted when the palette allows it', () => {
-  const { bg } = jobGlass(['#3d7ea6', '#e8f1f5'], false)
-  assert.notDeepEqual(bg, [248, 247, 244])
+test('an unlit pane is quieter than a lit one', () => {
+  const spread = ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b)
+  const lit = jobGlass(['#3d7ea6'], false).colors[0]
+  const unlit = jobGlass(['#3d7ea6'], false, { lit: false }).colors[0]
+  assert.ok(spread(unlit) < spread(lit), `${unlit} vs ${lit}`)
 })
 
-test('a job keeps its hue across themes', () => {
-  const palette = ['#1b1f4a', '#f2a541', '#c4304b', '#5ec2d6']
-  const hue = ([r, g, b]) => Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b)
-  const light = jobGlass(palette, false).bg
-  const dark = jobGlass(palette, true).bg
-  const diff = Math.abs(hue(light) - hue(dark))
-  assert.ok(Math.min(diff, 2 * Math.PI - diff) < 0.6, `light ${light} vs dark ${dark}`)
+test('secondary text takes the pane’s hue', () => {
+  const { muted } = jobGlass(['#3d7ea6', '#e8f1f5'], false)
+  const [r, , b] = muted
+  assert.ok(b > r, `muted ${muted} should lean blue`)
 })
 
-test('no palette: clear glass, plain pane', () => {
+test('no palette: the plain pane', () => {
   const g = jobGlass(null, true)
-  assert.equal(g.pieces, null)
+  assert.deepEqual(g.colors, [])
   assert.deepEqual(g.style, {})
 })

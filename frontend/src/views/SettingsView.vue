@@ -98,7 +98,7 @@ function selectMenuItem(item) {
             :key="item.id"
             type="button"
             class="tab shrink-0 text-bar-muted hover:text-bar-ink lg:w-full lg:justify-start"
-            :class="{ 'text-bar-ink! lg:bg-white/10 lg:after:hidden': selectedTab === item.id }"
+            :class="{ 'text-bar-ink! lg:bg-bar-hover lg:after:hidden': selectedTab === item.id }"
             :aria-current="selectedTab === item.id ? 'page' : undefined"
             @click="selectMenuItem(item)"
           >

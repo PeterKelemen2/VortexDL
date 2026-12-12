@@ -321,7 +321,10 @@ const litTo = computed(() => {
   return 0
 })
 const glass = computed(() =>
-  jobGlass(props.job.palette, isDark.value, { failed: isFailed.value, lit: litTo.value > 0 }),
+  jobGlass(props.job.palette, isDark.value, {
+    failed: isFailed.value,
+    lit: isRunning.value || litTo.value > 0,
+  }),
 )
 const destinationLabel = computed(() =>
   isActive.value ? 'Saving to' : props.job.status === 'finished' ? 'Saved to' : 'Save to',
@@ -384,27 +387,15 @@ function download() {
 <template>
   <article
     class="pane job-pane"
-    :class="{ 'has-tint': glass.style['--job-bg'], 'is-dimmed': dimmed }"
+    :class="{ 'has-wash': glass.style['--wash'], 'is-dimmed': dimmed }"
     :style="glass.style"
     :aria-labelledby="`job-${job.id}-title`"
   >
-    <!-- The transom: the thumbnail's colours as pieces of glass set in lead. -->
-    <div class="job-transom" aria-hidden="true">
-      <template v-if="glass.pieces">
-        <span
-          v-for="(color, i) in glass.pieces"
-          :key="i"
-          class="job-piece"
-          :style="{ '--piece': color }"
-        />
-      </template>
-      <template v-else>
-        <span v-for="i in 3" :key="i" class="job-piece job-piece-clear" />
-      </template>
-      <span v-if="litTo < 100" class="job-unlit" :style="{ left: `${litTo}%` }" />
-    </div>
+    <!-- The thumbnail's colours, behind the text (solved for contrast in utils/glass.js). -->
+    <div class="job-wash" aria-hidden="true" />
+    <div v-if="isRunning" class="job-unlit" :style="{ left: `${litTo}%` }" aria-hidden="true" />
 
-    <div class="job-body px-4 pt-3 pb-3">
+    <div class="job-body px-4 pt-4 pb-3">
       <div class="flex items-center justify-between gap-3 text-[0.8125rem] font-bold">
         <p class="flex min-w-0 items-center gap-1.5" :class="status.tone">
           <component

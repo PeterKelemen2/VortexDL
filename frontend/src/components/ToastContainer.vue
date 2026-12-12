@@ -37,7 +37,7 @@ const iconClasses = {
       <div
         v-for="toast in toasts"
         :key="toast.id"
-        class="pointer-events-auto w-full max-w-sm rounded-md bg-[#050506] p-[3px] shadow-[0_12px_32px_rgb(0_0_0/0.35)]"
+        class="bar-night pointer-events-auto w-full max-w-sm rounded-md bg-[#050506] p-[3px] shadow-[0_12px_32px_rgb(0_0_0/0.35)]"
         :role="toast.type === 'error' ? 'alert' : 'status'"
       >
         <div class="pane-bar flex items-start gap-3 py-3 pr-2 pl-3.5">
@@ -53,7 +53,7 @@ const iconClasses = {
           </div>
           <button
             type="button"
-            class="btn btn-icon btn-sm -my-1.5 shrink-0 text-bar-muted hover:bg-white/10 hover:text-bar-ink"
+            class="btn btn-icon btn-sm -my-1.5 shrink-0 text-bar-muted hover:bg-bar-hover hover:text-bar-ink"
             aria-label="Dismiss notification"
             @click="dismiss(toast.id)"
           >

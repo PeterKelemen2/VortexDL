@@ -65,7 +65,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
 
 <template>
   <header
-    class="fixed inset-x-0 top-0 z-30 h-14 bg-bar text-bar-ink [--focus:var(--amber)]"
+    class="fixed inset-x-0 top-0 z-30 h-14 border-b border-lead bg-header text-bar-ink"
     @keydown="onKeydown"
   >
     <div class="mx-auto flex h-full max-w-6xl items-center gap-1 px-3 sm:gap-3 sm:px-4">
@@ -103,7 +103,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
           @click="toggleMenu"
         >
           <span
-            class="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-[#2a2c33] text-xs font-bold ring-1 ring-white/15"
+            class="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-[#2a2c33] text-xs font-bold text-[#f3f1ec] ring-1 ring-white/15"
           >
             <img
               v-if="avatarUrl"

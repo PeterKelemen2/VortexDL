@@ -7,7 +7,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #d9dce1; /* --wall, light */
+  background-color: #e4e6ea; /* --wall, light */
 }
 @media (prefers-color-scheme: dark) {
   #loading-overlay {

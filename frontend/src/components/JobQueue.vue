@@ -70,7 +70,7 @@ function next() {
       <span
         v-if="storage"
         class="num ml-auto text-xs font-semibold"
-        :class="storage.full ? 'text-amber' : 'text-bar-muted'"
+        :class="storage.full ? 'text-amber-text' : 'text-bar-muted'"
         :title="`Files waiting on the server for you${retention ? `, each kept for ${retention}` : ''}`"
       >
         <span class="sr-only">Files waiting on the server:</span>
@@ -116,17 +116,13 @@ function next() {
       <p class="sr-only" role="status">Loading downloads</p>
     </template>
 
-    <!-- First use: an empty pane of clear glass, waiting to be lit. -->
-    <div v-else-if="noJobsAtAll" class="pane job-pane">
-      <div class="job-transom" aria-hidden="true">
-        <span v-for="i in 3" :key="i" class="job-piece job-piece-clear" />
-        <span class="job-unlit" style="left: 0" />
-      </div>
+    <!-- First use. -->
+    <div v-else-if="noJobsAtAll" class="pane">
       <div class="px-5 pt-6 pb-7 sm:px-6">
         <p class="text-base font-bold text-ink">No downloads yet</p>
         <p class="mt-1 max-w-md text-sm text-muted">
-          Paste a link and start a download. It shows up here, and its glass takes the colours of
-          the video and lights up as the file comes in.
+          Paste a link and start a download. It shows up here in the colours of the video, and fills
+          with colour as the file comes in.
         </p>
         <p v-if="retention" class="mt-3 max-w-md text-sm text-muted">
           Files for this device wait on the server for {{ retention }}, then they are deleted. Save

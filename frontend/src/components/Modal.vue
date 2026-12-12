@@ -137,7 +137,7 @@ onBeforeUnmount(() => {
             <button
               ref="closeButton"
               type="button"
-              class="btn btn-icon btn-sm text-bar-muted hover:bg-white/10 hover:text-bar-ink"
+              class="btn btn-icon btn-sm text-bar-muted hover:bg-bar-hover hover:text-bar-ink"
               aria-label="Close dialog"
               @click="close"
             >

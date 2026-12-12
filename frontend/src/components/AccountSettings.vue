@@ -440,7 +440,7 @@ async function updatePassword() {
             type="button"
             tabindex="-1"
             aria-hidden="true"
-            class="absolute inset-0 flex items-center justify-center bg-lead/0 opacity-0 transition duration-200 group-hover:opacity-100 hover:bg-lead/40"
+            class="absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition duration-200 group-hover:opacity-100 hover:bg-black/40"
             @click="editCurrentCrop"
           >
             <Pencil class="h-6 w-6 text-bar-ink" aria-hidden="true" />

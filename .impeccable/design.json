@@ -247,7 +247,7 @@
       "lead": {
         "role": "neutral",
         "displayName": "Lead",
-        "canonical": "#2a2c33",
+        "canonical": "#d3d6dc",
         "tonalRamp": [
           "#242529",
           "#3b3d45",
@@ -277,7 +277,7 @@
       "bar": {
         "role": "neutral",
         "displayName": "Bar Charcoal",
-        "canonical": "#1b1c21",
+        "canonical": "#eceef1",
         "tonalRamp": [
           "#232429",
           "#3b3c45",
@@ -322,7 +322,7 @@
       "bar-muted": {
         "role": "neutral",
         "displayName": "Bar Muted",
-        "canonical": "#b4b6bd",
+        "canonical": "#555860",
         "tonalRamp": [
           "#242528",
           "#3c3e43",
@@ -352,7 +352,7 @@
       "wall": {
         "role": "neutral",
         "displayName": "Wall",
-        "canonical": "#d9dce1",
+        "canonical": "#e4e6ea",
         "tonalRamp": [
           "#232529",
           "#3a3e46",
@@ -687,13 +687,13 @@
       },
       {
         "name": "drain",
-        "value": "0.4s ease-out-expo, transom filter: saturate(0.1), body tint back to pane",
+        "value": "0.4s ease-out-expo, wash filter: saturate(0.1)",
         "purpose": "Other job panes drain when one is opened."
       },
       {
         "name": "unlit-edge",
         "value": "0.8s ease-out-expo on left",
-        "purpose": "The unlit edge of a running job's transom follows progress; bar width uses 0.7s."
+        "purpose": "The unlit part of a running job's wash follows progress; bar width uses 0.7s."
       },
       {
         "name": "pane-enter",
@@ -726,56 +726,45 @@
     "glass": {
       "source": "frontend/src/utils/glass.js",
       "minContrast": 4.6,
-      "transom": {
-        "height": {
-          "phone": "1.25rem",
-          "sm": "1.5rem"
+      "space": "OKLCH",
+      "lightness": {
+        "light": {
+          "from": 0.86,
+          "to": 0.985
         },
-        "pieceLead": "2px",
-        "transomLead": "3px",
-        "pieceGrow": [
-          3.2,
-          1.9,
-          1.3,
-          1
-        ],
-        "pieceSheen": "linear-gradient(180deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0) 55%)",
-        "lightnessBand": {
-          "light": [
-            0.4,
-            0.68
-          ],
-          "dark": [
-            0.32,
-            0.56
-          ]
+        "dark": {
+          "from": 0.36,
+          "to": 0.16
         },
-        "clearGlass": {
-          "light": [
-            "#c3c6cc",
-            "#b5b9c0"
-          ],
-          "dark": [
-            "#4a4d55",
-            "#3f424a"
-          ]
+        "step": 0.005
+      },
+      "chromaCap": {
+        "light": 0.07,
+        "dark": 0.065
+      },
+      "chromaBoost": 1.4,
+      "unlitChroma": 0.2,
+      "drainSaturate": 0.1,
+      "fieldSpots": [
+        "90% 140% at 100% 0%",
+        "70% 120% at 0% 100%",
+        "60% 110% at 70% 110%"
+      ],
+      "field": "radial-gradient(<spot>, c, c 15%, transparent 70%) over the first colour",
+      "failed": {
+        "light": {
+          "l": 0.935,
+          "c": 0.03,
+          "h": 17
+        },
+        "dark": {
+          "l": 0.27,
+          "c": 0.045,
+          "h": 17
         }
       },
-      "bodyTint": {
-        "maxTint": {
-          "light": 0.14,
-          "dark": 0.2
-        },
-        "step": 0.01,
-        "source": "the palette's most representative colour with a real hue (saturation >= 0.3), else its most saturated",
-        "failed": {
-          "light": "#a3122a",
-          "dark": "#b3203a"
-        },
-        "unlit": "no tint"
-      },
-      "mutedOnTint": "the tint's hue, saturation capped at 0.32 dark / 0.4 light, lightness searched until 4.6:1",
-      "unlitAlpha": 0.66
+      "muted": "OKLCH in the wash's main hue, c 0.05 light / 0.045 dark, lightness searched until 4.6:1 on every surface",
+      "unlit": "linear-gradient(90deg, dim/0 0, dim/0.7 3rem) beyond the progress"
     }
   },
   "components": [
@@ -831,9 +820,9 @@
       "name": "Job Pane",
       "kind": "card",
       "refersTo": "pane",
-      "description": "A download as a pane of glass: its thumbnail colours as a transom of glass pieces set in lead across the top, lit up to its progress, the text pane below lightly tinted and solved for contrast.",
-      "html": "<div class=\"ds-window\"><article class=\"ds-job\"><div class=\"ds-transom\"><span style=\"--p:#c96a5c\"></span><span style=\"--p:#d6aa5e\"></span><span style=\"--p:#7a5fa0\"></span><span style=\"--p:#5aa7c4\"></span><i></i></div><div class=\"ds-job-body\"><p class=\"ds-job-status\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><polyline points=\"7 10 12 15 17 10\"/><line x1=\"12\" y1=\"15\" x2=\"12\" y2=\"3\"/></svg> Downloading · 64%<span>1:13 left</span></p><h3>Popeye for President</h3><p class=\"ds-job-meta\">360p</p><div class=\"ds-job-bar\"><div></div></div><p class=\"ds-job-meta\">16 MB of 25 MB · 124 KB/s</p></div></article></div>",
-      "css": ".ds-window { display: grid; gap: 3px; padding: 3px; background: var(--lead, #2a2c33); border-radius: 6px; } .ds-job { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); position: relative; overflow: hidden; border-radius: 3px; background: #f5ece8; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 0 0 1px rgb(23 24 28 / 0.06); } .ds-transom { position: relative; display: flex; gap: 2px; height: 1.5rem; background: var(--lead, #2a2c33); border-bottom: 3px solid var(--lead, #2a2c33); } .ds-transom span { flex: 1 1 0; background: linear-gradient(180deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0) 55%), var(--p); } .ds-transom span:nth-child(1) { flex-grow: 3.2; } .ds-transom span:nth-child(2) { flex-grow: 1.9; } .ds-transom span:nth-child(3) { flex-grow: 1.3; } .ds-transom i { position: absolute; top: 0; right: 0; bottom: 0; left: 64%; background: rgb(248 247 244 / 0.66); transition: left 0.8s cubic-bezier(0.16, 1, 0.3, 1); } .ds-job-body { position: relative; padding: 0.75rem 1rem 0.75rem; font-variant-numeric: tabular-nums; } .ds-job-status { margin: 0; display: flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; font-weight: 700; color: var(--amber-text, #855400); } .ds-job-status span { margin-left: auto; color: var(--ink, #17181c); } .ds-job h3 { margin: 0.25rem 0 0; font-size: 1rem; font-weight: 700; line-height: 1.375; color: var(--ink, #17181c); } .ds-job-meta { margin: 0.125rem 0 0; font-size: 0.8125rem; color: #8a4a3e; } .ds-job-bar { margin-top: 0.75rem; height: 6px; border-radius: 9999px; overflow: hidden; background: rgb(23 24 28 / 0.12); } .ds-job-bar div { width: 64%; height: 100%; border-radius: 9999px; background: var(--amber, #e8a317); }"
+      "description": "A download as a pane washed in its thumbnail colours, each colour's lightness solved so text reads on it directly, faded beyond its progress.",
+      "html": "<div class=\"ds-window\"><article class=\"ds-job\"><div class=\"ds-wash\"></div><i class=\"ds-unlit\"></i><div class=\"ds-job-body\"><p class=\"ds-job-status\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><polyline points=\"7 10 12 15 17 10\"/><line x1=\"12\" y1=\"15\" x2=\"12\" y2=\"3\"/></svg> Downloading · 64%<span>1:13 left</span></p><h3>Popeye for President</h3><p class=\"ds-job-meta\">360p</p><div class=\"ds-job-bar\"><div></div></div><p class=\"ds-job-meta\">16 MB of 25 MB · 124 KB/s</p></div></article></div>",
+      "css": ".ds-window { display: grid; gap: 3px; padding: 3px; background: var(--lead, #2a2c33); border-radius: 6px; } .ds-job { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); position: relative; overflow: hidden; border-radius: 3px; background: #f8f7f4; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 0 0 1px rgb(23 24 28 / 0.06); } .ds-wash { position: absolute; inset: 0; background: radial-gradient(90% 140% at 100% 0%, #fbd9c7, #fbd9c7 15%, transparent 70%), radial-gradient(70% 120% at 0% 100%, #e3dcf7, #e3dcf7 15%, transparent 70%), #f7dad4; } .ds-unlit { position: absolute; top: 0; right: 0; bottom: 0; left: 64%; background: linear-gradient(90deg, rgb(248 247 244 / 0) 0, rgb(248 247 244 / 0.7) 3rem); } .ds-job-body { position: relative; padding: 0.75rem 1rem 0.75rem; font-variant-numeric: tabular-nums; } .ds-job-status { margin: 0; display: flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; font-weight: 700; color: var(--amber-text, #855400); } .ds-job-status span { margin-left: auto; color: var(--ink, #17181c); } .ds-job h3 { margin: 0.25rem 0 0; font-size: 1rem; font-weight: 700; line-height: 1.375; color: var(--ink, #17181c); } .ds-job-meta { margin: 0.125rem 0 0; font-size: 0.8125rem; color: #8a4a3e; } .ds-job-bar { margin-top: 0.75rem; height: 6px; border-radius: 9999px; overflow: hidden; background: rgb(23 24 28 / 0.12); } .ds-job-bar div { width: 64%; height: 100%; border-radius: 9999px; background: var(--amber, #e8a317); }"
     },
     {
       "name": "App Header",

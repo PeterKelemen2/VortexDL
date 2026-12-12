@@ -1,33 +1,48 @@
-// Turns a job's thumbnail palette (["#rrggbb", ...] from the server) into its
-// glass. The colours go into the transom, a strip of glass pieces set in lead
-// across the top of the job pane, at full strength: no text sits there. The
-// pane under it, where the text is, takes a small tint of the job's most
-// colourful colour. That tint is solved per job and checked, so every text
-// colour on the pane keeps at least 4.5:1 contrast whatever the thumbnail is.
+// Turns a job's thumbnail palette (["#rrggbb", ...] from the server) into the
+// background of its pane: a soft wash of its colours, behind the text.
+//
+// There is no frosted layer between the colours and the text. Instead each
+// colour keeps its hue and as much chroma as it can, and its lightness (in
+// OKLCH) is moved until every text colour used on a job pane reads on it at
+// 4.5:1 or more: pale washes in the light theme, deep tones in the dark one.
+// The blends between neighbouring colours, and the drained (desaturated)
+// pane, are checked too, so contrast holds everywhere on the pane.
 
 // Must match the tokens in style.css.
 const THEMES = {
   light: {
     pane: [248, 247, 244],
-    // How strong the body tint may get, before the contrast check.
-    maxTint: 0.14,
-    // The lightness band of a transom piece.
-    lightness: [0.4, 0.68],
-    ruby: [163, 18, 42],
+    // Lightness is searched from `from` towards `to`: the first that reads wins.
+    from: 0.86,
+    to: 0.985,
+    chroma: 0.07,
     // ink, muted, and the state colours used on a job pane
     texts: ['#17181c', '#52555d', '#855400', '#a3122a', '#1e6b3a', '#1e4fa8'],
+    ruby: { l: 0.935, c: 0.03, h: 17 },
+    muted: { from: 0.5, step: -0.01, c: 0.05 },
   },
   dark: {
     pane: [32, 34, 40],
-    maxTint: 0.2,
-    lightness: [0.32, 0.56],
-    ruby: [179, 32, 58],
+    from: 0.36,
+    to: 0.16,
+    chroma: 0.065,
     texts: ['#f3f1ec', '#a9acb4', '#f2c25c', '#ff9c8f', '#9fdb8a', '#9db8f2'],
+    ruby: { l: 0.27, c: 0.045, h: 17 },
+    muted: { from: 0.7, step: 0.01, c: 0.045 },
   },
 }
 
 export const MIN_CONTRAST = 4.6 // a little over 4.5, for rounding
-const TINT_STEP = 0.01
+const STEP = 0.005
+// Unlit panes (nothing to collect) keep a fifth of their chroma.
+const UNLIT_CHROMA = 0.2
+// The Drain: CSS saturate() amount on the other panes while one is open.
+export const DRAIN = 0.1
+
+// Where the second to fourth colours sit on the pane, as radial fields.
+const FIELD_SPOTS = ['90% 140% at 100% 0%', '70% 120% at 0% 100%', '60% 110% at 70% 110%']
+
+// ---- sRGB, WCAG contrast ----
 
 function hexToRgb(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim())
@@ -36,13 +51,17 @@ function hexToRgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
-function channel(c) {
+const toLinear = (c) => {
   const s = c / 255
   return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
 }
+const fromLinear = (v) => {
+  const s = v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055
+  return Math.round(Math.min(1, Math.max(0, s)) * 255)
+}
 
 function luminance([r, g, b]) {
-  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b)
 }
 
 export function contrast(a, b) {
@@ -51,98 +70,126 @@ export function contrast(a, b) {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
 }
 
-function rgbToHsl([r, g, b]) {
-  const R = r / 255
-  const G = g / 255
-  const B = b / 255
-  const max = Math.max(R, G, B)
-  const min = Math.min(R, G, B)
-  const l = (max + min) / 2
-  if (max === min) return [0, 0, l]
-  const d = max - min
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
-  let h
-  if (max === R) h = (G - B) / d + (G < B ? 6 : 0)
-  else if (max === G) h = (B - R) / d + 2
-  else h = (R - G) / d + 4
-  return [h / 6, s, l]
+// ---- OKLCH ----
+
+function rgbToOklch([r, g, b]) {
+  const R = toLinear(r)
+  const G = toLinear(g)
+  const B = toLinear(b)
+  const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B)
+  const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B)
+  const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B)
+  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s
+  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s
+  const Bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
+  const h = (Math.atan2(Bb, A) * 180) / Math.PI
+  return { l: L, c: Math.hypot(A, Bb), h: h < 0 ? h + 360 : h }
 }
 
-function hslToRgb([h, s, l]) {
-  if (s === 0) return [l * 255, l * 255, l * 255].map(Math.round)
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
-  const p = 2 * l - q
-  const f = (t) => {
-    if (t < 0) t += 1
-    if (t > 1) t -= 1
-    if (t < 1 / 6) return p + (q - p) * 6 * t
-    if (t < 1 / 2) return q
-    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6
-    return p
+// Linear sRGB of an OKLCH colour; may be out of gamut.
+function oklchToLinear({ l, c, h }) {
+  const a = c * Math.cos((h * Math.PI) / 180)
+  const b = c * Math.sin((h * Math.PI) / 180)
+  const L = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const M = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const S = (l - 0.0894841775 * a - 1.291485548 * b) ** 3
+  return [
+    4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S,
+    -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S,
+    -0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S,
+  ]
+}
+
+// An OKLCH colour as sRGB, reducing chroma until it fits the gamut.
+function oklchToRgb(color) {
+  let c = color.c
+  for (let i = 0; i < 40; i++) {
+    const lin = oklchToLinear({ ...color, c })
+    if (lin.every((v) => v >= -0.0005 && v <= 1.0005)) return lin.map(fromLinear)
+    c *= 0.9
   }
-  return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255].map(Math.round)
+  return oklchToLinear({ ...color, c: 0 }).map(fromLinear)
 }
 
-// Thumbnails are often greyish or very dark. Strengthen each colour's
-// saturation and bring its lightness into a band that reads as glass on this
-// theme, keeping its hue, so a job has the same hues in both themes. A true
-// grey stays grey: no hue is invented.
-function asGlass(rgb, theme) {
-  const [h, s, l] = rgbToHsl(rgb)
-  const sat = s < 0.06 ? s : Math.min(0.85, s * 1.5 + 0.1)
-  const [lo, hi] = theme.lightness
-  return hslToRgb([h, sat, Math.min(hi, Math.max(lo, l))])
+// ---- checks ----
+
+function mix(a, b, t) {
+  return a.map((v, i) => Math.round(v * (1 - t) + b[i] * t))
 }
 
-// Source-over compositing of `top` at `alpha` on `bottom`, rounded to what a
-// browser paints.
-function over(top, alpha, bottom) {
-  return top.map((c, i) => Math.round(c * alpha + bottom[i] * (1 - alpha)))
+// CSS saturate(s) on an sRGB colour (the filter's matrix, on encoded values).
+export function saturate([r, g, b], s) {
+  const m = [
+    [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s],
+    [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s],
+    [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s],
+  ]
+  return m.map((row) =>
+    Math.round(Math.min(255, Math.max(0, row[0] * r + row[1] * g + row[2] * b))),
+  )
 }
 
-function readable(surface, texts) {
-  return texts.every((t) => contrast(t, surface) >= MIN_CONTRAST)
+// Every colour that can appear behind text on the pane: each colour, the
+// blends between any two of them (the fields fade into each other and into
+// the base), and all of those drained.
+function surfaces(colors) {
+  const out = [...colors]
+  for (let i = 0; i < colors.length; i++) {
+    for (let j = i + 1; j < colors.length; j++) {
+      for (const t of [0.25, 0.5, 0.75]) out.push(mix(colors[i], colors[j], t))
+    }
+  }
+  return [...out, ...out.map((c) => saturate(c, DRAIN))]
 }
 
-// The strongest tint of `color` over the pane at which every text colour still
-// reads. The plain pane always passes (the tokens are chosen for it), so the
-// result is always checked, never a guess.
-function solveTint(color, theme) {
+function readsOn(texts, colors) {
+  return surfaces(colors).every((bg) => texts.every((t) => contrast(t, bg) >= MIN_CONTRAST))
+}
+
+// ---- the wash ----
+
+// Move every colour's lightness, in step, from the theme's richest value
+// towards its quietest, until every text reads on all of them.
+function solveWash(lchs, theme) {
   const texts = theme.texts.map(hexToRgb)
-  for (let t = theme.maxTint; t > 0; t -= TINT_STEP) {
-    const surface = over(color, t, theme.pane)
-    if (readable(surface, texts)) return surface
+  const dir = theme.to > theme.from ? 1 : -1
+  for (let shift = 0; shift <= Math.abs(theme.to - theme.from) + 1e-9; shift += STEP) {
+    const colors = lchs.map((x) => {
+      // Each colour starts at its own lightness if that is already quieter.
+      const start = dir > 0 ? Math.max(theme.from, x.l) : Math.min(theme.from, x.l)
+      const l = Math.min(1, Math.max(0, start + dir * shift))
+      return oklchToRgb({ l, c: x.c, h: x.h })
+    })
+    if (readsOn(texts, colors)) return colors
   }
-  return theme.pane
+  return lchs.map(() => theme.pane)
 }
 
-// Secondary text on a tinted pane: the tint's own hue, softly saturated, at the
-// first lightness that reads (lighter on dark panes, darker on light ones), so
-// it belongs to the pane instead of being a neutral grey.
-function mutedOn(surface, tint, theme, dark) {
-  const [h, s] = rgbToHsl(tint)
-  const sat = s < 0.06 ? 0 : Math.min(s, dark ? 0.32 : 0.4)
-  for (let i = 0; i <= 60; i++) {
-    const l = dark ? 0.5 + i * 0.008 : 0.46 - i * 0.007
-    const muted = hslToRgb([h, sat, l])
-    if (contrast(muted, surface) >= MIN_CONTRAST) return muted
+// Secondary text in the wash's main hue, at the first lightness that reads
+// on the whole pane, so it belongs to the pane instead of being a grey.
+function solveMuted(hue, colors, theme) {
+  const { from, step, c } = theme.muted
+  const all = surfaces(colors)
+  for (let l = from; l > 0 && l < 1; l += step) {
+    const muted = oklchToRgb({ l, c, h: hue })
+    if (all.every((bg) => contrast(muted, bg) >= MIN_CONTRAST)) return muted
   }
   return hexToRgb(theme.texts[0])
 }
 
+const css = ([r, g, b]) => `rgb(${r} ${g} ${b})`
+
 const cache = new Map()
 
 /**
- * The glass of a job pane.
- * - pieces: the transom's colours as CSS colours, the most representative
- *   first; null when the job has no usable palette (the transom is clear glass).
- * - bg: the [r, g, b] of the pane under the text.
- * - muted: the [r, g, b] of secondary text on a tinted pane, else null.
- * - style: CSS custom properties for the pane.
+ * The background of a job pane.
+ * - colors: the [r, g, b] colours on the pane (for tests); empty without a palette.
+ * - muted: the [r, g, b] of secondary text, or null for the theme's own.
+ * - style: CSS custom properties for the pane (empty without a palette).
  * @param {string[]|null|undefined} palette
  * @param {boolean} dark
- * @param {{ failed?: boolean, lit?: boolean }} [opts] a failed job's pane is
- *   tinted ruby; an unlit one (nothing to collect) isn't tinted at all
+ * @param {{ failed?: boolean, lit?: boolean }} [opts] a failed pane is washed in
+ *   ruby; an unlit one (nothing to collect) keeps only a trace of its colours
  */
 export function jobGlass(palette, dark, { failed = false, lit = true } = {}) {
   const raw = (Array.isArray(palette) ? palette : []).map(hexToRgb).filter(Boolean).slice(0, 4)
@@ -151,30 +198,36 @@ export function jobGlass(palette, dark, { failed = false, lit = true } = {}) {
   if (hit) return hit
 
   const theme = dark ? THEMES.dark : THEMES.light
-  const pieces = raw.length ? raw.map((c) => asGlass(c, theme)) : null
-  let tint = null
+  let lchs
   if (failed) {
-    tint = theme.ruby
-  } else if (raw.length && lit) {
-    // The thumbnail's most representative colour that has a real hue (the
-    // palette comes most representative first), else its most colourful one.
-    // Chosen before the theme adjusts lightness, so a job carries the same
-    // hue in both themes.
-    const hsl = raw.map(rgbToHsl)
-    let i = hsl.findIndex(([, s, l]) => s >= 0.3 && l >= 0.12 && l <= 0.9)
-    if (i < 0) i = hsl.reduce((best, c, j) => (c[1] > hsl[best][1] ? j : best), 0)
-    tint = pieces[i]
+    lchs = [theme.ruby]
+  } else {
+    lchs = raw.map(rgbToOklch).map((x) => ({
+      l: x.l,
+      // Near-greys stay grey: no hue is invented.
+      c: x.c < 0.02 ? x.c : Math.min(theme.chroma, x.c * 1.4) * (lit ? 1 : UNLIT_CHROMA),
+      h: x.h,
+    }))
   }
-  const bg = tint ? solveTint(tint, theme) : theme.pane
-  const muted = tint ? mutedOn(bg, tint, theme, dark) : null
 
-  const result = {
-    pieces: pieces && pieces.map(([r, g, b]) => `rgb(${r} ${g} ${b})`),
-    bg,
-    muted,
-    style: tint
-      ? { '--job-bg': `rgb(${bg.join(' ')})`, '--job-muted': `rgb(${muted.join(' ')})` }
-      : {},
+  let result = { colors: [], muted: null, style: {} }
+  if (lchs.length) {
+    const colors = solveWash(lchs, theme)
+    // The main hue: the first colour with real chroma, else the first.
+    const main = lchs.find((x) => x.c >= 0.03) ?? lchs[0]
+    const muted = main.c >= 0.02 ? solveMuted(main.h, colors, theme) : null
+    const [base, ...rest] = colors
+    const fields = rest.map(
+      (c, i) => `radial-gradient(${FIELD_SPOTS[i]}, ${css(c)}, ${css(c)} 15%, transparent 70%)`,
+    )
+    result = {
+      colors,
+      muted,
+      style: {
+        '--wash': [...fields, css(base)].join(', '),
+        ...(muted ? { '--job-muted': css(muted) } : {}),
+      },
+    }
   }
   cache.set(key, result)
   return result
