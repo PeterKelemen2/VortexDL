@@ -36,8 +36,10 @@ ARG NODE_VERSION=22
 FROM node:${NODE_VERSION}-alpine${ALPINE_VERSION} AS web
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
+# The build tools are in "dependencies"; "devDependencies" holds only the
+# linter and formatter, which the image does not need.
 RUN --mount=type=cache,target=/root/.npm \
-    npm ci --no-audit --no-fund
+    npm ci --omit=dev --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
