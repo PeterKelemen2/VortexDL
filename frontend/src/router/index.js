@@ -1,10 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import RegisterView from '@/views/RegisterView.vue'
+// Most visits start on home or login, so those two are in the main bundle.
+// The other views load when they are first opened.
 import LoginView from '@/views/LoginView.vue'
 import HomeView from '@/views/HomeView.vue'
-import SettingsView from '@/views/SettingsView.vue'
-import NotFoundView from '@/views/NotFoundView.vue'
-import ForbiddenView from '@/views/ForbiddenView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { BRAND_NAME } from '@/constants/branding'
 
@@ -13,15 +11,25 @@ const routes = [
   {
     path: '/settings',
     name: 'settings',
-    component: SettingsView,
+    component: () => import('@/views/SettingsView.vue'),
     meta: { title: 'Settings', requiresAuth: true },
   },
-  { path: '/not-found', name: 'not-found', component: NotFoundView, meta: { title: 'Not Found' } },
-  { path: '/forbidden', name: 'forbidden', component: ForbiddenView, meta: { title: 'Forbidden' } },
+  {
+    path: '/not-found',
+    name: 'not-found',
+    component: () => import('@/views/NotFoundView.vue'),
+    meta: { title: 'Not Found' },
+  },
+  {
+    path: '/forbidden',
+    name: 'forbidden',
+    component: () => import('@/views/ForbiddenView.vue'),
+    meta: { title: 'Forbidden' },
+  },
   {
     path: '/register',
     name: 'register',
-    component: RegisterView,
+    component: () => import('@/views/RegisterView.vue'),
     meta: { title: 'Set up', guestOnly: true },
   },
   {

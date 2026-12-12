@@ -1,13 +1,15 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import AccountSettings from '@/components/AccountSettings.vue'
-import SecuritySettings from '@/components/SecuritySettings.vue'
-import UsersSettings from '@/components/UsersSettings.vue'
-import AuditLogSettings from '@/components/AuditLogSettings.vue'
-import YtdlpSettings from '@/components/YtdlpSettings.vue'
 import { ContactRound, Users, Shield, ScrollText, Download } from 'lucide-vue-next'
+
+// Each tab loads when it is first opened; three of them are for admins only.
+const AccountSettings = defineAsyncComponent(() => import('@/components/AccountSettings.vue'))
+const SecuritySettings = defineAsyncComponent(() => import('@/components/SecuritySettings.vue'))
+const UsersSettings = defineAsyncComponent(() => import('@/components/UsersSettings.vue'))
+const AuditLogSettings = defineAsyncComponent(() => import('@/components/AuditLogSettings.vue'))
+const YtdlpSettings = defineAsyncComponent(() => import('@/components/YtdlpSettings.vue'))
 
 const router = useRouter()
 const route = useRoute()
