@@ -11,7 +11,16 @@ import TextInput from '@/components/TextInput.vue'
 import ProfileImageCropper from '@/components/ProfileImageCropper.vue'
 import { usePasswordStrength } from '@/composables/usePasswordStrength'
 import { useUserInitials } from '@/composables/useUserInitials'
-import { Pencil } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Crop,
+  ImagePlus,
+  Loader2,
+  Pencil,
+  Trash2,
+} from 'lucide-vue-next'
 
 const auth = useAuthStore()
 
@@ -399,239 +408,266 @@ async function updatePassword() {
 </script>
 
 <template>
-  <div>
-    <div
-      class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden divide-y divide-slate-200 dark:divide-slate-800"
-    >
-      <div class="px-5 py-6 sm:px-8">
-        <p
-          class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500 mb-3"
+  <div class="contents">
+    <!-- Profile photo -->
+    <section class="pane p-5 sm:p-6" aria-labelledby="account-photo-heading">
+      <h2 id="account-photo-heading" class="text-base font-bold text-ink">Profile photo</h2>
+      <p class="mt-1 text-sm text-muted">
+        Upload a profile image and crop it to choose what appears in your avatar.
+      </p>
+
+      <div class="mt-5 flex flex-col gap-5 sm:flex-row sm:items-center">
+        <div
+          class="group relative h-24 w-24 shrink-0 self-center overflow-hidden rounded-full bg-sunken shadow-[0_0_0_1px_var(--line)] sm:self-auto"
         >
-          Profile photo
-        </p>
-        <p class="text-sm text-slate-500 dark:text-slate-400 mb-5">
-          Upload a profile image and crop it to choose what appears in your avatar.
-        </p>
-        <div class="grid gap-5 sm:grid-cols-[auto_1fr] sm:items-center">
-          <div class="flex items-center justify-center">
-            <div
-              class="relative group h-24 w-24 overflow-hidden rounded-full border border-slate-200 bg-slate-100"
-            >
-              <div
-                v-if="activeProfileImage && profileImageStyle"
-                :style="profileImageStyle"
-                aria-label="Current profile image"
-              />
-              <div
-                v-else
-                class="flex h-full w-full items-center justify-center bg-blue-400 text-white text-3xl font-semibold"
-              >
-                {{ useUserInitials(auth.user.username) }}
-              </div>
-
-              <button
-                v-if="activeProfileImage"
-                type="button"
-                @click="editCurrentCrop"
-                class="absolute inset-0 flex items-center justify-center bg-slate-950/0 opacity-0 transition duration-200 hover:bg-slate-950/30 group-hover:opacity-100 group/edit"
-                aria-label="Edit crop"
-              >
-                <Pencil
-                  class="h-6 w-6 m-3 text-white transition-transform group-hover/edit:scale-110"
-                />
-              </button>
-            </div>
+          <div
+            v-if="activeProfileImage && profileImageStyle"
+            :style="profileImageStyle"
+            role="img"
+            aria-label="Current profile image"
+          />
+          <div
+            v-else
+            class="flex h-full w-full items-center justify-center bg-cobalt text-3xl font-bold text-white"
+            aria-hidden="true"
+          >
+            {{ useUserInitials(auth.user.username) }}
           </div>
 
-          <div class="space-y-4">
-            <div class="flex flex-wrap gap-3">
-              <label class="btn cursor-pointer">
-                Choose photo
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  class="hidden"
-                  @change="onProfileImageSelected"
-                />
-              </label>
-              <span
-                v-if="uploadInProgress"
-                class="inline-flex items-center rounded-2xl bg-slate-100 dark:bg-slate-800 px-4 py-3 text-sm text-slate-700 dark:text-slate-300"
-              >
-                {{ showCropModal ? 'Saving…' : 'Uploading…' }}
-              </span>
-            </div>
-            <p class="text-sm text-slate-600 dark:text-slate-400">
-              JPEG, PNG or WebP. After the upload you choose the square area for your avatar.
-            </p>
-            <p
-              v-if="uploadError"
-              class="rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
-            >
-              {{ uploadError }}
-            </p>
-          </div>
+          <!-- Mouse shortcut; the "Edit crop" button below is the accessible control. -->
+          <button
+            v-if="activeProfileImage"
+            type="button"
+            tabindex="-1"
+            aria-hidden="true"
+            class="absolute inset-0 flex items-center justify-center bg-lead/0 opacity-0 transition duration-200 group-hover:opacity-100 hover:bg-lead/40"
+            @click="editCurrentCrop"
+          >
+            <Pencil class="h-6 w-6 text-bar-ink" aria-hidden="true" />
+          </button>
         </div>
 
-        <div v-if="recentProfileImages.some((image) => !image.is_active)" class="mt-6">
-          <p
-            class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500 mb-3"
-          >
-            Recent photos
-          </p>
-          <div class="flex gap-3 pb-1">
+        <div class="min-w-0 flex-1 space-y-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <label
+              class="btn btn-secondary mb-0 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-amber"
+            >
+              <ImagePlus class="h-4 w-4" aria-hidden="true" />
+              Choose photo
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                class="sr-only"
+                @change="onProfileImageSelected"
+              />
+            </label>
             <button
-              v-for="image in recentProfileImages.slice(0, 5)"
-              :key="image.id"
+              v-if="activeProfileImage"
               type="button"
-              class="shrink-0 rounded-full border p-1 transition hover:border-slate-400 dark:hover:border-slate-500"
-              :class="
+              class="btn btn-ghost"
+              @click="editCurrentCrop"
+            >
+              <Crop class="h-4 w-4" aria-hidden="true" />
+              Edit crop
+            </button>
+            <span
+              v-if="uploadInProgress"
+              class="inline-flex items-center gap-2 text-sm text-muted"
+              role="status"
+            >
+              <Loader2 class="spin h-4 w-4" aria-hidden="true" />
+              {{ showCropModal ? 'Saving…' : 'Uploading…' }}
+            </span>
+          </div>
+          <p class="text-[0.8125rem] text-muted">
+            JPEG, PNG or WebP. After the upload you choose the square area for your avatar.
+          </p>
+          <p
+            v-if="uploadError"
+            class="flex items-start gap-2 text-sm font-semibold text-ruby-text"
+            role="alert"
+          >
+            <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            {{ uploadError }}
+          </p>
+        </div>
+      </div>
+
+      <div
+        v-if="recentProfileImages.some((image) => !image.is_active)"
+        class="mt-6 border-t border-line pt-5"
+      >
+        <h3 id="account-recent-heading" class="text-sm font-bold text-ink">Recent photos</h3>
+        <ul class="mt-3 flex flex-wrap gap-3" aria-labelledby="account-recent-heading">
+          <li v-for="image in recentProfileImages.slice(0, 5)" :key="image.id" class="relative">
+            <button
+              type="button"
+              class="block rounded-full p-1 shadow-[inset_0_0_0_1px_var(--line-strong)] transition hover:bg-sunken"
+              :class="{ 'shadow-[inset_0_0_0_2px_var(--amber)]!': image.is_active }"
+              :aria-label="
                 image.is_active
-                  ? 'border-primary ring-2 ring-primary/20'
-                  : 'border-slate-200 dark:border-slate-600'
+                  ? 'Current photo'
+                  : image.crop
+                    ? 'Previous photo'
+                    : 'Previous photo, not cropped yet'
               "
+              :aria-current="image.is_active ? 'true' : undefined"
               @click="selectImageToActivate(image)"
             >
-              <div class="relative h-16 w-16 overflow-hidden rounded-full bg-slate-100">
+              <div class="h-16 w-16 overflow-hidden rounded-full bg-sunken">
                 <div :style="recentImageStyle(image)" class="h-full w-full" />
               </div>
             </button>
+            <span
+              v-if="image.is_active"
+              class="pointer-events-none absolute right-0 bottom-0 flex h-5 w-5 items-center justify-center rounded-full bg-amber text-bar"
+              aria-hidden="true"
+            >
+              <Check class="h-3.5 w-3.5" stroke-width="3" />
+            </span>
+          </li>
+        </ul>
+        <p class="mt-2 text-[0.8125rem] text-muted">
+          Select a previous photo to restore or delete it. A photo that was never cropped opens the
+          cropper first.
+        </p>
+      </div>
+    </section>
+
+    <!-- Username -->
+    <section class="pane p-5 sm:p-6" aria-labelledby="account-username-heading">
+      <h2 id="account-username-heading" class="text-base font-bold text-ink">Username</h2>
+      <p class="mt-1 text-sm text-muted">
+        Update your account name. Your current username is
+        <strong class="font-bold text-ink">{{ auth.user?.username }}</strong>.
+      </p>
+
+      <div class="mt-5 max-w-md space-y-4">
+        <TextInput
+          v-model="profileForm.username"
+          label="Username"
+          autocomplete="username"
+          required
+        />
+        <PasswordInput
+          v-model="profileForm.currentPassword"
+          label="Current password"
+          autocomplete="current-password"
+          required
+        />
+
+        <div class="pt-1">
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="profileSubmitting"
+            @click="updateProfile"
+          >
+            <Loader2 v-if="profileSubmitting" class="spin h-4 w-4" aria-hidden="true" />
+            {{ profileSubmitting ? 'Saving…' : 'Save changes' }}
+          </button>
+        </div>
+        <p
+          v-if="profileError"
+          class="flex items-start gap-2 text-sm font-semibold text-ruby-text"
+          role="alert"
+        >
+          <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {{ profileError }}
+        </p>
+        <p
+          v-if="profileSuccess"
+          class="flex items-start gap-2 text-sm font-semibold text-ok-text"
+          role="status"
+        >
+          <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {{ profileSuccess }}
+        </p>
+      </div>
+    </section>
+
+    <!-- Password -->
+    <section class="pane p-5 sm:p-6" aria-labelledby="account-password-heading">
+      <h2 id="account-password-heading" class="text-base font-bold text-ink">Password</h2>
+      <p class="mt-1 text-sm text-muted">
+        Choose a strong, unique password. Changes require your current password.
+      </p>
+
+      <div class="mt-5 max-w-md space-y-4">
+        <PasswordInput
+          v-model="passwordForm.currentPassword"
+          label="Current password"
+          autocomplete="password-current-password"
+          required
+        />
+        <div>
+          <PasswordInput
+            v-model="passwordForm.newPassword"
+            label="New password"
+            autocomplete="password-new-password"
+            required
+            @focus="passwordFocused = true"
+            @blur="passwordFocused = false"
+          />
+          <div
+            class="mt-2 overflow-hidden rounded-md bg-sunken transition-[max-height] duration-300 ease-out-expo"
+            :class="passwordFocused ? 'max-h-120' : 'max-h-0'"
+          >
+            <PasswordStrengthMeter
+              :password="passwordForm.newPassword"
+              help-text="Choose a strong new password that meets the policy."
+              class="px-3 py-3"
+            />
           </div>
-          <p class="text-xs text-slate-500 mt-2">
-            Click a previous image to restore or delete it. An image without a crop opens the
-            cropper.
+        </div>
+        <div>
+          <PasswordInput
+            v-model="passwordForm.newPasswordConfirm"
+            label="Confirm new password"
+            autocomplete="password-confirm-new"
+            required
+            @focus="confirmFocused = true"
+            @blur="confirmTouched = true"
+          />
+          <p
+            v-if="showConfirmMismatch"
+            class="mt-2 flex items-start gap-2 text-sm font-semibold text-ruby-text"
+            role="alert"
+          >
+            <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            Passwords do not match.
           </p>
         </div>
-      </div>
 
-      <div class="px-5 py-6 sm:px-8">
-        <div class="grid gap-x-8 gap-y-6 lg:grid-cols-[14rem_1fr]">
-          <div>
-            <p
-              class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500 mb-2"
-            >
-              Username
-            </p>
-            <p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-              Update your account name. Your current username is
-              <strong class="text-slate-700 dark:text-slate-200">{{ auth.user?.username }}</strong>.
-            </p>
-          </div>
-          <div class="space-y-4">
-            <TextInput
-              v-model="profileForm.username"
-              label="Username"
-              autocomplete="username"
-              required
-            />
-            <PasswordInput
-              v-model="profileForm.currentPassword"
-              label="Current password"
-              autocomplete="current-password"
-              required
-            />
-
-            <div class="flex justify-end pt-1">
-              <button
-                type="button"
-                class="btn"
-                :disabled="profileSubmitting"
-                @click="updateProfile"
-              >
-                {{ profileSubmitting ? 'Saving…' : 'Save changes' }}
-              </button>
-            </div>
-            <div
-              v-if="profileError"
-              class="rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
-            >
-              {{ profileError }}
-            </div>
-            <div
-              v-if="profileSuccess"
-              class="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300"
-            >
-              {{ profileSuccess }}
-            </div>
-          </div>
+        <div class="pt-1">
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="passwordSubmitting"
+            @click="updatePassword"
+          >
+            <Loader2 v-if="passwordSubmitting" class="spin h-4 w-4" aria-hidden="true" />
+            {{ passwordSubmitting ? 'Updating…' : 'Update password' }}
+          </button>
         </div>
+        <p
+          v-if="passwordError"
+          class="flex items-start gap-2 text-sm font-semibold text-ruby-text"
+          role="alert"
+        >
+          <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {{ passwordError }}
+        </p>
+        <p
+          v-if="passwordSuccess"
+          class="flex items-start gap-2 text-sm font-semibold text-ok-text"
+          role="status"
+        >
+          <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {{ passwordSuccess }}
+        </p>
       </div>
-
-      <div class="px-5 py-6 sm:px-8">
-        <div class="grid gap-x-8 gap-y-6 lg:grid-cols-[14rem_1fr]">
-          <div>
-            <p
-              class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500 mb-2"
-            >
-              Password
-            </p>
-            <p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-              Choose a strong, unique password. Changes require your current password.
-            </p>
-          </div>
-          <div class="space-y-4">
-            <PasswordInput
-              v-model="passwordForm.currentPassword"
-              label="Current password"
-              autocomplete="password-current-password"
-              required
-            />
-            <PasswordInput
-              v-model="passwordForm.newPassword"
-              label="New password"
-              autocomplete="password-new-password"
-              required
-              @focus="passwordFocused = true"
-              @blur="passwordFocused = false"
-            />
-            <div
-              class="overflow-hidden transition-all duration-300 ease-out bg-slate-100 dark:bg-slate-800 rounded-lg mt-2"
-              :class="passwordFocused ? 'max-h-120' : 'max-h-0'"
-            >
-              <PasswordStrengthMeter
-                :password="passwordForm.newPassword"
-                help-text="Choose a strong new password that meets the policy."
-                class="px-3 py-3"
-              />
-            </div>
-            <PasswordInput
-              v-model="passwordForm.newPasswordConfirm"
-              label="Confirm new password"
-              autocomplete="password-confirm-new"
-              required
-              @focus="confirmFocused = true"
-              @blur="confirmTouched = true"
-            />
-            <div v-if="showConfirmMismatch" class="text-sm font-semibold text-red-600 mt-2">
-              Passwords do not match.
-            </div>
-
-            <div class="flex justify-end pt-1">
-              <button
-                type="button"
-                class="btn"
-                :disabled="passwordSubmitting"
-                @click="updatePassword"
-              >
-                {{ passwordSubmitting ? 'Updating…' : 'Update password' }}
-              </button>
-            </div>
-            <div
-              v-if="passwordError"
-              class="rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
-            >
-              {{ passwordError }}
-            </div>
-            <div
-              v-if="passwordSuccess"
-              class="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300"
-            >
-              {{ passwordSuccess }}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    </section>
 
     <Modal
       :model-value="showCropModal"
@@ -639,21 +675,21 @@ async function updatePassword() {
       @update:modelValue="setShowCropModal"
       @close="handleCropCancel"
     >
-      <template #default>
-        <ProfileImageCropper
-          v-if="currentCropSession"
-          :image-url="profileImageUrl(currentCropSession.image, 'master')"
-          :initial-crop="currentCropSession.image.crop"
-          @save="handleCropSave"
-          @cancel="handleCropCancel"
-        />
-        <p
-          v-if="uploadError && showCropModal"
-          class="mt-3 rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
-        >
-          {{ uploadError }}
-        </p>
-      </template>
+      <ProfileImageCropper
+        v-if="currentCropSession"
+        :image-url="profileImageUrl(currentCropSession.image, 'master')"
+        :initial-crop="currentCropSession.image.crop"
+        @save="handleCropSave"
+        @cancel="handleCropCancel"
+      />
+      <p
+        v-if="uploadError && showCropModal"
+        class="flex items-start gap-2 text-sm font-semibold text-ruby-text"
+        role="alert"
+      >
+        <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        {{ uploadError }}
+      </p>
     </Modal>
 
     <Modal
@@ -662,56 +698,51 @@ async function updatePassword() {
       @update:modelValue="setShowActivateModal"
       @close="cancelActivate"
     >
-      <div class="space-y-4">
-        <p class="text-sm text-slate-600">
-          Review the selected previous image before restoring it as your current profile photo.
-        </p>
+      <p class="text-sm text-muted">
+        Review the selected previous image before restoring it as your current profile photo.
+      </p>
+      <div
+        class="mx-auto aspect-square w-full max-w-72 overflow-hidden rounded-full bg-sunken shadow-[0_0_0_1px_var(--line)]"
+      >
         <div
-          class="mx-auto h-72 w-72 overflow-hidden rounded-full border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800"
-        >
-          <div
-            v-if="selectedImagePreviewStyle"
-            :style="selectedImagePreviewStyle"
-            class="h-full w-full"
-          />
-          <div
-            v-else
-            class="flex h-full w-full items-center justify-center text-slate-500 dark:text-slate-400"
-          >
-            No image selected.
-          </div>
+          v-if="selectedImagePreviewStyle"
+          :style="selectedImagePreviewStyle"
+          role="img"
+          aria-label="Selected previous photo"
+          class="h-full w-full"
+        />
+        <div v-else class="flex h-full w-full items-center justify-center text-sm text-muted">
+          No image selected.
         </div>
-        <p
-          v-if="activationError"
-          class="rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+      </div>
+      <p
+        v-if="activationError"
+        class="flex items-start gap-2 text-sm font-semibold text-ruby-text"
+        role="alert"
+      >
+        <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        {{ activationError }}
+      </p>
+      <div class="flex flex-col gap-3 pt-1 sm:flex-row sm:justify-end">
+        <button
+          type="button"
+          class="btn btn-danger-quiet sm:mr-auto"
+          :disabled="activationInProgress"
+          @click="deleteSelectedImage"
         >
-          {{ activationError }}
-        </p>
-        <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
-          <button
-            type="button"
-            class="inline-flex justify-center rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm font-semibold text-red-700 dark:text-red-400 transition hover:bg-red-100 dark:hover:bg-red-950/60 disabled:cursor-not-allowed disabled:opacity-60 sm:mr-auto"
-            :disabled="activationInProgress"
-            @click="deleteSelectedImage"
-          >
-            Delete photo
-          </button>
-          <button
-            type="button"
-            class="inline-flex justify-center rounded-2xl bg-slate-100 dark:bg-slate-800 px-4 py-3 text-sm font-semibold text-slate-900 dark:text-slate-200 transition hover:bg-slate-200 dark:hover:bg-slate-700"
-            @click="cancelActivate"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            class="inline-flex justify-center rounded-2xl bg-primary px-4 py-3 text-sm font-semibold text-white transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-60"
-            :disabled="activationInProgress || selectedImageToActivate?.is_active"
-            @click="confirmActivateImage"
-          >
-            {{ activationInProgress ? 'Restoring…' : 'Use this photo' }}
-          </button>
-        </div>
+          <Trash2 class="h-4 w-4" aria-hidden="true" />
+          Delete photo
+        </button>
+        <button type="button" class="btn btn-secondary" @click="cancelActivate">Cancel</button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="activationInProgress || selectedImageToActivate?.is_active"
+          @click="confirmActivateImage"
+        >
+          <Loader2 v-if="activationInProgress" class="spin h-4 w-4" aria-hidden="true" />
+          {{ activationInProgress ? 'Restoring…' : 'Use this photo' }}
+        </button>
       </div>
     </Modal>
 
@@ -721,26 +752,14 @@ async function updatePassword() {
       @update:modelValue="setShowUnsavedModal"
       @close="cancelNavigation"
     >
-      <div class="space-y-4">
-        <p class="text-sm text-slate-700 dark:text-slate-300">
-          You have unsaved changes. Are you sure you want to leave and discard them?
-        </p>
-        <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
-          <button
-            type="button"
-            class="btn bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700"
-            @click="cancelNavigation"
-          >
-            Stay
-          </button>
-          <button
-            type="button"
-            class="btn bg-primary text-white hover:bg-primary-dark"
-            @click="confirmNavigation"
-          >
-            Leave anyway
-          </button>
-        </div>
+      <p class="text-sm text-ink">
+        You have unsaved changes. Are you sure you want to leave and discard them?
+      </p>
+      <div class="flex flex-col gap-3 pt-1 sm:flex-row sm:justify-end">
+        <button type="button" class="btn btn-secondary" @click="cancelNavigation">Stay</button>
+        <button type="button" class="btn btn-danger" @click="confirmNavigation">
+          Leave anyway
+        </button>
       </div>
     </Modal>
   </div>

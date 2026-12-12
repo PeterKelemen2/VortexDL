@@ -107,41 +107,34 @@ onMounted(load)
 </script>
 
 <template>
-  <div
-    class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
-  >
-    <div
-      class="px-5 py-5 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-    >
-      <div>
-        <p
-          class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
-        >
-          Audit log
-        </p>
-        <p class="text-sm text-slate-500 dark:text-slate-400 mt-1.5">
-          Append-only record of security-relevant events.
-        </p>
+  <div class="contents">
+    <section class="pane p-5 sm:p-6" aria-labelledby="audit-filter-heading">
+      <h2 id="audit-filter-heading" class="text-base font-bold text-ink">Events</h2>
+      <p class="mt-1 text-sm text-muted">Append-only record of security-relevant events.</p>
+      <div class="mt-4 grid gap-3 sm:grid-cols-[minmax(0,16rem)_9rem]">
+        <div>
+          <label for="audit-action-filter">Action</label>
+          <select id="audit-action-filter" v-model="actionFilter">
+            <option value="">All actions</option>
+            <option v-for="action in ACTIONS" :key="action" :value="action">{{ action }}</option>
+          </select>
+        </div>
+        <div>
+          <label for="audit-user-filter">User ID</label>
+          <input
+            id="audit-user-filter"
+            v-model="userIdFilter"
+            type="number"
+            min="1"
+            inputmode="numeric"
+            placeholder="Any user"
+            class="num"
+          />
+        </div>
       </div>
-      <div class="flex flex-col gap-2 sm:flex-row">
-        <select
-          v-model="actionFilter"
-          class="rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 outline-none transition focus:border-slate-400 dark:focus:border-slate-500 sm:w-56"
-        >
-          <option value="">All actions</option>
-          <option v-for="action in ACTIONS" :key="action" :value="action">{{ action }}</option>
-        </select>
-        <input
-          v-model="userIdFilter"
-          type="number"
-          min="1"
-          placeholder="User ID"
-          class="rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 outline-none transition focus:border-slate-400 dark:focus:border-slate-500 sm:w-28"
-        />
-      </div>
-    </div>
+    </section>
 
-    <div class="px-5 py-5 sm:px-6">
+    <section class="pane min-w-0 overflow-hidden" aria-label="Audit events">
       <DataTable
         :columns="columns"
         :rows="rows"
@@ -160,26 +153,28 @@ onMounted(load)
         "
       >
         <template #cell-created_at="{ value }">
-          <span class="whitespace-nowrap">{{ formatDateTime(value) }}</span>
+          <span class="num whitespace-nowrap">{{ formatDateTime(value) }}</span>
         </template>
         <template #cell-action="{ value }">
-          <code class="text-xs">{{ value }}</code>
+          <code class="font-mono text-[0.8125rem] whitespace-nowrap">{{ value }}</code>
         </template>
         <template #cell-actor="{ row }">
           {{ actorText(row) }}
           <span
             v-if="row.actor_type !== 'user' && (row.actor_username || row.actor_id != null)"
-            class="text-xs text-slate-400"
+            class="text-xs text-faint"
             >({{ row.actor_type }})</span
           >
         </template>
         <template #cell-target="{ row }">{{ targetText(row) }}</template>
-        <template #cell-ip_address="{ value }">{{ value || '—' }}</template>
+        <template #cell-ip_address="{ value }">
+          <span class="num font-mono text-[0.8125rem]">{{ value || '—' }}</span>
+        </template>
         <template #cell-details="{ value }">
-          <span class="text-xs wrap-break-word">{{ detailsText(value) }}</span>
+          <span class="text-xs text-muted wrap-break-word">{{ detailsText(value) }}</span>
         </template>
       </DataTable>
-    </div>
+    </section>
   </div>
 </template>
 

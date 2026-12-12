@@ -2,7 +2,16 @@
 import { watch, computed, ref } from 'vue'
 import { api } from '@/utils/api'
 import Modal from '@/components/Modal.vue'
-import { Folder, FolderPlus, ChevronUp, Check, RefreshCw } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  Check,
+  ChevronRight,
+  ChevronUp,
+  Folder,
+  FolderPlus,
+  Loader2,
+  RefreshCw,
+} from 'lucide-vue-next'
 
 // Folder picker for a host destination (admin only):
 // GET /destinations/{name}/browse?path= and POST /destinations/{name}/folders.
@@ -24,6 +33,9 @@ const browseError = ref('')
 const newFolderName = ref('')
 const creating = ref(false)
 const createError = ref('')
+
+// Ties the "New folder" label and error to the input.
+const newFolderId = `new-folder-${Math.random().toString(36).slice(2, 9)}`
 
 const breadcrumbs = computed(() => currentPath.value.split('/').filter(Boolean))
 
@@ -114,100 +126,143 @@ watch(open, async (value) => {
 <template>
   <Modal v-model="open" :title="`Choose a folder in ${destination}`">
     <div class="space-y-4">
-      <div
-        class="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 flex-wrap font-mono"
-      >
-        <button type="button" class="hover:underline" @click="browse('')">{{ destination }}</button>
-        <template v-for="(crumb, idx) in breadcrumbs" :key="idx">
-          <span>/</span>
-          <button type="button" class="hover:underline" @click="navigateTo(idx)">
-            {{ crumb }}
-          </button>
-        </template>
-      </div>
+      <nav aria-label="Folder path">
+        <ol class="flex flex-wrap items-center gap-x-0.5 font-mono text-[0.8125rem] text-muted">
+          <li>
+            <button
+              type="button"
+              class="inline-flex min-h-9 items-center rounded-md px-1.5 font-semibold text-cobalt-text hover:bg-sunken"
+              :aria-current="breadcrumbs.length === 0 ? 'location' : undefined"
+              @click="browse('')"
+            >
+              {{ destination }}
+            </button>
+          </li>
+          <li
+            v-for="(crumb, idx) in breadcrumbs"
+            :key="idx"
+            class="inline-flex min-w-0 items-center gap-x-0.5"
+          >
+            <span aria-hidden="true">/</span>
+            <button
+              type="button"
+              class="inline-flex min-h-9 min-w-0 items-center rounded-md px-1.5 font-semibold text-cobalt-text hover:bg-sunken"
+              :aria-current="idx === breadcrumbs.length - 1 ? 'location' : undefined"
+              @click="navigateTo(idx)"
+            >
+              <span class="truncate">{{ crumb }}</span>
+            </button>
+          </li>
+        </ol>
+      </nav>
 
-      <div
-        class="rounded-lg border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 max-h-72 overflow-y-auto"
-      >
+      <div class="max-h-72 divide-y divide-line overflow-y-auto border-y border-line">
         <button
           v-if="currentPath !== ''"
           type="button"
-          class="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+          class="flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm font-semibold text-muted hover:bg-sunken hover:text-ink"
           @click="navigateUp()"
         >
-          <ChevronUp class="w-4 h-4 text-slate-400" />
-          ..
+          <ChevronUp class="h-4 w-4 shrink-0" aria-hidden="true" />
+          Up one level
         </button>
 
-        <div v-if="browsing" class="px-3 py-6 text-center text-sm text-slate-500">Loading…</div>
-        <div
-          v-else-if="browseError"
-          class="px-3 py-6 text-center text-sm text-red-600 dark:text-red-400"
+        <p
+          v-if="browsing"
+          class="flex items-center justify-center gap-2 px-3 py-8 text-sm text-muted"
+          role="status"
         >
-          <p>{{ browseError }}</p>
-          <button
-            type="button"
-            class="mt-3 inline-flex items-center gap-1.5 rounded-md border border-red-300 dark:border-red-500/40 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
-            @click="retryBrowse"
+          <Loader2 class="spin h-4 w-4" aria-hidden="true" />
+          Loading folders…
+        </p>
+        <div v-else-if="browseError" class="px-3 py-6 text-center">
+          <p
+            class="inline-flex items-start gap-2 text-left text-sm font-semibold text-ruby-text"
+            role="alert"
           >
-            <RefreshCw class="w-3.5 h-3.5" />
-            Try again
-          </button>
+            <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            {{ browseError }}
+          </p>
+          <div class="mt-3">
+            <button type="button" class="btn btn-secondary btn-sm" @click="retryBrowse">
+              <RefreshCw class="h-4 w-4" aria-hidden="true" />
+              Try again
+            </button>
+          </div>
         </div>
-        <div v-else-if="folders.length === 0" class="px-3 py-6 text-center text-sm text-slate-500">
-          No subfolders
-        </div>
+        <p v-else-if="folders.length === 0" class="px-3 py-8 text-center text-sm text-muted">
+          This folder has no subfolders.
+        </p>
 
         <template v-else>
           <button
             v-for="entry in folders"
             :key="entry.name"
             type="button"
-            class="w-full flex items-center gap-2 px-3 py-2 text-sm text-left text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            class="flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm text-ink hover:bg-sunken"
             @click="navigateInto(entry.name)"
           >
-            <Folder class="w-4 h-4 shrink-0 text-blue-500" />
-            <span class="truncate">{{ entry.name }}</span>
+            <Folder class="h-4 w-4 shrink-0 text-cobalt-text" aria-hidden="true" />
+            <span class="min-w-0 flex-1 truncate">{{ entry.name }}</span>
+            <ChevronRight class="h-4 w-4 shrink-0 text-faint" aria-hidden="true" />
           </button>
-          <p v-if="truncated" class="px-3 py-2 text-xs text-slate-500">
+          <p v-if="truncated" class="px-3 py-2 text-[0.8125rem] text-muted">
             Only the first folders are shown. Type the path in the form to pick another one.
           </p>
         </template>
       </div>
 
       <!-- Not a <form>: this modal renders inside the download form. -->
-      <div class="flex gap-2">
-        <input
-          v-model="newFolderName"
-          type="text"
-          placeholder="New folder name"
-          class="flex-1"
-          :disabled="creating"
-          @keydown.enter.prevent="createFolder"
-        />
-        <button
-          type="button"
-          @click="createFolder"
-          class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0 disabled:opacity-60"
-          :disabled="creating || !newFolderName.trim()"
+      <div>
+        <label :for="newFolderId">New folder</label>
+        <div class="flex gap-2">
+          <input
+            :id="newFolderId"
+            v-model="newFolderName"
+            type="text"
+            placeholder="Folder name"
+            class="min-w-0 flex-1"
+            :disabled="creating"
+            :aria-invalid="createError ? 'true' : undefined"
+            :aria-describedby="createError ? `${newFolderId}-error` : undefined"
+            @keydown.enter.prevent="createFolder"
+          />
+          <button
+            type="button"
+            class="btn btn-secondary shrink-0"
+            :disabled="creating || !newFolderName.trim()"
+            @click="createFolder"
+          >
+            <Loader2 v-if="creating" class="spin h-4 w-4" aria-hidden="true" />
+            <FolderPlus v-else class="h-4 w-4" aria-hidden="true" />
+            {{ creating ? 'Creating…' : 'Create' }}
+          </button>
+        </div>
+        <p
+          v-if="createError"
+          :id="`${newFolderId}-error`"
+          class="mt-1.5 flex items-start gap-1.5 text-sm font-semibold text-ruby-text"
+          role="alert"
         >
-          <FolderPlus class="w-4 h-4" />
-          {{ creating ? 'Creating…' : 'Create' }}
-        </button>
+          <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {{ createError }}
+        </p>
       </div>
-      <p v-if="createError" class="text-sm text-red-600 dark:text-red-400">{{ createError }}</p>
 
-      <div class="flex items-center justify-between gap-3">
-        <p class="text-xs text-slate-500 dark:text-slate-400 truncate">
-          Selected: <span class="font-mono">{{ destination }}/{{ currentPath }}</span>
+      <div
+        class="flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <p class="min-w-0 text-[0.8125rem] text-muted">
+          Selected:
+          <span class="font-mono break-all text-ink">{{ destination }}/{{ currentPath }}</span>
         </p>
         <button
           type="button"
-          class="btn bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center gap-1.5"
+          class="btn btn-primary shrink-0"
           :disabled="browsing || !!browseError"
           @click="selectCurrent"
         >
-          <Check class="w-4 h-4" />
+          <Check class="h-4 w-4" aria-hidden="true" />
           Use this folder
         </button>
       </div>

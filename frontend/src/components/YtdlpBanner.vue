@@ -67,69 +67,75 @@ function openSettings() {
 <template>
   <div
     v-if="setupInProgress || setupFailed || store.bannerVisible"
-    class="mx-auto max-w-6xl px-4 pt-4"
+    class="mx-auto max-w-6xl sm:px-4 sm:pt-6"
   >
-    <!-- First-run setup -->
-    <div
-      v-if="setupInProgress"
-      class="flex items-center gap-3 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 px-4 py-3 text-sm text-blue-800 dark:text-blue-300"
-    >
-      <Loader2 class="w-4 h-4 shrink-0 animate-spin" />
-      <span>
-        Setting up yt-dlp<template v-if="install?.version"> {{ install.version }}</template>
-        <template v-if="progressText"> — {{ progressText }}</template>. Downloads wait until it's
-        ready.
-      </span>
-    </div>
-
-    <!-- Setup failed -->
-    <div
-      v-else-if="setupFailed"
-      class="flex flex-col gap-3 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-800 dark:text-red-300 sm:flex-row sm:items-center"
-    >
-      <AlertCircle class="w-4 h-4 shrink-0" />
-      <span class="flex-1 wrap-break-word">
-        yt-dlp setup failed: {{ status.error?.message || 'unknown error' }}
-      </span>
-      <button
-        type="button"
-        class="btn bg-red-600 hover:bg-red-700 shrink-0"
-        :disabled="busy || installing"
-        @click="updateNow"
+    <div class="window rounded-none sm:rounded-md">
+      <!-- First-run setup -->
+      <div
+        v-if="setupInProgress"
+        class="pane flex items-center gap-3 px-4 py-3 text-sm text-ink"
+        role="status"
       >
-        {{ installing ? 'Installing…' : 'Retry' }}
-      </button>
-    </div>
+        <Loader2 class="spin h-4 w-4 shrink-0 text-cobalt-text" aria-hidden="true" />
+        <span>
+          Setting up yt-dlp<template v-if="install?.version"> {{ install.version }}</template>
+          <span v-if="progressText" class="num"> — {{ progressText }}</span>. Downloads wait until
+          it is ready.
+        </span>
+      </div>
 
-    <!-- Update available -->
-    <div
-      v-else-if="store.bannerVisible"
-      class="flex flex-col gap-3 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm text-amber-900 dark:text-amber-300 sm:flex-row sm:items-center"
-    >
-      <ArrowUp class="w-4 h-4 shrink-0" />
-      <span class="flex-1">
-        yt-dlp update available: {{ store.bannerFrom }} → {{ store.bannerTo }}
-        <template v-if="releasesBetween > 1">({{ releasesBetween }} releases)</template>
-        <button type="button" class="ml-1 underline hover:no-underline" @click="openSettings">
-          Show all versions
-        </button>
-      </span>
-      <span v-if="installing" class="inline-flex items-center gap-1.5 shrink-0">
-        <Loader2 class="w-4 h-4 animate-spin" />
-        Installing {{ install.version }} — {{ progressText }}
-      </span>
-      <div v-else class="flex items-center gap-2 shrink-0">
-        <button type="button" class="btn" :disabled="busy" @click="updateNow">Update now</button>
+      <!-- Setup failed -->
+      <div
+        v-else-if="setupFailed"
+        class="pane flex flex-col gap-3 px-4 py-3 text-sm text-ink sm:flex-row sm:items-center"
+        role="alert"
+      >
+        <AlertCircle class="h-5 w-5 shrink-0 text-ruby-text" aria-hidden="true" />
+        <span class="flex-1 wrap-break-word">
+          <strong class="font-bold">yt-dlp could not be set up.</strong>
+          {{ status.error?.message || 'Unknown error' }}
+        </span>
         <button
           type="button"
-          class="inline-flex items-center gap-1 rounded-lg px-2 py-2 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40"
-          :disabled="busy"
-          title="Dismiss for this version"
-          @click="dismiss"
+          class="btn btn-primary btn-sm shrink-0"
+          :disabled="busy || installing"
+          @click="updateNow"
         >
-          <X class="w-4 h-4" />
-          Dismiss
+          {{ installing ? 'Installing…' : 'Try again' }}
         </button>
+      </div>
+
+      <!-- Update available -->
+      <div
+        v-else-if="store.bannerVisible"
+        class="pane flex flex-col gap-3 px-4 py-3 text-sm text-ink sm:flex-row sm:items-center"
+      >
+        <ArrowUp class="h-5 w-5 shrink-0 text-amber-text" aria-hidden="true" />
+        <span class="flex-1">
+          <strong class="font-bold">yt-dlp update available:</strong>
+          <span class="num"> {{ store.bannerFrom }} → {{ store.bannerTo }}</span>
+          <template v-if="releasesBetween > 1"> ({{ releasesBetween }} releases)</template>.
+          <button type="button" class="link" @click="openSettings">See all versions</button>
+        </span>
+        <span v-if="installing" class="num inline-flex shrink-0 items-center gap-1.5" role="status">
+          <Loader2 class="spin h-4 w-4" aria-hidden="true" />
+          Installing {{ install.version }} — {{ progressText }}
+        </span>
+        <div v-else class="flex shrink-0 items-center gap-2">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="busy" @click="updateNow">
+            Update now
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="busy"
+            title="Hide until the next version"
+            @click="dismiss"
+          >
+            <X class="h-4 w-4" aria-hidden="true" />
+            Dismiss
+          </button>
+        </div>
       </div>
     </div>
   </div>

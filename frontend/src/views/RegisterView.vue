@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 import PasswordInput from '@/components/PasswordInput.vue'
 import PasswordStrengthMeter from '@/components/PasswordStrengthMeter.vue'
 import TextInput from '@/components/TextInput.vue'
+import AuthFrame from '@/components/AuthFrame.vue'
 import { usePasswordStrength } from '@/composables/usePasswordStrength'
 
 const router = useRouter()
@@ -48,7 +49,7 @@ async function onRegister() {
       username: form.value.username.trim(),
       password: form.value.password,
     })
-    success.value = 'Admin account created! Redirecting...'
+    success.value = 'Admin account created. Opening VortexDL…'
     await new Promise((resolve) => setTimeout(resolve, 1000))
     await router.push('/')
   } catch (e) {
@@ -68,66 +69,65 @@ async function onRegister() {
 </script>
 
 <template>
-  <div
-    class="flex min-h-screen items-center justify-center bg-linear-to-br from-blue-100 to-blue-300 dark:bg-none dark:bg-[#0a0e17]"
+  <AuthFrame
+    title="Set up VortexDL"
+    lead="Create the first account. It becomes the admin, who adds everyone else."
   >
-    <div class="card">
-      <h2>Create admin account</h2>
-      <p class="mb-5 text-sm text-slate-600 dark:text-slate-300">
-        Welcome to VortexDL. This first account becomes the administrator.
+    <form class="space-y-4" @submit.prevent="onRegister">
+      <TextInput v-model="form.username" label="Username" autocomplete="username" required />
+      <div>
+        <PasswordInput
+          v-model="form.password"
+          label="Password"
+          autocomplete="new-password"
+          required
+          @focus="passwordFocused = true"
+          @blur="passwordFocused = false"
+        />
+        <div
+          class="mt-2 overflow-hidden rounded-md bg-pane text-ink transition-[max-height] duration-300 ease-out-expo"
+          :class="passwordFocused || form.password ? 'max-h-120' : 'max-h-0'"
+        >
+          <PasswordStrengthMeter
+            :password="form.password"
+            help-text="The password must meet every rule below."
+            class="px-3 py-3"
+          />
+        </div>
+      </div>
+      <div>
+        <PasswordInput
+          v-model="form.password_confirm"
+          label="Repeat the password"
+          autocomplete="new-password"
+          required
+          @focus="confirmFocused = true"
+          @blur="confirmTouched = true"
+        />
+        <p
+          v-if="showConfirmMismatch"
+          class="mt-2 text-sm font-semibold text-[#ffd0c9]"
+          role="alert"
+        >
+          The passwords do not match.
+        </p>
+      </div>
+
+      <p
+        v-if="error"
+        class="rounded-md bg-[#0e0f12]/35 px-3 py-2 text-sm font-semibold text-[#ffd0c9]"
+        role="alert"
+      >
+        {{ error }}
       </p>
-      <form @submit.prevent="onRegister" class="space-y-5">
-        <TextInput v-model="form.username" label="Username" autocomplete="username" required />
-        <div>
-          <PasswordInput
-            v-model="form.password"
-            label="Password"
-            autocomplete="new-password"
-            required
-            @focus="passwordFocused = true"
-            @blur="passwordFocused = false"
-          />
-
-          <div
-            class="overflow-hidden transition-all duration-300 ease-out bg-slate-100 dark:bg-slate-800 rounded-lg mt-2"
-            :class="passwordFocused ? 'max-h-[30rem]' : 'max-h-0'"
-          >
-            <PasswordStrengthMeter
-              :password="form.password"
-              help-text="Password strength must meet the policy."
-              class="px-3 py-3"
-            />
-          </div>
-        </div>
-        <div>
-          <PasswordInput
-            v-model="form.password_confirm"
-            label="Confirm Password"
-            autocomplete="new-password"
-            required
-            @focus="confirmFocused = true"
-            @blur="confirmTouched = true"
-          />
-          <div
-            v-if="showConfirmMismatch"
-            class="text-sm font-semibold text-red-600 dark:text-red-400 mt-2"
-          >
-            Passwords do not match.
-          </div>
-        </div>
-
-        <button type="submit" :disabled="!canSubmit" class="btn w-full">
-          {{ loading ? 'Creating account...' : 'Create admin account' }}
-        </button>
-        <div v-if="success" class="text-green-600 dark:text-green-400 text-center font-medium">
-          {{ success }}
-        </div>
-        <div v-if="error" class="text-red-600 dark:text-red-400 text-center font-medium">
-          {{ error }}
-        </div>
-      </form>
-    </div>
-  </div>
+      <p v-if="success" class="text-sm font-semibold text-white" role="status">{{ success }}</p>
+      <button
+        type="submit"
+        :disabled="!canSubmit"
+        class="btn btn-primary min-h-12 w-full text-base"
+      >
+        {{ loading ? 'Creating the account…' : 'Create admin account' }}
+      </button>
+    </form>
+  </AuthFrame>
 </template>
-
-<style scoped></style>

@@ -4,6 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import PasswordInput from '@/components/PasswordInput.vue'
 import TextInput from '@/components/TextInput.vue'
+import AuthFrame from '@/components/AuthFrame.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -27,11 +28,11 @@ async function onLogin() {
   success.value = ''
   try {
     await auth.login(form.value.username.trim(), form.value.password)
-    success.value = 'Login successful! Redirecting...'
+    success.value = 'Signed in. Opening VortexDL…'
     await new Promise((resolve) => setTimeout(resolve, 1000))
     await router.push(redirectTarget())
   } catch (e) {
-    error.value = e.message || 'Login failed.'
+    error.value = e.message || 'Could not sign in. Check the username and password.'
   } finally {
     loading.value = false
   }
@@ -39,30 +40,27 @@ async function onLogin() {
 </script>
 
 <template>
-  <div
-    class="flex min-h-screen items-center justify-center bg-linear-to-br from-blue-100 to-blue-300 dark:bg-none dark:bg-[#0a0e17]"
-  >
-    <div class="card">
-      <h2>Login</h2>
-      <form @submit.prevent="onLogin" class="space-y-5">
-        <TextInput v-model="form.username" label="Username" autocomplete="username" required />
-        <PasswordInput
-          v-model="form.password"
-          label="Password"
-          autocomplete="current-password"
-          required
-        />
-        <button type="submit" :disabled="loading" class="btn w-full">
-          {{ loading ? 'Logging in...' : 'Login' }}
-        </button>
-        <div v-if="error" class="text-red-600 text-center font-medium">{{ error }}</div>
-        <div v-if="success" class="text-green-600 text-center font-medium">{{ success }}</div>
-        <div class="text-center mt-2 text-sm text-slate-600 dark:text-slate-300">
-          No account, or forgot your password? Ask an admin.
-        </div>
-      </form>
-    </div>
-  </div>
+  <AuthFrame title="Sign in" lead="Use the account an admin made for you.">
+    <form class="space-y-4" @submit.prevent="onLogin">
+      <TextInput v-model="form.username" label="Username" autocomplete="username" required />
+      <PasswordInput
+        v-model="form.password"
+        label="Password"
+        autocomplete="current-password"
+        required
+      />
+      <p
+        v-if="error"
+        class="rounded-md bg-[#0e0f12]/35 px-3 py-2 text-sm font-semibold text-[#ffd0c9]"
+        role="alert"
+      >
+        {{ error }}
+      </p>
+      <p v-if="success" class="text-sm font-semibold text-white" role="status">{{ success }}</p>
+      <button type="submit" :disabled="loading" class="btn btn-primary min-h-12 w-full text-base">
+        {{ loading ? 'Signing in…' : 'Sign in' }}
+      </button>
+    </form>
+    <template #footer>No account, or forgot your password? Ask an admin.</template>
+  </AuthFrame>
 </template>
-
-<style scoped></style>

@@ -1,6 +1,6 @@
-import { Tornado as BrandIcon } from 'lucide-vue-next'
+import BrandMark from '@/components/BrandMark.vue'
 
 export const BRAND_NAME = 'VortexDL'
 export const BRAND_TAGLINE = 'Self-hosted video downloader'
 export const BRAND_ROUTE = '/'
-export const BRAND_ICON = BrandIcon
+export const BRAND_ICON = BrandMark

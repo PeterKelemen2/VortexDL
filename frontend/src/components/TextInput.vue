@@ -48,9 +48,7 @@ function updateValue(event) {
 
 <template>
   <div>
-    <label :for="inputId" class="block text-gray-700 dark:text-slate-300 mb-1 font-medium">{{
-      label
-    }}</label>
+    <label :for="inputId">{{ label }}</label>
     <input
       :id="inputId"
       :name="name"
@@ -64,5 +62,3 @@ function updateValue(event) {
     />
   </div>
 </template>
-
-<style scoped></style>

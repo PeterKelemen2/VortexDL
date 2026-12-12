@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, computed, watch, ref } from 'vue'
+import { onBeforeUnmount, onMounted, computed, watch, ref, nextTick } from 'vue'
 import { X } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -39,6 +39,22 @@ function onAfterLeave() {
   showContainer.value = false
 }
 
+const titleId = `modal-title-${Math.random().toString(36).slice(2, 9)}`
+const closeButton = ref(null)
+let lastFocused = null
+
+// Move focus into the dialog when it opens, and back where it was when it closes.
+watch(isVisible, async (value) => {
+  if (value) {
+    lastFocused = document.activeElement
+    await nextTick()
+    closeButton.value?.focus()
+  } else if (lastFocused instanceof HTMLElement) {
+    lastFocused.focus()
+    lastFocused = null
+  }
+})
+
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
 })
@@ -49,64 +65,66 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    v-show="showContainer"
-    class="fixed inset-0 z-50 flex items-end justify-center sm:items-center"
-  >
-    <transition
-      enter-active-class="duration-300 ease-out"
-      enter-from-class="opacity-0"
-      enter-to-class="opacity-100"
-      leave-active-class="duration-200 ease-in"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
+  <Teleport to="body">
+    <div
+      v-show="showContainer"
+      class="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
     >
-      <button
-        v-if="isVisible"
-        class="absolute inset-0 bg-black/40 backdrop-blur-sm"
-        type="button"
-        aria-label="Close modal"
-        @click="close"
-      ></button>
-    </transition>
-
-    <transition
-      enter-active-class="duration-300 ease-out"
-      enter-from-class="opacity-0 translate-y-8"
-      enter-to-class="opacity-100 translate-y-0"
-      leave-active-class="duration-200 ease-in"
-      leave-from-class="opacity-100 translate-y-0"
-      leave-to-class="opacity-0 translate-y-8 sm:-translate-y-8"
-      @after-leave="onAfterLeave"
-    >
-      <div
-        v-if="isVisible"
-        class="relative w-full max-w-2xl overflow-hidden rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 p-6 shadow-2xl shadow-black/10 ring-1 ring-slate-200 dark:ring-slate-700 sm:p-8"
-        @click.stop
+      <transition
+        enter-active-class="duration-300 ease-out-expo"
+        enter-from-class="opacity-0"
+        enter-to-class="opacity-100"
+        leave-active-class="duration-150 ease-in"
+        leave-from-class="opacity-100"
+        leave-to-class="opacity-0"
       >
         <button
+          v-if="isVisible"
+          class="absolute inset-0 cursor-default bg-[#050506]/60"
           type="button"
-          class="absolute right-4 top-4 inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white focus:outline-none focus:ring-2 focus:ring-slate-300 dark:focus:ring-slate-600"
+          tabindex="-1"
+          aria-label="Close dialog"
           @click="close"
-          aria-label="Close modal"
+        ></button>
+      </transition>
+
+      <transition
+        enter-active-class="duration-300 ease-out-expo"
+        enter-from-class="opacity-0 translate-y-6"
+        enter-to-class="opacity-100 translate-y-0"
+        leave-active-class="duration-150 ease-in"
+        leave-from-class="opacity-100 translate-y-0"
+        leave-to-class="opacity-0 translate-y-4"
+        @after-leave="onAfterLeave"
+      >
+        <div
+          v-if="isVisible"
+          class="window relative max-h-[92dvh] w-full max-w-2xl grid-rows-[auto_minmax(0,1fr)] rounded-b-none shadow-[0_24px_60px_rgb(0_0_0/0.45)] sm:rounded-md"
+          role="dialog"
+          aria-modal="true"
+          :aria-labelledby="title ? titleId : undefined"
+          :aria-label="title ? undefined : 'Dialog'"
+          @click.stop
         >
-          <X class="h-4 w-4" />
-        </button>
-
-        <div v-if="title" class="mb-5 border-b border-slate-200 dark:border-slate-700 pb-4">
-          <h2 class="text-xl font-semibold text-slate-900 dark:text-slate-100">{{ title }}</h2>
+          <div class="pane-bar flex items-center gap-3 py-2 pr-2 pl-5">
+            <h2 :id="titleId" class="min-w-0 flex-1 truncate text-base font-bold">
+              {{ title }}
+            </h2>
+            <button
+              ref="closeButton"
+              type="button"
+              class="btn btn-icon btn-sm text-bar-muted hover:bg-white/10 hover:text-bar-ink"
+              aria-label="Close dialog"
+              @click="close"
+            >
+              <X class="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+          <div class="pane space-y-4 overflow-y-auto p-5 sm:p-6">
+            <slot />
+          </div>
         </div>
-
-        <div class="space-y-4">
-          <slot />
-        </div>
-      </div>
-    </transition>
-  </div>
+      </transition>
+    </div>
+  </Teleport>
 </template>
-
-<style scoped>
-button[aria-label='Close modal'] {
-  line-height: 0;
-}
-</style>

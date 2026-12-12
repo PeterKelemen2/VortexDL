@@ -2,7 +2,7 @@
 import { onMounted, computed, ref } from 'vue'
 import { api } from '@/utils/api'
 import { formatBytes } from '@/utils/format'
-import { FolderSearch, Download, HardDrive } from 'lucide-vue-next'
+import { FolderSearch } from 'lucide-vue-next'
 import RemoteFolderBrowser from '@/components/RemoteFolderBrowser.vue'
 
 // Admin-only: download to this device, or into a host folder (GET /destinations).
@@ -21,19 +21,6 @@ const isHost = computed(() => destination.value.destination !== 'device')
 const selected = computed(
   () => destinations.value.find((d) => d.name === destination.value.destination) ?? null,
 )
-
-const selectClass =
-  'w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500'
-
-function selectDevice() {
-  destination.value.destination = 'device'
-}
-
-function selectHost() {
-  if (isHost.value) return
-  const first = destinations.value.find((d) => d.writable) ?? destinations.value[0]
-  if (first) destination.value.destination = first.name
-}
 
 function onFolderPicked(path) {
   destination.value.subfolder = path
@@ -58,79 +45,52 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div v-if="loaded && (destinations.length > 0 || loadError)" class="space-y-3">
-    <p class="block text-sm font-medium text-slate-700 dark:text-slate-300">Destination</p>
-    <p v-if="loadError" class="text-sm text-red-600 dark:text-red-400">{{ loadError }}</p>
-    <template v-else>
-      <div class="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          @click="selectDevice"
-          :class="[
-            'flex flex-col items-center gap-1 rounded-lg border px-2 py-3 text-xs font-medium transition',
-            !isHost
-              ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400'
-              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800',
-          ]"
-        >
-          <Download class="w-5 h-5" />
-          This device
-        </button>
-        <button
-          type="button"
-          @click="selectHost"
-          :class="[
-            'flex flex-col items-center gap-1 rounded-lg border px-2 py-3 text-xs font-medium transition',
-            isHost
-              ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400'
-              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800',
-          ]"
-        >
-          <HardDrive class="w-5 h-5" />
-          Server folder
+  <div v-if="loaded && (destinations.length > 0 || loadError)" class="contents">
+    <div>
+      <label for="download-destination">Save to</label>
+      <select
+        id="download-destination"
+        v-model="destination.destination"
+        :disabled="!!loadError"
+        :aria-describedby="loadError ? 'download-destination-error' : undefined"
+      >
+        <option value="device">This device</option>
+        <option v-for="d in destinations" :key="d.name" :value="d.name" :disabled="!d.writable">
+          {{ d.name }} ·
+          {{ d.writable ? `${formatBytes(d.free_bytes)} free` : 'not writable' }}
+        </option>
+      </select>
+      <p
+        v-if="loadError"
+        id="download-destination-error"
+        class="mt-1 text-[0.8125rem] font-semibold text-[#ffd0c9]"
+      >
+        Server folders could not be loaded: {{ loadError }}
+      </p>
+    </div>
+
+    <div v-if="isHost && selected" class="sm:col-span-2">
+      <label for="download-subfolder">
+        Subfolder in {{ selected.name }}
+        <span class="font-normal text-[#d3ddf3]">(optional)</span>
+      </label>
+      <div class="flex gap-2">
+        <input
+          id="download-subfolder"
+          v-model="destination.subfolder"
+          type="text"
+          placeholder="e.g. music/albums"
+          aria-describedby="download-subfolder-hint"
+        />
+        <button type="button" class="btn btn-on-dark shrink-0" @click="showBrowser = true">
+          <FolderSearch class="h-4 w-4" aria-hidden="true" />
+          Browse
         </button>
       </div>
-
-      <div v-if="isHost" class="space-y-3 pt-1">
-        <div>
-          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-            Folder
-          </label>
-          <select v-model="destination.destination" :class="selectClass">
-            <option v-for="d in destinations" :key="d.name" :value="d.name" :disabled="!d.writable">
-              {{ d.name }} ({{ d.path }}) —
-              {{ d.writable ? `${formatBytes(d.free_bytes)} free` : 'not writable' }}
-            </option>
-          </select>
-        </div>
-
-        <div>
-          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-            Subfolder (optional)
-          </label>
-          <div class="flex gap-2">
-            <input
-              v-model="destination.subfolder"
-              type="text"
-              placeholder="e.g. music/albums"
-              :class="selectClass"
-            />
-            <button
-              type="button"
-              class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0"
-              :disabled="!selected"
-              @click="showBrowser = true"
-            >
-              <FolderSearch class="w-4 h-4" />
-              Browse
-            </button>
-          </div>
-          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Missing folders are created. Existing files are never overwritten.
-          </p>
-        </div>
-      </div>
-    </template>
+      <p id="download-subfolder-hint" class="mt-1 text-[0.8125rem] text-[#d3ddf3]">
+        {{ selected.path }}. Missing folders are created; existing files are never overwritten.
+      </p>
+    </div>
 
     <RemoteFolderBrowser
       v-if="selected"

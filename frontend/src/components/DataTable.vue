@@ -1,6 +1,13 @@
 <script setup>
 import { computed } from 'vue'
-import { ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import {
+  ChevronUp,
+  ChevronDown,
+  ChevronsUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+} from 'lucide-vue-next'
 
 const props = defineProps({
   /** Column definitions: { key, label, sortable?, align?, width?, headerClass?, cellClass? } */
@@ -65,66 +72,72 @@ function goToPage(target) {
   emit('update:page', target)
 }
 
+// Ties the "Rows per page" label to its select.
+const pageSizeId = `data-table-page-size-${Math.random().toString(36).slice(2, 9)}`
+
 function onPageSizeChange(event) {
   emit('update:pageSize', Number(event.target.value))
 }
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div
-      class="overflow-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-    >
-      <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
-        <thead class="bg-slate-50 dark:bg-slate-800">
-          <tr>
+  <div>
+    <div class="overflow-x-auto">
+      <table class="min-w-full">
+        <thead>
+          <tr class="border-b border-line">
             <th
               v-for="column in columns"
               :key="column.key"
               scope="col"
-              class="px-4 py-3 text-sm font-semibold text-slate-700 dark:text-slate-300 select-none"
-              :class="[
-                alignClass(column.align),
-                column.headerClass,
-                column.sortable ? 'cursor-pointer' : '',
-              ]"
+              class="px-4 py-3 text-xs font-bold text-muted select-none"
+              :class="[alignClass(column.align), column.headerClass]"
               :style="column.width ? { width: column.width } : undefined"
-              @click="onSort(column)"
+              :aria-sort="
+                column.sortable
+                  ? sortKey === column.key
+                    ? sortDir === 'asc'
+                      ? 'ascending'
+                      : 'descending'
+                    : 'none'
+                  : undefined
+              "
             >
-              <span
-                class="inline-flex items-center gap-1"
+              <button
+                v-if="column.sortable"
+                type="button"
+                class="-mx-1 inline-flex items-center gap-1 rounded px-1 py-1 font-bold hover:text-ink"
                 :class="column.align === 'right' ? 'flex-row-reverse' : ''"
+                @click="onSort(column)"
               >
                 {{ column.label }}
-                <template v-if="column.sortable">
-                  <ChevronUp
-                    v-if="sortKey === column.key && sortDir === 'asc'"
-                    class="h-3.5 w-3.5"
-                  />
-                  <ChevronDown
-                    v-else-if="sortKey === column.key && sortDir === 'desc'"
-                    class="h-3.5 w-3.5"
-                  />
-                  <ChevronsUpDown v-else class="h-3.5 w-3.5 opacity-40" />
-                </template>
-              </span>
+                <ChevronUp
+                  v-if="sortKey === column.key && sortDir === 'asc'"
+                  class="h-3.5 w-3.5"
+                  aria-hidden="true"
+                />
+                <ChevronDown
+                  v-else-if="sortKey === column.key && sortDir === 'desc'"
+                  class="h-3.5 w-3.5"
+                  aria-hidden="true"
+                />
+                <ChevronsUpDown v-else class="h-3.5 w-3.5 opacity-60" aria-hidden="true" />
+              </button>
+              <template v-else>{{ column.label }}</template>
             </th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+        <tbody class="divide-y divide-line">
           <tr v-if="loading && rows.length === 0">
-            <td
-              :colspan="columns.length"
-              class="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
-            >
-              {{ loadingText }}
+            <td :colspan="columns.length" class="px-4 py-10">
+              <p class="flex items-center justify-center gap-2 text-sm text-muted" role="status">
+                <Loader2 class="spin h-4 w-4" aria-hidden="true" />
+                {{ loadingText }}
+              </p>
             </td>
           </tr>
           <tr v-else-if="isEmpty">
-            <td
-              :colspan="columns.length"
-              class="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
-            >
+            <td :colspan="columns.length" class="px-4 py-10 text-center text-sm text-muted">
               <slot name="empty">{{ emptyText }}</slot>
             </td>
           </tr>
@@ -132,13 +145,13 @@ function onPageSizeChange(event) {
             v-for="(row, index) in rows"
             v-else
             :key="keyFor(row, index)"
-            class="transition hover:bg-slate-50 dark:hover:bg-slate-800/60"
+            class="align-top transition-colors hover:bg-sunken"
             @click="emit('row-click', row)"
           >
             <td
               v-for="column in columns"
               :key="column.key"
-              class="px-4 py-3 text-sm text-slate-700 dark:text-slate-200"
+              class="px-4 py-3 text-sm text-ink"
               :class="[alignClass(column.align), column.cellClass]"
             >
               <slot :name="`cell-${column.key}`" :row="row" :value="valueFor(row, column)">
@@ -152,41 +165,37 @@ function onPageSizeChange(event) {
 
     <div
       v-if="showPagination && totalPages > 0"
-      class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+      class="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3"
     >
-      <div class="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
-        <span>Rows per page</span>
-        <select
-          :value="pageSize"
-          class="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-sm text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-400"
-          @change="onPageSizeChange"
-        >
+      <div class="flex items-center gap-2">
+        <label :for="pageSizeId" class="mb-0 font-normal text-muted">Rows per page</label>
+        <select :id="pageSizeId" :value="pageSize" class="num w-auto" @change="onPageSizeChange">
           <option v-for="option in pageSizeOptions" :key="option" :value="option">
             {{ option }}
           </option>
         </select>
       </div>
 
-      <div class="flex items-center gap-3 text-sm">
-        <span class="text-slate-500 dark:text-slate-400">Page {{ page }} of {{ totalPages }}</span>
+      <div class="flex items-center gap-2">
+        <span class="num text-[0.8125rem] text-muted">Page {{ page }} of {{ totalPages }}</span>
         <div class="flex items-center gap-1">
           <button
             type="button"
-            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 transition hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed"
+            class="btn btn-ghost btn-icon btn-sm"
             :disabled="page <= 1"
             aria-label="Previous page"
             @click="goToPage(page - 1)"
           >
-            <ChevronLeft class="h-4 w-4" />
+            <ChevronLeft class="h-4 w-4" aria-hidden="true" />
           </button>
           <button
             type="button"
-            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 transition hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed"
+            class="btn btn-ghost btn-icon btn-sm"
             :disabled="page >= totalPages"
             aria-label="Next page"
             @click="goToPage(page + 1)"
           >
-            <ChevronRight class="h-4 w-4" />
+            <ChevronRight class="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>

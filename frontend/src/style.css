@@ -1,98 +1,568 @@
 @import 'tailwindcss';
 
-/* Enable class-based dark mode (Tailwind v4 requires this instead of JS config) */
+/*
+ * Leaded Light — VortexDL's visual system.
+ * The interface is a leaded window: content sits on panes of glass separated
+ * by thin lead lines. The app's own glass is cobalt (forms) and amber (the
+ * primary action, live progress); each job pane glows in its own thumbnail's
+ * colours (see utils/glass.js). Both themes share the lead header.
+ */
+
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Light mode tokens */
-:root {
-  --color-primary: 59 130 246; /* blue-500 */
-  --color-primary-light: 219 234 254; /* blue-100 */
-  --color-primary-dark: 30 64 175; /* blue-800 */
-  --color-secondary: 100 116 139; /* slate-500 */
-  --color-accent: 245 158 11; /* amber-500 */
-  --color-bg: 241 245 249; /* slate-100 */
-  --color-surface: 255 255 255;
-  --color-error: 220 38 38;
-  --color-success: 22 163 74;
-  --color-warning: 250 204 21;
-  --color-text: 15 23 42; /* slate-900 */
-  --color-text-muted: 100 116 139; /* slate-500 */
-  --color-border: 226 232 240; /* slate-200 */
+@font-face {
+  font-family: 'Figtree';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url('./assets/fonts/figtree-latin-ext.woff2') format('woff2');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Figtree';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url('./assets/fonts/figtree-latin.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* Dark mode tokens — applied when <html class="dark"> */
+/* Light: daylight through clear glass, the lead still dark. */
+:root {
+  color-scheme: light;
+  --wall: #d9dce1; /* page ground outside the window */
+  --lead: #2a2c33; /* lead lines between panes */
+  --bar: #1b1c21; /* lead header and bars (both themes) */
+  --bar-ink: #f3f1ec;
+  --bar-muted: #b4b6bd;
+  --pane: #f8f7f4;
+  --pane-sunken: #eceae5;
+  --pane-hi: rgb(255 255 255 / 0.9);
+  --pane-edge: rgb(23 24 28 / 0.06);
+  --ink: #17181c;
+  --muted: #52555d;
+  --faint: #6a6d75;
+  --line: rgb(23 24 28 / 0.12);
+  --line-strong: rgb(23 24 28 / 0.28);
+  --field: #ffffff;
+  --field-line: rgb(23 24 28 / 0.3);
+  --cobalt: #1e4fa8;
+  --cobalt-text: #1e4fa8;
+  --amber: #e8a317;
+  --amber-hover: #f0b43a;
+  --amber-text: #855400;
+  --ruby: #a3122a;
+  --ruby-hover: #8a0f23;
+  --ruby-text: #a3122a;
+  --ok-text: #1e6b3a;
+  --frost: 248 247 244; /* rgb of the frosted layer over a job's colours */
+  --dim: 248 247 244; /* rgb of the unlit part of a running job */
+  --seed-a: #efeee9;
+  --seed-b: #e6e4de;
+}
+
+/* Dark: the window at night, panes lit from inside. */
 .dark {
-  --color-primary: 99 155 255;
-  --color-primary-light: 30 58 138; /* blue-900 */
-  --color-primary-dark: 147 197 253; /* blue-300 */
-  --color-secondary: 148 163 184; /* slate-400 */
-  --color-accent: 251 191 36;
-  --color-bg: 10 14 23;
-  --color-surface: 18 24 38;
-  --color-error: 248 113 113;
-  --color-success: 74 222 128;
-  --color-warning: 253 224 71;
-  --color-text: 226 232 240; /* slate-200 */
-  --color-text-muted: 148 163 184; /* slate-400 */
-  --color-border: 30 41 59; /* slate-800 */
+  color-scheme: dark;
+  --wall: #0b0c0e;
+  --lead: #050506;
+  --bar: #17181c;
+  --bar-ink: #f3f1ec;
+  --bar-muted: #a9acb4;
+  --pane: #202228;
+  --pane-sunken: #18191e;
+  --pane-hi: rgb(255 255 255 / 0.08);
+  --pane-edge: rgb(255 255 255 / 0.04);
+  --ink: #f3f1ec;
+  --muted: #a9acb4;
+  --faint: #8c8f97;
+  --line: rgb(243 241 236 / 0.12);
+  --line-strong: rgb(243 241 236 / 0.3);
+  --field: #15161a;
+  --field-line: rgb(243 241 236 / 0.26);
+  --cobalt: #1e4fa8;
+  --cobalt-text: #9db8f2;
+  --amber: #e8a317;
+  --amber-hover: #f0b43a;
+  --amber-text: #f2c25c;
+  --ruby: #b3203a;
+  --ruby-hover: #c42a45;
+  --ruby-text: #ff9c8f;
+  --ok-text: #9fdb8a;
+  --frost: 18 19 23;
+  --dim: 8 9 11;
+  --seed-a: #23252b;
+  --seed-b: #1d1f24;
 }
 
 @theme {
-  --color-primary: rgb(var(--color-primary));
-  --color-primary-light: rgb(var(--color-primary-light));
-  --color-primary-dark: rgb(var(--color-primary-dark));
-  --color-secondary: rgb(var(--color-secondary));
-  --color-accent: rgb(var(--color-accent));
-  --color-bg: rgb(var(--color-bg));
-  --color-surface: rgb(var(--color-surface));
-  --color-error: rgb(var(--color-error));
-  --color-success: rgb(var(--color-success));
-  --color-warning: rgb(var(--color-warning));
+  --font-sans: 'Figtree', ui-sans-serif, system-ui, sans-serif;
+  --color-wall: var(--wall);
+  --color-lead: var(--lead);
+  --color-bar: var(--bar);
+  --color-bar-ink: var(--bar-ink);
+  --color-bar-muted: var(--bar-muted);
+  --color-pane: var(--pane);
+  --color-sunken: var(--pane-sunken);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-field: var(--field);
+  --color-cobalt: var(--cobalt);
+  --color-cobalt-text: var(--cobalt-text);
+  --color-amber: var(--amber);
+  --color-amber-text: var(--amber-text);
+  --color-ruby: var(--ruby);
+  --color-ruby-text: var(--ruby-text);
+  --color-ok-text: var(--ok-text);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @layer base {
-  html,
-  body {
-    @apply bg-slate-100 text-slate-900 dark:bg-[#0a0e17] dark:text-slate-200;
+  html {
+    background: var(--wall);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    scrollbar-color: var(--line-strong) transparent;
   }
-
+  body {
+    background: var(--wall);
+    min-height: 100dvh;
+  }
+  ::selection {
+    background: rgb(232 163 23 / 0.45);
+    color: inherit;
+  }
+  input,
+  textarea {
+    caret-color: var(--amber);
+  }
+  :focus-visible {
+    outline: 2px solid var(--amber);
+    outline-offset: 2px;
+  }
   h1,
   h2,
   h3,
   h4,
   h5 {
-    @apply font-bold mb-4 text-center text-blue-600 dark:text-blue-400;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+    color: inherit;
   }
-
-  h1 {
-    @apply text-3xl;
-  }
-  h2 {
-    @apply text-2xl;
-  }
-  h3 {
-    @apply text-lg;
-  }
-  h4 {
-    @apply text-base;
-  }
-  h5 {
-    @apply text-sm;
-  }
-
   label {
-    @apply block text-gray-700 dark:text-slate-300 mb-1 font-medium text-sm;
+    display: block;
+    margin-bottom: 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--ink);
   }
-
-  input {
-    @apply w-full px-3 py-2 text-sm items-center leading-none rounded-xl border border-gray-300 dark:border-slate-600 focus:ring-2 focus:ring-blue-400 focus:outline-none bg-gray-50 dark:bg-slate-800 dark:text-slate-200 dark:placeholder-slate-400;
+  /* Text fields and selects that no component styled: the same field look. */
+  input:where(
+    [type='text'],
+    [type='url'],
+    [type='email'],
+    [type='password'],
+    [type='search'],
+    [type='number'],
+    :not([type])
+  ),
+  select,
+  textarea {
+    width: 100%;
+    min-height: 2.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--field-line);
+    background: var(--field);
+    color: var(--ink);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.9375rem;
+    line-height: 1.4;
+    transition:
+      border-color 0.15s,
+      box-shadow 0.15s;
   }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--faint);
+    opacity: 1;
+  }
+  input:where(
+      [type='text'],
+      [type='url'],
+      [type='email'],
+      [type='password'],
+      [type='search'],
+      [type='number'],
+      :not([type])
+    ):focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+    border-color: var(--amber);
+    box-shadow: 0 0 0 3px rgb(232 163 23 / 0.35);
+  }
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--amber);
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+}
 
-  .card {
-    @apply w-full max-w-sm lg:max-w-md rounded-xl border border-slate-200 dark:border-slate-700 shadow-lg p-8 bg-white dark:bg-slate-900;
+@layer components {
+  /* A leaded window: children are panes, the gap between them is lead. */
+  .window {
+    display: grid;
+    gap: 3px;
+    padding: 3px;
+    background: var(--lead);
+    border-radius: 6px;
+  }
+  .pane {
+    position: relative;
+    background: var(--pane);
+    border-radius: 3px;
+    box-shadow:
+      inset 0 1px 0 var(--pane-hi),
+      inset 0 0 0 1px var(--pane-edge);
+  }
+  /* The lead bar used for headings inside a window. */
+  .pane-bar {
+    background: var(--bar);
+    color: var(--bar-ink);
+    border-radius: 3px;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  }
+  /* The app's own cobalt glass: where you start a download. */
+  .pane-cobalt {
+    color: #ffffff;
+    background: radial-gradient(120% 80% at 18% 0%, #2a58b2 0%, #1e4fa8 55%, #173e86 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.18),
+      inset 0 0 0 1px rgb(255 255 255 / 0.05);
+  }
+  .pane-cobalt label {
+    color: #e4eaf8;
+  }
+  .pane-cobalt :where(input, select) {
+    background: #f3f1ec;
+    color: #17181c;
+    border-color: transparent;
+  }
+  .pane-cobalt :where(input, select):focus-visible {
+    border-color: var(--amber);
+    box-shadow: 0 0 0 3px rgb(232 163 23 / 0.6);
+  }
+  .pane-cobalt :where(input, select)::placeholder {
+    color: #5b5e66;
   }
 
   .btn {
-    @apply px-3 py-2 rounded-lg text-white bg-blue-500 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 focus:ring-2 focus:ring-blue-300 focus:outline-none transition-colors disabled:opacity-60;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0 1rem;
+    border-radius: 0.5rem;
+    font-size: 0.9375rem;
+    font-weight: 700;
+    line-height: 1.1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color 0.15s,
+      color 0.15s,
+      box-shadow 0.15s,
+      transform 0.1s;
+  }
+  .btn:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  .btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .btn-sm {
+    min-height: 2.5rem;
+    padding: 0 0.75rem;
+    font-size: 0.875rem;
+  }
+  @media (pointer: coarse) {
+    .btn-sm {
+      min-height: 2.75rem;
+    }
+  }
+  .btn-icon {
+    padding: 0;
+    width: 2.5rem;
+  }
+  @media (pointer: coarse) {
+    .btn-icon {
+      width: 2.75rem;
+    }
+  }
+  /* Amber glass: the one primary action on a surface. */
+  .btn-primary {
+    background: var(--amber);
+    color: #1b1c21;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--amber-hover);
+  }
+  .btn-secondary {
+    background: transparent;
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--pane-sunken);
+  }
+  .btn-ghost {
+    background: transparent;
+    color: var(--muted);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--pane-sunken);
+    color: var(--ink);
+  }
+  .btn-danger {
+    background: var(--ruby);
+    color: #ffffff;
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: var(--ruby-hover);
+  }
+  /* Quiet destructive action: text in ruby, filled on hover. */
+  .btn-danger-quiet {
+    background: transparent;
+    color: var(--ruby-text);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  .btn-danger-quiet:hover:not(:disabled) {
+    background: var(--ruby);
+    color: #ffffff;
+    box-shadow: none;
+  }
+  /* On a dark bar or cobalt pane. */
+  .btn-on-dark {
+    background: transparent;
+    color: var(--bar-ink);
+    box-shadow: inset 0 0 0 1px rgb(243 241 236 / 0.4);
+  }
+  .btn-on-dark:hover:not(:disabled) {
+    background: rgb(243 241 236 / 0.1);
+  }
+
+  /* Segmented control: lead between the segments, amber on the chosen one. */
+  .seg {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 0.5rem;
+    background: var(--lead);
+  }
+  .seg > label {
+    position: relative;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.5rem;
+    padding: 0 0.25rem;
+    border-radius: 0.375rem;
+    background: rgb(243 241 236 / 0.16);
+    color: #ffffff;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition:
+      background-color 0.15s,
+      color 0.15s;
+  }
+  .seg > label:hover {
+    background: rgb(243 241 236 / 0.26);
+  }
+  .seg input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .seg > label:has(input:checked) {
+    background: var(--amber);
+    color: #1b1c21;
+  }
+  .seg > label:has(input:focus-visible) {
+    outline: 2px solid #ffffff;
+    outline-offset: 1px;
+  }
+  /* The same control on an ordinary pane. */
+  .seg-quiet > label {
+    background: var(--pane);
+    color: var(--ink);
+  }
+  .seg-quiet > label:hover {
+    background: var(--pane-sunken);
+  }
+  .seg-quiet > label:has(input:focus-visible) {
+    outline-color: var(--amber);
+  }
+
+  /* Tabs and nav items with an amber underline for the current one. */
+  .tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+    border-radius: 0.375rem;
+    transition: color 0.15s;
+  }
+  .tab:hover {
+    color: var(--ink);
+  }
+  /* Inside scrolling strips an outer ring would be clipped. */
+  .tab:focus-visible {
+    outline-offset: -2px;
+  }
+  .tab[aria-current='page'],
+  .tab[aria-selected='true'],
+  .tab[aria-pressed='true'] {
+    color: var(--ink);
+  }
+  .tab[aria-current='page']::after,
+  .tab[aria-selected='true']::after,
+  .tab[aria-pressed='true']::after {
+    content: '';
+    position: absolute;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.25rem;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--amber);
+  }
+
+
+  /* A job pane: its thumbnail's colours as glass, the text on a frosted layer
+     whose opacity utils/glass.js solves for contrast. */
+  .job-pane {
+    overflow: hidden;
+    transition: box-shadow 0.2s;
+  }
+  .job-fields {
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(135deg, var(--seed-a) 0 12px, var(--seed-b) 12px 24px);
+    transition: filter 0.4s var(--ease-out-expo);
+  }
+  .job-pane.has-glass .job-fields {
+    background: var(--glass-fields), var(--pane);
+  }
+  /* While another pane is open, this one's colours drain; its text stays as it was. */
+  .job-pane.is-dimmed :is(.job-fields, .job-frost) {
+    filter: saturate(0.1);
+  }
+  .job-frost {
+    transition: filter 0.4s var(--ease-out-expo);
+  }
+  /* The not-yet-downloaded part of a running job: the glass lights up as it progresses. */
+  .job-unlit {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    background: rgb(var(--dim) / 0.66);
+    transition: left 0.8s var(--ease-out-expo);
+  }
+  /* The frost covers the whole pane and carries the item's hue. */
+  .job-frost {
+    position: absolute;
+    inset: 0;
+    background: rgb(var(--frost-rgb, var(--frost)) / var(--frost-alpha, 0.55));
+  }
+  .job-pane:not(.has-glass) .job-frost {
+    background: rgb(var(--frost) / 0.55);
+  }
+  .job-body {
+    position: relative;
+  }
+
+  .pw-toggle {
+    color: var(--faint);
+  }
+  .pw-toggle:hover {
+    color: var(--ink);
+  }
+  .pane-cobalt .pw-toggle {
+    color: #52555d;
+  }
+  .pane-cobalt .pw-toggle:hover {
+    color: #17181c;
+  }
+
+  .link {
+    color: var(--cobalt-text);
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+  .link:hover {
+    text-decoration-thickness: 2px;
+  }
+
+  /* A small spinning icon for busy states; still under reduced motion it stays readable. */
+  .spin {
+    animation: spin 1s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spin {
+      animation-duration: 3s;
+    }
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -1,12 +1,11 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useJobsStore } from '@/stores/jobs'
 import { useYtdlpStore } from '@/stores/ytdlp'
 import { useTheme } from '@/composables/useTheme'
 import TopBar from '@/components/TopBar.vue'
-import SideBar from '@/components/SideBar.vue'
 import ToastContainer from '@/components/ToastContainer.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import YtdlpBanner from '@/components/YtdlpBanner.vue'
@@ -18,8 +17,6 @@ const route = useRoute()
 const { init: initTheme } = useTheme()
 
 initTheme()
-
-const sidebarOpen = ref(false)
 
 const showShell = computed(() => auth.isAuthenticated && !route.meta.guestOnly)
 
@@ -52,15 +49,19 @@ window.addEventListener('pageshow', (event) => {
 <template>
   <!-- Block all rendering until auth has been determined (prevents flicker to login on F5) -->
   <template v-if="!auth.initialized">
-    <div class="min-h-screen flex items-center justify-center bg-slate-100 dark:bg-slate-950">
-      <div class="w-8 h-8 rounded-full border-4 border-slate-300 border-t-blue-500 animate-spin" />
+    <div class="flex min-h-screen items-center justify-center bg-wall" role="status">
+      <span class="sr-only">Loading</span>
+      <div class="spin h-8 w-8 rounded-full border-4 border-line-strong border-t-amber" />
     </div>
   </template>
   <template v-else-if="showShell">
-    <TopBar :hidden="sidebarOpen" @open-sidebar="sidebarOpen = true" />
-    <SideBar :is-open="sidebarOpen" @close="sidebarOpen = false" />
-    <!-- Page content — padded to clear the mobile top bar -->
-    <main class="min-h-screen pt-14 bg-slate-100 dark:bg-slate-950">
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-amber focus:px-3 focus:py-2 focus:font-bold focus:text-[#1b1c21]"
+      >Skip to content</a
+    >
+    <TopBar />
+    <main id="main" class="min-h-dvh pt-14">
       <YtdlpBanner v-if="auth.isAdmin" />
       <router-view />
     </main>

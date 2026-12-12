@@ -1,19 +1,34 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useJobsStore } from '@/stores/jobs'
 import JobCard from '@/components/JobCard.vue'
-import { ChevronLeft, ChevronRight, Inbox } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
 
 const store = useJobsStore()
 
 const filters = [
-  { value: '', label: 'All' },
-  { value: 'running', label: 'Active' },
-  { value: 'finished', label: 'Finished' },
-  { value: 'failed', label: 'Failed' },
+  { value: '', label: 'All', empty: 'No downloads yet' },
+  { value: 'running', label: 'Active', empty: 'Nothing is downloading right now' },
+  { value: 'finished', label: 'Finished', empty: 'No finished downloads' },
+  { value: 'failed', label: 'Failed', empty: 'No failed downloads' },
 ]
 
 const totalPages = computed(() => Math.max(1, Math.ceil(store.total / store.pageSize)))
+const currentFilter = computed(
+  () => filters.find((f) => f.value === store.statusFilter) ?? filters[0],
+)
+
+// One pane's details open at a time; the others drain their colour.
+const openId = ref(null)
+function toggle(id) {
+  openId.value = openId.value === id ? null : id
+}
+watch(
+  () => store.jobs.map((j) => j.id),
+  (ids) => {
+    if (openId.value != null && !ids.includes(openId.value)) openId.value = null
+  },
+)
 
 function prev() {
   if (store.page > 1) store.setPage(store.page - 1)
@@ -24,80 +39,92 @@ function next() {
 </script>
 
 <template>
-  <div class="flex flex-col h-full">
-    <div class="flex items-center justify-between gap-3 mb-4">
-      <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">Downloads</h2>
+  <section class="grid content-start gap-[3px]" aria-labelledby="downloads-heading">
+    <div class="pane-bar flex flex-wrap items-center gap-x-3 px-3 pt-2 sm:px-4">
+      <h2 id="downloads-heading" class="py-2 text-[0.9375rem] font-extrabold">Your downloads</h2>
       <span
-        class="inline-flex items-center gap-1.5 text-xs text-slate-400"
-        :title="store.sseConnected ? 'Live updates active' : 'Reconnecting…'"
+        class="ml-auto flex items-center gap-1.5 text-xs font-semibold text-bar-muted"
+        role="status"
       >
         <span
-          class="w-2 h-2 rounded-full"
-          :class="store.sseConnected ? 'bg-green-500' : 'bg-slate-300 dark:bg-slate-600'"
+          class="h-2 w-2 rounded-full"
+          :class="store.sseConnected ? 'bg-[#7fd06a]' : 'bg-[#6a6d75]'"
+          aria-hidden="true"
         />
-        {{ store.sseConnected ? 'Live' : 'Offline' }}
+        {{ store.sseConnected ? 'Live' : 'Reconnecting…' }}
       </span>
+      <div class="-mx-3 flex w-[calc(100%+1.5rem)] overflow-x-auto" role="group" aria-label="Show">
+        <button
+          v-for="f in filters"
+          :key="f.value"
+          type="button"
+          class="tab text-bar-muted hover:text-bar-ink"
+          :class="{ 'text-bar-ink!': store.statusFilter === f.value }"
+          :aria-pressed="store.statusFilter === f.value"
+          @click="store.setStatusFilter(f.value)"
+        >
+          {{ f.label }}
+        </button>
+      </div>
     </div>
 
-    <div class="flex gap-1.5 mb-4">
+    <template v-if="store.loading && store.jobs.length === 0">
+      <div v-for="n in 3" :key="n" class="pane h-28 p-2.5" aria-hidden="true">
+        <div class="h-full rounded-md bg-sunken motion-safe:animate-pulse" />
+      </div>
+      <p class="sr-only" role="status">Loading downloads</p>
+    </template>
+
+    <div v-else-if="store.jobs.length === 0" class="pane px-5 py-10 text-center">
+      <p class="text-base font-bold text-ink">{{ currentFilter.empty }}</p>
+      <p v-if="!store.statusFilter" class="mx-auto mt-1 max-w-xs text-sm text-muted">
+        Paste a link and start a download. It shows up here with its progress.
+      </p>
       <button
-        v-for="f in filters"
-        :key="f.value"
+        v-else
         type="button"
-        @click="store.setStatusFilter(f.value)"
-        :class="[
-          'px-3 py-1.5 rounded-lg text-sm font-medium transition',
-          store.statusFilter === f.value
-            ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400'
-            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800',
-        ]"
+        class="btn btn-secondary btn-sm mt-4"
+        @click="store.setStatusFilter('')"
       >
-        {{ f.label }}
+        Show all downloads
       </button>
     </div>
 
-    <!-- Scrollable list area -->
-    <div class="flex-1 min-h-0 overflow-y-auto pr-1">
-      <div
-        v-if="store.loading && store.jobs.length === 0"
-        class="text-sm text-slate-500 py-8 text-center"
-      >
-        Loading…
-      </div>
-      <div
-        v-else-if="store.jobs.length === 0"
-        class="flex flex-col items-center gap-2 py-12 text-slate-400 dark:text-slate-500"
-      >
-        <Inbox class="w-10 h-10" />
-        <p class="text-sm">No downloads yet</p>
-      </div>
-
-      <div v-else class="space-y-3">
-        <JobCard v-for="job in store.jobs" :key="job.id" :job="job" />
-      </div>
-    </div>
-
-    <div
-      v-if="totalPages > 1"
-      class="flex items-center justify-between pt-3 mt-1 border-t border-slate-100 dark:border-slate-800 shrink-0"
+    <TransitionGroup
+      v-else
+      tag="div"
+      class="grid gap-[3px]"
+      enter-active-class="transition duration-500 ease-out-expo"
+      enter-from-class="opacity-0 -translate-y-2"
+      move-class="transition duration-500 ease-out-expo"
     >
-      <button
-        type="button"
-        class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-sm disabled:opacity-40"
-        :disabled="store.page <= 1"
-        @click="prev"
-      >
-        <ChevronLeft class="w-4 h-4" /> Prev
+      <JobCard
+        v-for="job in store.jobs"
+        :key="job.id"
+        :job="job"
+        :open="openId === job.id"
+        :dimmed="openId != null && openId !== job.id"
+        @toggle="toggle(job.id)"
+      />
+    </TransitionGroup>
+
+    <nav
+      v-if="totalPages > 1"
+      class="pane flex items-center justify-between gap-3 px-3 py-2"
+      aria-label="Pages"
+    >
+      <button type="button" class="btn btn-ghost btn-sm" :disabled="store.page <= 1" @click="prev">
+        <ChevronLeft class="h-4 w-4" aria-hidden="true" /> Newer
       </button>
-      <span class="text-xs text-slate-500">Page {{ store.page }} of {{ totalPages }}</span>
+      <span class="num text-[0.8125rem] text-muted">Page {{ store.page }} of {{ totalPages }}</span>
       <button
         type="button"
-        class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-sm disabled:opacity-40"
+        class="btn btn-ghost btn-sm"
         :disabled="store.page >= totalPages"
         @click="next"
       >
-        Next <ChevronRight class="w-4 h-4" />
+        Older <ChevronRight class="h-4 w-4" aria-hidden="true" />
       </button>
-    </div>
-  </div>
+    </nav>
+  </section>
 </template>

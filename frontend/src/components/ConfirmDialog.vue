@@ -13,29 +13,18 @@ const isOpen = computed({
 })
 
 const confirmButtonClass = computed(() =>
-  state.value.tone === 'danger'
-    ? 'bg-red-600 hover:bg-red-700 focus:ring-red-400 text-white'
-    : 'bg-blue-600 hover:bg-blue-700 focus:ring-blue-400 text-white',
+  state.value.tone === 'danger' ? 'btn-danger' : 'btn-primary',
 )
 </script>
 
 <template>
   <Modal v-model="isOpen" :title="state.title" @close="handleCancel">
-    <p class="text-sm text-slate-600 dark:text-slate-300">{{ state.message }}</p>
+    <p class="max-w-prose text-[0.9375rem] text-ink">{{ state.message }}</p>
     <div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-      <button
-        type="button"
-        class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-300"
-        @click="handleCancel"
-      >
+      <button type="button" class="btn btn-secondary" @click="handleCancel">
         {{ state.cancelLabel }}
       </button>
-      <button
-        type="button"
-        class="rounded-2xl px-4 py-2 text-sm font-semibold transition focus:outline-none focus:ring-2"
-        :class="confirmButtonClass"
-        @click="handleConfirm"
-      >
+      <button type="button" class="btn" :class="confirmButtonClass" @click="handleConfirm">
         {{ state.confirmLabel }}
       </button>
     </div>

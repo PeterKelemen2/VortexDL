@@ -6,8 +6,7 @@ import SettingsView from '@/views/SettingsView.vue'
 import NotFoundView from '@/views/NotFoundView.vue'
 import ForbiddenView from '@/views/ForbiddenView.vue'
 import { useAuthStore } from '@/stores/auth'
-import { setLucideFavicon } from '@/utils/favicon'
-import { BRAND_NAME, BRAND_ICON } from '@/constants/branding'
+import { BRAND_NAME } from '@/constants/branding'
 
 const routes = [
   { path: '/', name: 'home', component: HomeView, meta: { title: '', requiresAuth: true } },
@@ -83,8 +82,6 @@ router.beforeEach(async (to) => {
 
   return true
 })
-
-setLucideFavicon(BRAND_ICON)
 
 router.afterEach((to) => {
   const title =

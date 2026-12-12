@@ -4,7 +4,18 @@ import { api } from '@/utils/api'
 import { useYtdlpStore } from '@/stores/ytdlp'
 import { useToast } from '@/composables/useToast'
 import { formatBytes, formatDateTime } from '@/utils/format'
-import { ExternalLink, Loader2, RefreshCw } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  ArrowUpCircle,
+  CheckCircle2,
+  ExternalLink,
+  HardDrive,
+  Info,
+  Loader2,
+  Pin,
+  RefreshCw,
+  RotateCcw,
+} from 'lucide-vue-next'
 
 // Admin-only yt-dlp version manager: status, update/retry, check, auto-update
 // settings and the version list. Release notes are links only; their content
@@ -152,169 +163,182 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <div
-      v-if="!status && store.loading"
-      class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-8 text-center text-sm text-slate-500"
-    >
-      Loading…
-    </div>
-    <div
-      v-else-if="!status && store.error"
-      class="rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
-    >
-      {{ store.error }}
-    </div>
+  <div class="contents">
+    <section v-if="!status && store.loading" class="pane px-5 py-10">
+      <p class="flex items-center justify-center gap-2 text-sm text-muted" role="status">
+        <Loader2 class="spin h-4 w-4" aria-hidden="true" />
+        Loading yt-dlp status…
+      </p>
+    </section>
+    <section v-else-if="!status && store.error" class="pane p-5 sm:p-6">
+      <p class="flex items-start gap-2 text-sm font-semibold text-ruby-text" role="alert">
+        <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        {{ store.error }}
+      </p>
+    </section>
 
     <template v-else-if="status">
       <!-- Status -->
-      <div
-        class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
-      >
-        <div class="px-5 py-5 sm:px-8 border-b border-slate-200 dark:border-slate-800">
-          <p
-            class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
-          >
-            Status
-          </p>
-        </div>
-        <div class="px-5 py-5 sm:px-8 space-y-4">
-          <p
-            v-if="!status.managed"
-            class="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm text-slate-600 dark:text-slate-300"
-          >
-            yt-dlp is provided by the server configuration (<code>YTDLP_PATH</code>), so the version
-            manager is off.
-          </p>
+      <section class="pane p-5 sm:p-6" aria-labelledby="ytdlp-status-heading">
+        <h2 id="ytdlp-status-heading" class="text-base font-bold text-ink">Status</h2>
 
-          <dl class="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[12rem_1fr]">
-            <dt class="text-slate-500 dark:text-slate-400">State</dt>
-            <dd class="text-slate-900 dark:text-slate-100">
+        <p
+          v-if="!status.managed"
+          class="mt-3 flex items-start gap-2 rounded-md bg-sunken px-3 py-2 text-sm text-ink"
+        >
+          <Info class="mt-0.5 h-4 w-4 shrink-0 text-cobalt-text" aria-hidden="true" />
+          <span>
+            yt-dlp is provided by the server configuration (<code class="font-mono text-[0.8125rem]"
+              >YTDLP_PATH</code
+            >), so the version manager is off.
+          </span>
+        </p>
+
+        <dl class="mt-3 divide-y divide-line text-sm">
+          <div class="grid gap-0.5 py-2.5 sm:grid-cols-[12rem_minmax(0,1fr)] sm:gap-6">
+            <dt class="text-muted">State</dt>
+            <dd class="font-semibold text-ink">
               {{ STATE_LABELS[status.state] || status.state }}
             </dd>
-            <dt class="text-slate-500 dark:text-slate-400">Active version</dt>
-            <dd class="text-slate-900 dark:text-slate-100 font-mono">
-              {{ status.active_version || '—' }}
+          </div>
+          <div class="grid gap-0.5 py-2.5 sm:grid-cols-[12rem_minmax(0,1fr)] sm:gap-6">
+            <dt class="text-muted">Active version</dt>
+            <dd class="flex flex-wrap items-center gap-2 text-ink">
+              <span class="num font-mono">{{ status.active_version || '—' }}</span>
               <span
                 v-if="status.pinned"
-                class="ml-2 rounded-full bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300 font-sans"
+                class="inline-flex items-center gap-1 rounded bg-sunken px-1.5 py-0.5 text-xs font-bold text-amber-text"
                 title="Auto-install won't replace a pinned version. Using the latest version removes the pin."
               >
-                pinned
+                <Pin class="h-3.5 w-3.5" aria-hidden="true" />
+                Pinned
               </span>
             </dd>
-            <template v-if="status.managed">
-              <dt class="text-slate-500 dark:text-slate-400">Latest version</dt>
-              <dd class="text-slate-900 dark:text-slate-100 font-mono">
-                {{ status.latest_version || '—' }}
+          </div>
+          <template v-if="status.managed">
+            <div class="grid gap-0.5 py-2.5 sm:grid-cols-[12rem_minmax(0,1fr)] sm:gap-6">
+              <dt class="text-muted">Latest version</dt>
+              <dd class="flex flex-wrap items-center gap-2 text-ink">
+                <span class="num font-mono">{{ status.latest_version || '—' }}</span>
                 <span
                   v-if="status.update_available"
-                  class="ml-2 rounded-full bg-blue-100 dark:bg-blue-900/40 px-2 py-0.5 text-xs font-semibold text-blue-700 dark:text-blue-300 font-sans"
+                  class="inline-flex items-center gap-1 rounded bg-sunken px-1.5 py-0.5 text-xs font-bold text-cobalt-text"
                 >
-                  update available
+                  <ArrowUpCircle class="h-3.5 w-3.5" aria-hidden="true" />
+                  Update available
                 </span>
               </dd>
-              <dt class="text-slate-500 dark:text-slate-400">Previous version</dt>
-              <dd class="text-slate-900 dark:text-slate-100 font-mono">
-                {{ status.previous_version || '—' }}
+            </div>
+            <div class="grid gap-0.5 py-2.5 sm:grid-cols-[12rem_minmax(0,1fr)] sm:gap-6">
+              <dt class="text-muted sm:self-center">Previous version</dt>
+              <dd class="flex flex-wrap items-center gap-2 text-ink">
+                <span class="num font-mono">{{ status.previous_version || '—' }}</span>
                 <button
                   v-if="
                     status.previous_version &&
                     status.installed_versions?.includes(status.previous_version)
                   "
                   type="button"
-                  class="ml-2 text-xs font-sans text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-60"
+                  class="btn btn-secondary btn-sm"
                   :disabled="!!busy || installing"
                   @click="useVersion(status.previous_version)"
                 >
+                  <Loader2
+                    v-if="busy === `use:${status.previous_version}`"
+                    class="spin h-4 w-4"
+                    aria-hidden="true"
+                  />
+                  <RotateCcw v-else class="h-4 w-4" aria-hidden="true" />
                   Roll back
                 </button>
               </dd>
-              <dt class="text-slate-500 dark:text-slate-400">Last check</dt>
-              <dd class="text-slate-900 dark:text-slate-100">
-                {{ formatDateTime(status.last_checked_at) }}
-              </dd>
-              <dt class="text-slate-500 dark:text-slate-400">Next check</dt>
-              <dd class="text-slate-900 dark:text-slate-100">
+            </div>
+            <div class="grid gap-0.5 py-2.5 sm:grid-cols-[12rem_minmax(0,1fr)] sm:gap-6">
+              <dt class="text-muted">Last check</dt>
+              <dd class="num text-ink">{{ formatDateTime(status.last_checked_at) }}</dd>
+            </div>
+            <div class="grid gap-0.5 py-2.5 sm:grid-cols-[12rem_minmax(0,1fr)] sm:gap-6">
+              <dt class="text-muted">Next check</dt>
+              <dd class="num text-ink">
                 {{
                   status.next_check_at
                     ? formatDateTime(status.next_check_at)
                     : 'Scheduled checks are off'
                 }}
               </dd>
-            </template>
-          </dl>
+            </div>
+          </template>
+        </dl>
 
-          <div
-            v-if="install"
-            class="rounded-lg border px-4 py-3 text-sm"
-            :class="
-              install.state === 'failed'
-                ? 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
-                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-            "
-          >
-            <p class="flex items-center gap-2">
-              <Loader2 v-if="installing" class="w-4 h-4 animate-spin shrink-0" />
-              <span>
-                {{ installing ? 'Installing' : 'Last install:' }}
-                <span class="font-mono">{{ install.version }}</span> — {{ installProgressText }}
-                <span class="text-slate-400">({{ formatDateTime(install.started_at) }})</span>
-              </span>
-            </p>
-            <p v-if="install.error" class="mt-1 wrap-break-word">{{ install.error.message }}</p>
-          </div>
-
-          <p
-            v-if="status.error"
-            class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300 wrap-break-word"
-          >
-            {{ status.error.message }}
+        <div
+          v-if="install"
+          class="mt-3 rounded-md bg-sunken px-3 py-2 text-sm"
+          :class="install.state === 'failed' ? 'text-ruby-text' : 'text-ink'"
+        >
+          <p class="flex items-start gap-2">
+            <Loader2 v-if="installing" class="spin mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle
+              v-else-if="install.state === 'failed'"
+              class="mt-0.5 h-4 w-4 shrink-0"
+              aria-hidden="true"
+            />
+            <CheckCircle2 v-else class="mt-0.5 h-4 w-4 shrink-0 text-ok-text" aria-hidden="true" />
+            <span>
+              {{ installing ? 'Installing' : 'Last install:' }}
+              <span class="num font-mono">{{ install.version }}</span> —
+              <span class="num">{{ installProgressText }}</span>
+              {{ ' '
+              }}<span class="num" :class="install.state === 'failed' ? '' : 'text-muted'"
+                >({{ formatDateTime(install.started_at) }})</span
+              >
+            </span>
           </p>
-
-          <div v-if="status.managed" class="flex flex-wrap gap-2">
-            <button
-              v-if="status.update_available || canRetry"
-              type="button"
-              class="btn"
-              :disabled="!!busy || installing"
-              @click="updateNow"
-            >
-              {{ canRetry && !status.update_available ? 'Retry' : 'Update now' }}
-            </button>
-            <button
-              type="button"
-              class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-60"
-              :disabled="!!busy"
-              @click="checkNow"
-            >
-              <RefreshCw class="w-4 h-4" :class="busy === 'check' ? 'animate-spin' : ''" />
-              Check now
-            </button>
-          </div>
+          <p v-if="install.error" class="mt-1 pl-6 font-semibold wrap-break-word">
+            {{ install.error.message }}
+          </p>
         </div>
-      </div>
+
+        <p
+          v-if="status.error"
+          class="mt-3 flex items-start gap-2 rounded-md bg-sunken px-3 py-2 text-sm font-semibold text-ruby-text wrap-break-word"
+          role="alert"
+        >
+          <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span class="min-w-0">{{ status.error.message }}</span>
+        </p>
+
+        <div v-if="status.managed" class="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
+          <button
+            v-if="status.update_available || canRetry"
+            type="button"
+            class="btn btn-primary"
+            :disabled="!!busy || installing"
+            @click="updateNow"
+          >
+            <Loader2 v-if="busy === 'install'" class="spin h-4 w-4" aria-hidden="true" />
+            {{ canRetry && !status.update_available ? 'Retry' : 'Update now' }}
+          </button>
+          <button type="button" class="btn btn-secondary" :disabled="!!busy" @click="checkNow">
+            <RefreshCw class="h-4 w-4" :class="busy === 'check' ? 'spin' : ''" aria-hidden="true" />
+            Check now
+          </button>
+        </div>
+      </section>
 
       <!-- Settings -->
-      <div
+      <section
         v-if="status.managed"
-        class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
+        class="pane p-5 sm:p-6"
+        aria-labelledby="ytdlp-updates-heading"
       >
-        <div class="px-5 py-5 sm:px-8 border-b border-slate-200 dark:border-slate-800">
-          <p
-            class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
-          >
-            Updates
-          </p>
-        </div>
-        <div class="px-5 py-5 sm:px-8 grid gap-4 sm:grid-cols-2">
+        <h2 id="ytdlp-updates-heading" class="text-base font-bold text-ink">Updates</h2>
+        <p class="mt-1 text-sm text-muted">Changes are saved as soon as you pick an option.</p>
+        <div class="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Automatic updates
-            </label>
+            <label for="ytdlp-auto-update">Automatic updates</label>
             <select
+              id="ytdlp-auto-update"
               v-model="settingsForm.auto_update"
-              class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
               :disabled="busy === 'settings'"
               @change="saveSettings"
             >
@@ -324,12 +348,10 @@ onMounted(() => {
             </select>
           </div>
           <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Release channel
-            </label>
+            <label for="ytdlp-channel">Release channel</label>
             <select
+              id="ytdlp-channel"
               v-model="settingsForm.channel"
-              class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
               :disabled="busy === 'settings'"
               @change="saveSettings"
             >
@@ -338,73 +360,89 @@ onMounted(() => {
             </select>
           </div>
         </div>
-      </div>
+      </section>
 
       <!-- Versions -->
-      <div
+      <section
         v-if="status.managed"
-        class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
+        class="pane p-5 sm:p-6"
+        aria-labelledby="ytdlp-versions-heading"
       >
-        <div
-          class="px-5 py-5 sm:px-8 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3"
-        >
-          <div>
-            <p
-              class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
-            >
-              Versions
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="min-w-0">
+            <h2 id="ytdlp-versions-heading" class="text-base font-bold text-ink">Versions</h2>
+            <p v-if="releases" class="mt-1 text-sm text-muted">
+              <span class="capitalize">{{ releases.channel }}</span> channel, fetched
+              <span class="num">{{ formatDateTime(releases.cached_at) }}</span>
             </p>
-            <p v-if="releases" class="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
-              {{ releases.channel }} channel, fetched {{ formatDateTime(releases.cached_at) }}
+            <p v-else class="mt-1 text-sm text-muted">
+              Install another release, or switch to one that is already installed.
             </p>
           </div>
           <button
             type="button"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-60"
+            class="btn btn-secondary btn-sm"
             :disabled="releasesLoading"
             @click="loadReleases"
           >
+            <Loader2 v-if="releasesLoading" class="spin h-4 w-4" aria-hidden="true" />
+            <RefreshCw v-else-if="releases" class="h-4 w-4" aria-hidden="true" />
             {{ releasesLoading ? 'Loading…' : releases ? 'Refresh' : 'Show versions' }}
           </button>
         </div>
-        <div v-if="releasesError || releases" class="px-5 py-5 sm:px-8">
-          <p v-if="releasesError" class="text-sm text-red-600 dark:text-red-400">
+
+        <template v-if="releasesError || releases">
+          <p
+            v-if="releasesError"
+            class="mt-4 flex items-start gap-2 rounded-md bg-sunken px-3 py-2 text-sm font-semibold text-ruby-text"
+            role="alert"
+          >
+            <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             {{ releasesError }}
           </p>
-          <ul v-else class="divide-y divide-slate-100 dark:divide-slate-800">
+          <ul v-else class="mt-4 divide-y divide-line border-t border-line">
             <li
               v-for="release in releases.items"
               :key="release.version"
-              class="py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+              class="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
             >
               <div class="min-w-0">
-                <p class="text-sm text-slate-900 dark:text-slate-100">
-                  <span class="font-mono">{{ release.version }}</span>
+                <p class="flex flex-wrap items-center gap-1.5 text-sm text-ink">
+                  <span class="num font-mono font-semibold">{{ release.version }}</span>
                   <span
                     v-if="release.active"
-                    class="ml-2 rounded-full bg-green-100 dark:bg-green-900/40 px-2 py-0.5 text-xs font-semibold text-green-700 dark:text-green-400"
-                    >active</span
+                    class="inline-flex items-center gap-1 rounded bg-sunken px-1.5 py-0.5 text-xs font-bold text-ok-text"
                   >
+                    <CheckCircle2 class="h-3.5 w-3.5" aria-hidden="true" />
+                    Active
+                  </span>
                   <span
                     v-else-if="release.installed"
-                    class="ml-2 rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-600 dark:text-slate-300"
-                    >installed</span
+                    class="inline-flex items-center gap-1 rounded bg-sunken px-1.5 py-0.5 text-xs font-bold text-muted"
                   >
+                    <HardDrive class="h-3.5 w-3.5" aria-hidden="true" />
+                    Installed
+                  </span>
                   <span
                     v-if="release.active && status.pinned"
-                    class="ml-1 rounded-full bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300"
-                    >pinned</span
+                    class="inline-flex items-center gap-1 rounded bg-sunken px-1.5 py-0.5 text-xs font-bold text-amber-text"
                   >
+                    <Pin class="h-3.5 w-3.5" aria-hidden="true" />
+                    Pinned
+                  </span>
                 </p>
-                <p class="text-xs text-slate-500 dark:text-slate-400 truncate">
-                  {{ release.title }} · {{ formatDateTime(release.published_at) }} ·
+                <p class="mt-0.5 truncate text-[0.8125rem] text-muted">
+                  {{ release.title }} ·
+                  <span class="num">{{ formatDateTime(release.published_at) }}</span> ·
                   <a
                     :href="release.notes_url"
                     target="_blank"
                     rel="noopener noreferrer"
-                    class="inline-flex items-center gap-0.5 text-blue-600 dark:text-blue-400 hover:underline"
+                    class="link inline-flex items-center gap-0.5"
                   >
-                    Release notes <ExternalLink class="w-3 h-3" />
+                    Release notes
+                    <ExternalLink class="h-3 w-3" aria-hidden="true" />
+                    <span class="sr-only">(opens in a new tab)</span>
                   </a>
                 </p>
               </div>
@@ -412,19 +450,34 @@ onMounted(() => {
                 <button
                   v-if="release.installed && !release.active"
                   type="button"
-                  class="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-60"
+                  class="btn btn-secondary btn-sm"
+                  :aria-label="`Use ${release.version}`"
                   :disabled="!!busy || installing"
                   @click="useVersion(release.version)"
                 >
+                  <Loader2
+                    v-if="busy === `use:${release.version}`"
+                    class="spin h-4 w-4"
+                    aria-hidden="true"
+                  />
                   Use
                 </button>
                 <button
                   v-else-if="!release.installed"
                   type="button"
-                  class="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-60"
+                  class="btn btn-secondary btn-sm"
+                  :aria-label="`Install ${release.version}`"
                   :disabled="!!busy || installing"
                   @click="installVersion(release)"
                 >
+                  <Loader2
+                    v-if="
+                      busy === `install:${release.version}` ||
+                      (installing && install?.version === release.version)
+                    "
+                    class="spin h-4 w-4"
+                    aria-hidden="true"
+                  />
                   {{
                     installing && install?.version === release.version ? 'Installing…' : 'Install'
                   }}
@@ -432,8 +485,8 @@ onMounted(() => {
               </div>
             </li>
           </ul>
-        </div>
-      </div>
+        </template>
+      </section>
     </template>
   </div>
 </template>

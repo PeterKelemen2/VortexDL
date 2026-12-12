@@ -18,6 +18,8 @@ const props = defineProps({
 
 const emit = defineEmits(['save', 'cancel'])
 
+const zoomId = `crop-zoom-${Math.random().toString(36).slice(2, 9)}`
+
 const cropViewportSize = 360
 const imageNaturalWidth = ref(0)
 const imageNaturalHeight = ref(0)
@@ -188,14 +190,14 @@ watch(
 
 <template>
   <div class="space-y-4">
-    <div class="rounded-3xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
-      {{ instructions }}
-    </div>
+    <p class="text-sm text-muted">{{ instructions }}</p>
 
-    <div class="mx-auto w-90 rounded-3xl border border-slate-200 bg-slate-900/5 p-4">
+    <!-- The crop area is a fixed 360 px (the crop maths depends on it); on the
+         narrowest phones it runs to the dialog's edges and is clipped evenly. -->
+    <div class="-mx-5 flex justify-center overflow-hidden sm:mx-0">
       <div
         ref="containerRef"
-        class="relative mx-auto h-90 w-90 overflow-hidden rounded-3xl bg-slate-900"
+        class="relative h-90 w-90 shrink-0 overflow-hidden rounded-md bg-bar"
         @pointermove="onPointerMove"
         @pointerup="stopDrag"
         @pointercancel="stopDrag"
@@ -205,53 +207,41 @@ watch(
           v-if="imageUrl"
           :src="imageUrl"
           :alt="imageAlt"
-          class="absolute top-1/2 left-1/2 cursor-grab"
+          class="absolute top-1/2 left-1/2 cursor-grab active:cursor-grabbing"
           :style="imageStyle"
           @pointerdown="startDrag"
           @load="onImageLoad"
         />
 
-        <div class="crop-mask pointer-events-none absolute inset-0">
+        <div class="crop-mask pointer-events-none absolute inset-0" aria-hidden="true">
           <div class="absolute inset-0 flex items-center justify-center">
-            <div class="h-90 w-90 rounded-full border-4 border-white/90 bg-transparent"></div>
+            <div class="h-90 w-90 rounded-full border-2 border-bar-ink/90"></div>
           </div>
         </div>
       </div>
     </div>
 
-    <div
-      class="space-y-3 rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 shadow-sm"
-    >
-      <div class="flex items-center justify-between gap-4">
-        <p class="text-sm font-medium text-slate-900 dark:text-slate-100">Zoom</p>
-        <span class="text-sm text-slate-500 dark:text-slate-400">{{ zoom.toFixed(1) }}×</span>
+    <div>
+      <div class="flex items-baseline justify-between gap-4">
+        <label :for="zoomId" class="mb-0">Zoom</label>
+        <span class="num text-sm text-muted" aria-hidden="true">{{ zoom.toFixed(1) }}×</span>
       </div>
       <input
+        :id="zoomId"
         type="range"
         min="1"
         max="10"
         step="0.05"
         :value="zoom"
+        :aria-valuetext="`${zoom.toFixed(1)} times`"
         @input="onScaleChange"
-        class="w-full"
+        class="mt-2 h-11 w-full cursor-pointer accent-amber"
       />
     </div>
 
-    <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
-      <button
-        type="button"
-        class="inline-flex justify-center rounded-2xl bg-slate-100 dark:bg-slate-700 px-4 py-3 text-sm font-semibold text-slate-900 dark:text-slate-200 transition hover:bg-slate-200 dark:hover:bg-slate-600"
-        @click="cancel"
-      >
-        Cancel
-      </button>
-      <button
-        type="button"
-        class="inline-flex justify-center rounded-2xl bg-primary px-4 py-3 text-sm font-semibold text-white transition hover:bg-primary-dark"
-        @click="save"
-      >
-        Save crop
-      </button>
+    <div class="flex flex-wrap justify-end gap-3">
+      <button type="button" class="btn btn-secondary" @click="cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" @click="save">Save crop</button>
     </div>
   </div>
 </template>

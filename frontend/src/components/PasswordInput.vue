@@ -50,9 +50,7 @@ function togglePassword() {
 
 <template>
   <div>
-    <label :for="inputId" class="block text-gray-700 dark:text-slate-300 mb-1 font-medium">{{
-      label
-    }}</label>
+    <label :for="inputId">{{ label }}</label>
     <div class="relative">
       <input
         :id="inputId"
@@ -64,17 +62,16 @@ function togglePassword() {
         :value="modelValue"
         @input="updateValue"
         v-bind="attrs"
+        class="pr-11!"
       />
       <button
         type="button"
         @click="togglePassword"
-        class="absolute right-2 top-1/2 -translate-y-1/2 text-blue-600 hover:text-blue-800 p-1"
+        class="pw-toggle btn btn-icon btn-sm absolute top-1/2 right-1 min-h-9! w-9! -translate-y-1/2"
         :aria-label="showPassword ? 'Hide password' : 'Show password'"
       >
-        <component :is="showPassword ? EyeOff : Eye" class="w-5 h-5" />
+        <component :is="showPassword ? EyeOff : Eye" class="h-5 w-5" aria-hidden="true" />
       </button>
     </div>
   </div>
 </template>
-
-<style scoped></style>

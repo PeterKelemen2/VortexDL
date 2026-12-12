@@ -1,0 +1,897 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T22:50:49+00:00",
+  "title": "Design System: VortexDL",
+  "extensions": {
+    "colorMeta": {
+      "cobalt": {
+        "role": "secondary",
+        "displayName": "Cobalt Glass",
+        "canonical": "#1e4fa8",
+        "tonalRamp": [
+          "#132139",
+          "#1c3563",
+          "#234990",
+          "#265cc0",
+          "#4e80da",
+          "#86a6df",
+          "#b9cae9",
+          "#edf1f8"
+        ]
+      },
+      "cobalt-light": {
+        "role": "secondary",
+        "displayName": "Cobalt Glass Highlight",
+        "canonical": "#2a58b2",
+        "tonalRamp": [
+          "#162136",
+          "#22375e",
+          "#2b4b87",
+          "#325fb3",
+          "#5982ce",
+          "#8da7d8",
+          "#bdcbe5",
+          "#edf1f7"
+        ]
+      },
+      "cobalt-deep": {
+        "role": "secondary",
+        "displayName": "Cobalt Glass Deep",
+        "canonical": "#173e86",
+        "tonalRamp": [
+          "#13203a",
+          "#1c3564",
+          "#224991",
+          "#255cc1",
+          "#4d7fdb",
+          "#85a5e0",
+          "#b9cae9",
+          "#ecf1f8"
+        ]
+      },
+      "cobalt-text": {
+        "role": "secondary",
+        "displayName": "Cobalt Link",
+        "canonical": "#1e4fa8",
+        "tonalRamp": [
+          "#132139",
+          "#1c3563",
+          "#234990",
+          "#265cc0",
+          "#4e80da",
+          "#86a6df",
+          "#b9cae9",
+          "#edf1f8"
+        ]
+      },
+      "cobalt-text-night": {
+        "role": "secondary",
+        "displayName": "Cobalt Link (night)",
+        "canonical": "#9db8f2",
+        "tonalRamp": [
+          "#111f3b",
+          "#193267",
+          "#1d4395",
+          "#1e54c7",
+          "#4778e1",
+          "#81a1e4",
+          "#b7c8eb",
+          "#ecf0f8"
+        ]
+      },
+      "amber": {
+        "role": "primary",
+        "displayName": "Amber Glass",
+        "canonical": "#e8a317",
+        "tonalRamp": [
+          "#3d2e10",
+          "#6a4e16",
+          "#9a6f19",
+          "#cd9118",
+          "#e6b042",
+          "#e7c47e",
+          "#eddbb5",
+          "#f9f5ec"
+        ]
+      },
+      "amber-hover": {
+        "role": "primary",
+        "displayName": "Amber Glass Lit",
+        "canonical": "#f0b43a",
+        "tonalRamp": [
+          "#3e2e0f",
+          "#6c4f14",
+          "#9d7016",
+          "#d19314",
+          "#eab13e",
+          "#eac57b",
+          "#eedbb4",
+          "#f9f5eb"
+        ]
+      },
+      "amber-text": {
+        "role": "primary",
+        "displayName": "Amber Text",
+        "canonical": "#855400",
+        "tonalRamp": [
+          "#422d0b",
+          "#734d0d",
+          "#a86e0b",
+          "#e19005",
+          "#f8ae30",
+          "#f3c372",
+          "#f3daaf",
+          "#faf4ea"
+        ]
+      },
+      "amber-text-night": {
+        "role": "primary",
+        "displayName": "Amber Text (night)",
+        "canonical": "#f2c25c",
+        "tonalRamp": [
+          "#3e2f0f",
+          "#6b4f14",
+          "#9c7116",
+          "#d19515",
+          "#e9b33e",
+          "#e9c67c",
+          "#eedcb4",
+          "#f9f5eb"
+        ]
+      },
+      "ruby": {
+        "role": "tertiary",
+        "displayName": "Ruby Glass",
+        "canonical": "#a3122a",
+        "tonalRamp": [
+          "#3c1017",
+          "#691724",
+          "#981a2f",
+          "#cb1b38",
+          "#e4445e",
+          "#e67f90",
+          "#ecb6bf",
+          "#f9ecee"
+        ]
+      },
+      "ruby-hover": {
+        "role": "tertiary",
+        "displayName": "Ruby Glass Deep",
+        "canonical": "#8a0f23",
+        "tonalRamp": [
+          "#3c1017",
+          "#691724",
+          "#981a2f",
+          "#cb1a37",
+          "#e4435e",
+          "#e67f90",
+          "#edb6bf",
+          "#f9ecee"
+        ]
+      },
+      "ruby-text": {
+        "role": "tertiary",
+        "displayName": "Ruby Text",
+        "canonical": "#a3122a",
+        "tonalRamp": [
+          "#3c1017",
+          "#691724",
+          "#981a2f",
+          "#cb1b38",
+          "#e4445e",
+          "#e67f90",
+          "#ecb6bf",
+          "#f9ecee"
+        ]
+      },
+      "ruby-night": {
+        "role": "tertiary",
+        "displayName": "Ruby Glass (night)",
+        "canonical": "#b3203a",
+        "tonalRamp": [
+          "#39131a",
+          "#631c29",
+          "#902336",
+          "#bf2641",
+          "#da4e67",
+          "#df8696",
+          "#e9b9c2",
+          "#f8edef"
+        ]
+      },
+      "ruby-text-night": {
+        "role": "tertiary",
+        "displayName": "Ruby Text (night)",
+        "canonical": "#ff9c8f",
+        "tonalRamp": [
+          "#42110b",
+          "#73190d",
+          "#a81d0b",
+          "#e11e05",
+          "#f84730",
+          "#f38172",
+          "#f3b7af",
+          "#faecea"
+        ]
+      },
+      "ok-text": {
+        "role": "tertiary",
+        "displayName": "Verdigris",
+        "canonical": "#1e6b3a",
+        "tonalRamp": [
+          "#173622",
+          "#235c38",
+          "#2d854d",
+          "#35b162",
+          "#5ccc85",
+          "#8ed7a9",
+          "#bee4cc",
+          "#eef7f1"
+        ]
+      },
+      "ok-text-night": {
+        "role": "tertiary",
+        "displayName": "Verdigris (night)",
+        "canonical": "#9fdb8a",
+        "tonalRamp": [
+          "#1f3518",
+          "#335b25",
+          "#458330",
+          "#57ad38",
+          "#7ac95f",
+          "#a2d590",
+          "#c8e3bf",
+          "#f0f7ee"
+        ]
+      },
+      "lead": {
+        "role": "neutral",
+        "displayName": "Lead",
+        "canonical": "#2a2c33",
+        "tonalRamp": [
+          "#242529",
+          "#3b3d45",
+          "#525561",
+          "#686d7d",
+          "#8a8f9e",
+          "#acafb9",
+          "#cecfd4",
+          "#f1f2f3"
+        ]
+      },
+      "lead-night": {
+        "role": "neutral",
+        "displayName": "Lead (night)",
+        "canonical": "#050506",
+        "tonalRamp": [
+          "#242429",
+          "#3b3b44",
+          "#525260",
+          "#69697d",
+          "#8b8b9d",
+          "#adadb8",
+          "#ceced4",
+          "#f2f2f3"
+        ]
+      },
+      "bar": {
+        "role": "neutral",
+        "displayName": "Bar Charcoal",
+        "canonical": "#1b1c21",
+        "tonalRamp": [
+          "#232429",
+          "#3b3c45",
+          "#515461",
+          "#686b7e",
+          "#8a8d9e",
+          "#acaeb9",
+          "#cecfd5",
+          "#f1f2f3"
+        ]
+      },
+      "bar-night": {
+        "role": "neutral",
+        "displayName": "Bar Charcoal (night)",
+        "canonical": "#17181c",
+        "tonalRamp": [
+          "#242529",
+          "#3b3d45",
+          "#525561",
+          "#686c7e",
+          "#8a8e9e",
+          "#acafb9",
+          "#cecfd4",
+          "#f1f2f3"
+        ]
+      },
+      "bar-ink": {
+        "role": "neutral",
+        "displayName": "Bar Ink",
+        "canonical": "#f3f1ec",
+        "tonalRamp": [
+          "#2c2920",
+          "#4b4534",
+          "#6b6148",
+          "#8c7d5a",
+          "#ab9e7d",
+          "#c1b9a4",
+          "#d9d4c9",
+          "#f4f3f0"
+        ]
+      },
+      "bar-muted": {
+        "role": "neutral",
+        "displayName": "Bar Muted",
+        "canonical": "#b4b6bd",
+        "tonalRamp": [
+          "#242528",
+          "#3c3e43",
+          "#54565e",
+          "#6c6f7a",
+          "#8e909a",
+          "#aeb0b7",
+          "#cfd0d3",
+          "#f2f2f3"
+        ]
+      },
+      "bar-muted-night": {
+        "role": "neutral",
+        "displayName": "Bar Muted (night)",
+        "canonical": "#a9acb4",
+        "tonalRamp": [
+          "#242528",
+          "#3c3e43",
+          "#54575f",
+          "#6b6f7a",
+          "#8d919b",
+          "#aeb1b7",
+          "#cfd0d3",
+          "#f2f2f3"
+        ]
+      },
+      "wall": {
+        "role": "neutral",
+        "displayName": "Wall",
+        "canonical": "#d9dce1",
+        "tonalRamp": [
+          "#232529",
+          "#3a3e46",
+          "#505762",
+          "#667080",
+          "#8891a0",
+          "#abb1ba",
+          "#cdd0d5",
+          "#f1f2f3"
+        ]
+      },
+      "wall-night": {
+        "role": "neutral",
+        "displayName": "Wall (night)",
+        "canonical": "#0b0c0e",
+        "tonalRamp": [
+          "#23252a",
+          "#3a3e46",
+          "#505663",
+          "#666e80",
+          "#8890a0",
+          "#abb0ba",
+          "#cdd0d5",
+          "#f1f2f3"
+        ]
+      },
+      "pane": {
+        "role": "neutral",
+        "displayName": "Pane",
+        "canonical": "#f8f7f4",
+        "tonalRamp": [
+          "#2c2920",
+          "#4b4534",
+          "#6b6248",
+          "#8b7f5a",
+          "#aa9f7e",
+          "#c1baa4",
+          "#d9d5ca",
+          "#f4f3f0"
+        ]
+      },
+      "pane-night": {
+        "role": "neutral",
+        "displayName": "Pane (night)",
+        "canonical": "#202228",
+        "tonalRamp": [
+          "#232529",
+          "#3a3d45",
+          "#515562",
+          "#676d7f",
+          "#898e9f",
+          "#abafba",
+          "#cdcfd5",
+          "#f1f2f3"
+        ]
+      },
+      "pane-sunken": {
+        "role": "neutral",
+        "displayName": "Sunken Pane",
+        "canonical": "#eceae5",
+        "tonalRamp": [
+          "#2b2822",
+          "#484338",
+          "#655e4d",
+          "#847a62",
+          "#a39b84",
+          "#bcb7a9",
+          "#d6d3cc",
+          "#f4f3f1"
+        ]
+      },
+      "pane-sunken-night": {
+        "role": "neutral",
+        "displayName": "Sunken Pane (night)",
+        "canonical": "#18191e",
+        "tonalRamp": [
+          "#232429",
+          "#3a3c45",
+          "#515362",
+          "#676b7f",
+          "#898c9f",
+          "#abaeba",
+          "#cdcfd5",
+          "#f1f2f3"
+        ]
+      },
+      "clear-glass": {
+        "role": "neutral",
+        "displayName": "Clear Glass",
+        "canonical": "#f3f1ec",
+        "tonalRamp": [
+          "#2c2920",
+          "#4b4534",
+          "#6b6148",
+          "#8c7d5a",
+          "#ab9e7d",
+          "#c1b9a4",
+          "#d9d4c9",
+          "#f4f3f0"
+        ]
+      },
+      "field": {
+        "role": "neutral",
+        "displayName": "Field",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#262626",
+          "#404040",
+          "#595959",
+          "#737373",
+          "#949494",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "field-night": {
+        "role": "neutral",
+        "displayName": "Field (night)",
+        "canonical": "#15161a",
+        "tonalRamp": [
+          "#232429",
+          "#3a3c45",
+          "#515462",
+          "#676c7e",
+          "#898e9f",
+          "#acaeb9",
+          "#cdcfd5",
+          "#f1f2f3"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#17181c",
+        "tonalRamp": [
+          "#242529",
+          "#3b3d45",
+          "#525561",
+          "#686c7e",
+          "#8a8e9e",
+          "#acafb9",
+          "#cecfd4",
+          "#f1f2f3"
+        ]
+      },
+      "ink-night": {
+        "role": "neutral",
+        "displayName": "Ink (night)",
+        "canonical": "#f3f1ec",
+        "tonalRamp": [
+          "#2c2920",
+          "#4b4534",
+          "#6b6148",
+          "#8c7d5a",
+          "#ab9e7d",
+          "#c1b9a4",
+          "#d9d4c9",
+          "#f4f3f0"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "canonical": "#52555d",
+        "tonalRamp": [
+          "#252528",
+          "#3d3e43",
+          "#54575e",
+          "#6c707a",
+          "#8e919a",
+          "#aeb1b7",
+          "#cfd0d3",
+          "#f2f2f3"
+        ]
+      },
+      "muted-night": {
+        "role": "neutral",
+        "displayName": "Muted (night)",
+        "canonical": "#a9acb4",
+        "tonalRamp": [
+          "#242528",
+          "#3c3e43",
+          "#54575f",
+          "#6b6f7a",
+          "#8d919b",
+          "#aeb1b7",
+          "#cfd0d3",
+          "#f2f2f3"
+        ]
+      },
+      "faint": {
+        "role": "neutral",
+        "displayName": "Faint",
+        "canonical": "#6a6d75",
+        "tonalRamp": [
+          "#252628",
+          "#3d3f42",
+          "#55575d",
+          "#6d7078",
+          "#8f9299",
+          "#afb1b6",
+          "#cfd0d3",
+          "#f2f2f3"
+        ]
+      },
+      "faint-night": {
+        "role": "neutral",
+        "displayName": "Faint (night)",
+        "canonical": "#8c8f97",
+        "tonalRamp": [
+          "#252628",
+          "#3d3f42",
+          "#55575d",
+          "#6d7078",
+          "#8f9299",
+          "#afb1b6",
+          "#cfd0d3",
+          "#f2f2f3"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Line",
+        "canonical": "rgb(23 24 28 / 0.12)"
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Line Strong",
+        "canonical": "rgb(23 24 28 / 0.28)"
+      },
+      "field-line": {
+        "role": "neutral",
+        "displayName": "Field Line",
+        "canonical": "rgb(23 24 28 / 0.3)"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The 404 and 403 status code, in amber text."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "The one page heading per surface."
+      },
+      "wordmark": {
+        "displayName": "Wordmark",
+        "purpose": "VortexDL beside the brand mark."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Job titles, dialog titles, empty-state headings."
+      },
+      "bar-heading": {
+        "displayName": "Bar Heading",
+        "purpose": "Headings inside a charcoal lead bar."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Descriptions, messages, error text."
+      },
+      "field": {
+        "displayName": "Field",
+        "purpose": "Text in inputs and selects."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "Button labels; 0.875rem on small buttons."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Form labels, sentence case."
+      },
+      "status": {
+        "displayName": "Status",
+        "purpose": "Job status line: stage, percent, time left."
+      }
+    },
+    "shadows": [
+      {
+        "name": "pane-highlight",
+        "value": "inset 0 1px 0 var(--pane-hi), inset 0 0 0 1px var(--pane-edge)",
+        "purpose": "Every ordinary pane: top highlight and hairline edge."
+      },
+      {
+        "name": "bar-highlight",
+        "value": "inset 0 1px 0 rgb(255 255 255 / 0.06)",
+        "purpose": "Charcoal lead bars."
+      },
+      {
+        "name": "cobalt-highlight",
+        "value": "inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 0 0 1px rgb(255 255 255 / 0.05)",
+        "purpose": "The cobalt form pane."
+      },
+      {
+        "name": "amber-highlight",
+        "value": "inset 0 1px 0 rgb(255 255 255 / 0.4)",
+        "purpose": "The primary button."
+      },
+      {
+        "name": "focus-glow",
+        "value": "0 0 0 3px rgb(232 163 23 / 0.35)",
+        "purpose": "Focused field (0.6 alpha on cobalt)."
+      },
+      {
+        "name": "float",
+        "value": "0 12px 32px rgb(0 0 0 / 0.35)",
+        "purpose": "Account menu and toasts."
+      },
+      {
+        "name": "lift",
+        "value": "0 24px 60px rgb(0 0 0 / 0.25)",
+        "purpose": "Auth frame; dialogs use 0.45 alpha."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-expo",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "All entrances, progress and colour changes."
+      },
+      {
+        "name": "state",
+        "value": "0.15s",
+        "purpose": "Hover, focus, colour and border changes on controls."
+      },
+      {
+        "name": "press",
+        "value": "0.1s, translateY(1px)",
+        "purpose": "Button press."
+      },
+      {
+        "name": "drain",
+        "value": "0.4s ease-out-expo, filter: saturate(0.1)",
+        "purpose": "Other job panes drain when one is opened."
+      },
+      {
+        "name": "unlit-edge",
+        "value": "0.8s ease-out-expo on left",
+        "purpose": "The unlit edge of a running job follows progress; bar width uses 0.7s."
+      },
+      {
+        "name": "pane-enter",
+        "value": "0.5s ease-out-expo, from opacity 0 and -8px",
+        "purpose": "A new job pane arriving and panes reordering."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "transition-duration: 0.01ms; spinner slowed to 3s",
+        "purpose": "prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px",
+        "note": "Windows get corners, padding and gaps."
+      },
+      {
+        "name": "lg",
+        "value": "1024px",
+        "note": "Two columns: form or section list left, content right."
+      },
+      {
+        "name": "coarse",
+        "value": "(pointer: coarse)",
+        "note": "Small buttons grow to 44px."
+      }
+    ],
+    "glass": {
+      "source": "frontend/src/utils/glass.js",
+      "minContrast": 4.6,
+      "fieldAlpha": {
+        "light": 0.75,
+        "dark": 0.85
+      },
+      "frostTint": {
+        "light": 0.16,
+        "dark": 0.4
+      },
+      "lightnessBand": {
+        "light": [
+          0.45,
+          0.78
+        ],
+        "dark": [
+          0.22,
+          0.42
+        ]
+      },
+      "frostAlphaRange": [
+        0.3,
+        0.97
+      ],
+      "fieldSpots": [
+        "70% 90% at 10% 25%",
+        "60% 85% at 88% 15%",
+        "70% 75% at 55% 115%",
+        "45% 60% at 40% 0%"
+      ],
+      "unlitAlpha": 0.66,
+      "noPaletteStripe": "repeating-linear-gradient(135deg, var(--seed-a) 0 12px, var(--seed-b) 12px 24px)"
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Amber glass: the one primary action on a surface.",
+      "html": "<button class=\"ds-btn ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><polyline points=\"7 10 12 15 17 10\"/><line x1=\"12\" y1=\"15\" x2=\"12\" y2=\"3\"/></svg> Start download</button>",
+      "css": ".ds-btn { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.75rem; padding: 0 1rem; border: 0; border-radius: 0.5rem; font-size: 0.9375rem; font-weight: 700; line-height: 1.1; cursor: pointer; transition: background-color 0.15s, color 0.15s, box-shadow 0.15s, transform 0.1s; } .ds-btn:active { transform: translateY(1px); } .ds-btn:focus-visible { outline: 2px solid var(--amber, #e8a317); outline-offset: 2px; } .ds-btn-primary { background: var(--amber, #e8a317); color: #1b1c21; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4); } .ds-btn-primary:hover { background: var(--amber-hover, #f0b43a); }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Outlined with a translucent charcoal ring; Retry, Go back.",
+      "html": "<button class=\"ds-btn2\">Retry</button>",
+      "css": ".ds-btn2 { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.75rem; padding: 0 1rem; border: 0; border-radius: 0.5rem; font-size: 0.9375rem; font-weight: 700; line-height: 1.1; cursor: pointer; transition: background-color 0.15s, color 0.15s, box-shadow 0.15s, transform 0.1s; background: transparent; color: var(--ink, #17181c); box-shadow: inset 0 0 0 1px var(--line-strong, rgb(23 24 28 / 0.28)); } .ds-btn2:hover { background: var(--pane-sunken, #eceae5); } .ds-btn2:active { transform: translateY(1px); } .ds-btn2:focus-visible { outline: 2px solid var(--amber, #e8a317); outline-offset: 2px; }"
+    },
+    {
+      "name": "Danger Quiet Button",
+      "kind": "button",
+      "refersTo": "button-danger-quiet",
+      "description": "Ruby text that fills ruby on hover; Cancel on a running job.",
+      "html": "<button class=\"ds-btn-dq\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg> Cancel</button>",
+      "css": ".ds-btn-dq { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.75rem; padding: 0 1rem; border: 0; border-radius: 0.5rem; font-size: 0.9375rem; font-weight: 700; line-height: 1.1; cursor: pointer; transition: background-color 0.15s, color 0.15s, box-shadow 0.15s, transform 0.1s; min-height: 2.5rem; padding: 0 0.75rem; font-size: 0.875rem; background: transparent; color: var(--ruby-text, #a3122a); box-shadow: inset 0 0 0 1px var(--line-strong, rgb(23 24 28 / 0.28)); } .ds-btn-dq:hover { background: var(--ruby, #a3122a); color: #fff; box-shadow: none; } .ds-btn-dq:focus-visible { outline: 2px solid var(--amber, #e8a317); outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "White field with a charcoal hairline; amber border and glow on focus.",
+      "html": "<label class=\"ds-label\" for=\"ds-f\">Video or playlist link</label><input id=\"ds-f\" class=\"ds-field\" type=\"url\" placeholder=\"https://\">",
+      "css": ".ds-label { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); display: block; margin-bottom: 0.375rem; font-size: 0.8125rem; font-weight: 600; color: var(--ink, #17181c); } .ds-field { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); width: 100%; min-height: 2.75rem; border-radius: 0.5rem; border: 1px solid var(--field-line, rgb(23 24 28 / 0.3)); background: var(--field, #fff); color: var(--ink, #17181c); padding: 0.5rem 0.75rem; font-size: 0.9375rem; line-height: 1.4; caret-color: var(--amber, #e8a317); transition: border-color 0.15s, box-shadow 0.15s; } .ds-field::placeholder { color: var(--faint, #6a6d75); } .ds-field:focus-visible { outline: none; border-color: var(--amber, #e8a317); box-shadow: 0 0 0 3px rgb(232 163 23 / 0.35); }"
+    },
+    {
+      "name": "Quality Segmented Control",
+      "kind": "chip",
+      "refersTo": "segment-selected",
+      "description": "Lead between segments, amber on the chosen one; shown on the cobalt pane.",
+      "html": "<div class=\"ds-cobalt\"><div class=\"ds-seg\" role=\"radiogroup\" aria-label=\"Quality\"><label><input type=\"radio\" name=\"ds-q\" checked>Best</label><label><input type=\"radio\" name=\"ds-q\">1080</label><label><input type=\"radio\" name=\"ds-q\">720</label><label><input type=\"radio\" name=\"ds-q\">Audio</label></div></div>",
+      "css": ".ds-cobalt { padding: 1rem; border-radius: 3px; background: radial-gradient(120% 80% at 18% 0%, #2a58b2 0%, #1e4fa8 55%, #173e86 100%); } .ds-seg { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; border-radius: 0.5rem; background: var(--lead, #2a2c33); } .ds-seg > label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 2.5rem; padding: 0 0.25rem; border-radius: 0.375rem; background: rgb(243 241 236 / 0.16); color: #fff; font-size: 0.8125rem; font-weight: 700; cursor: pointer; transition: background-color 0.15s, color 0.15s; } .ds-seg > label:hover { background: rgb(243 241 236 / 0.26); } .ds-seg input { position: absolute; opacity: 0; pointer-events: none; } .ds-seg > label:has(input:checked) { background: var(--amber, #e8a317); color: #1b1c21; } .ds-seg > label:has(input:focus-visible) { outline: 2px solid #fff; outline-offset: 1px; }"
+    },
+    {
+      "name": "Lead Bar with Tabs",
+      "kind": "nav",
+      "refersTo": "pane-bar",
+      "description": "Charcoal heading bar with a live indicator and filter tabs; amber underline on the current tab.",
+      "html": "<div class=\"ds-bar\"><div class=\"ds-bar-top\"><h2>Your downloads</h2><span class=\"ds-live\"><span></span>Live</span></div><div class=\"ds-tabs\"><button class=\"ds-tab\" aria-pressed=\"true\">All</button><button class=\"ds-tab\">Active</button><button class=\"ds-tab\">Finished</button><button class=\"ds-tab\">Failed</button></div></div>",
+      "css": ".ds-bar { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); background: var(--bar, #1b1c21); color: var(--bar-ink, #f3f1ec); border-radius: 3px; padding: 0.5rem 1rem 0; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06); } .ds-bar-top { display: flex; align-items: center; } .ds-bar h2 { margin: 0; padding: 0.5rem 0; font-size: 0.9375rem; font-weight: 800; } .ds-live { margin-left: auto; display: flex; align-items: center; gap: 0.375rem; font-size: 0.75rem; font-weight: 600; color: var(--bar-muted, #b4b6bd); } .ds-live span { width: 8px; height: 8px; border-radius: 9999px; background: #7fd06a; } .ds-tabs { display: flex; margin: 0 -0.75rem; } .ds-tab { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); position: relative; display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 0.75rem; border: 0; background: none; font-size: 0.875rem; font-weight: 600; color: var(--bar-muted, #b4b6bd); border-radius: 0.375rem; cursor: pointer; transition: color 0.15s; } .ds-tab:hover, .ds-tab[aria-pressed='true'] { color: var(--bar-ink, #f3f1ec); } .ds-tab[aria-pressed='true']::after { content: ''; position: absolute; left: 0.75rem; right: 0.75rem; bottom: 0.25rem; height: 2px; border-radius: 1px; background: var(--amber, #e8a317); } .ds-tab:focus-visible { outline: 2px solid var(--amber, #e8a317); outline-offset: -2px; }"
+    },
+    {
+      "name": "Job Pane",
+      "kind": "card",
+      "refersTo": "pane",
+      "description": "A download as a pane of glass lit in its thumbnail colours, frosted for contrast, unlit beyond its progress. Window lead around it.",
+      "html": "<div class=\"ds-window\"><article class=\"ds-job\"><div class=\"ds-job-fields\"></div><div class=\"ds-job-unlit\"></div><div class=\"ds-job-frost\"></div><div class=\"ds-job-body\"><p class=\"ds-job-status\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><polyline points=\"7 10 12 15 17 10\"/><line x1=\"12\" y1=\"15\" x2=\"12\" y2=\"3\"/></svg> Downloading · 64%<span>1:13 left</span></p><h3>Popeye for President</h3><p class=\"ds-job-meta\">360p</p><div class=\"ds-job-bar\"><div></div></div><p class=\"ds-job-meta\">16 MB of 25 MB · 124 KB/s</p></div></article></div>",
+      "css": ".ds-window { display: grid; gap: 3px; padding: 3px; background: var(--lead, #2a2c33); border-radius: 6px; } .ds-job { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); position: relative; overflow: hidden; border-radius: 3px; background: var(--pane, #f8f7f4); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 0 0 1px rgb(23 24 28 / 0.06); } .ds-job-fields { position: absolute; inset: 0; background: radial-gradient(70% 90% at 10% 25%, rgb(214 120 104 / 0.75), transparent 72%), radial-gradient(60% 85% at 88% 15%, rgb(199 164 112 / 0.75), transparent 72%), radial-gradient(70% 75% at 55% 115%, rgb(120 96 150 / 0.75), transparent 72%), #f8f7f4; } .ds-job-unlit { position: absolute; top: 0; bottom: 0; right: 0; left: 64%; background: rgb(248 247 244 / 0.66); transition: left 0.8s cubic-bezier(0.16, 1, 0.3, 1); } .ds-job-frost { position: absolute; inset: 0; background: rgb(242 226 220 / 0.72); } .ds-job-body { position: relative; padding: 1rem 1rem 0.75rem; font-variant-numeric: tabular-nums; } .ds-job-status { margin: 0; display: flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; font-weight: 700; color: var(--amber-text, #855400); } .ds-job-status span { margin-left: auto; color: var(--ink, #17181c); } .ds-job h3 { margin: 0.25rem 0 0; font-size: 1rem; font-weight: 700; line-height: 1.375; color: var(--ink, #17181c); } .ds-job-meta { margin: 0.125rem 0 0; font-size: 0.8125rem; color: var(--muted, #52555d); } .ds-job-bar { margin-top: 0.75rem; height: 6px; border-radius: 9999px; overflow: hidden; background: rgb(23 24 28 / 0.12); } .ds-job-bar div { width: 64%; height: 100%; border-radius: 9999px; background: var(--amber, #e8a317); }"
+    },
+    {
+      "name": "App Header",
+      "kind": "nav",
+      "refersTo": "header",
+      "description": "Fixed 56px charcoal bar with the four-pane mark, wordmark, nav tabs and avatar; the same in both themes.",
+      "html": "<header class=\"ds-header\"><a class=\"ds-brand\" href=\"#\"><svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" aria-hidden=\"true\"><rect width=\"24\" height=\"24\" rx=\"4\" fill=\"#0e0f12\"/><rect x=\"2.5\" y=\"2.5\" width=\"8.75\" height=\"8.75\" rx=\"1.5\" fill=\"#1e4fa8\"/><rect x=\"12.75\" y=\"2.5\" width=\"8.75\" height=\"8.75\" rx=\"1.5\" fill=\"#e8a317\"/><rect x=\"2.5\" y=\"12.75\" width=\"8.75\" height=\"8.75\" rx=\"1.5\" fill=\"#a3122a\"/><rect x=\"12.75\" y=\"12.75\" width=\"8.75\" height=\"8.75\" rx=\"1.5\" fill=\"#f3f1ec\"/></svg>VortexDL</a><nav><a class=\"ds-htab\" aria-current=\"page\" href=\"#\">Download</a><a class=\"ds-htab\" href=\"#\">Settings</a></nav><span class=\"ds-avatar\">A</span></header>",
+      "css": ".ds-header { font-family: var(--font-sans, 'Figtree', ui-sans-serif, system-ui, sans-serif); display: flex; align-items: center; gap: 0.75rem; height: 56px; padding: 0 1rem; background: var(--bar, #1b1c21); color: var(--bar-ink, #f3f1ec); } .ds-brand { display: flex; align-items: center; gap: 0.625rem; color: inherit; text-decoration: none; font-size: 1.0625rem; font-weight: 800; letter-spacing: -0.025em; margin-right: 0.75rem; } .ds-header nav { display: flex; } .ds-htab { position: relative; display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 0.75rem; font-size: 0.875rem; font-weight: 600; color: var(--bar-muted, #b4b6bd); text-decoration: none; border-radius: 0.375rem; transition: color 0.15s; } .ds-htab:hover, .ds-htab[aria-current='page'] { color: var(--bar-ink, #f3f1ec); } .ds-htab[aria-current='page']::after { content: ''; position: absolute; left: 0.75rem; right: 0.75rem; bottom: 0.25rem; height: 2px; border-radius: 1px; background: var(--amber, #e8a317); } .ds-htab:focus-visible { outline: 2px solid var(--amber, #e8a317); outline-offset: -2px; } .ds-avatar { margin-left: auto; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9999px; background: #2a2c33; font-size: 0.75rem; font-weight: 700; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.15); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Leaded Light",
+    "overview": "The interface is a leaded window. Content sits on panes of glass, and thin lines of lead separate the panes. The app has its own glass, cobalt for the place where a download starts and amber for the one primary action and for live progress. Each job pane is lit in the colours of its own thumbnail, so a person knows a download by its colour before they read its title. The lead header and the lead bars are the same dark charcoal in both themes. Only the glass and the wall behind the window change with the theme.\n\nThe system is dense and calm. It is a tool for getting files, not a media app, so the panes never show pictures, only light. Depth comes from the lead and from inset highlights on the glass, not from stacked cards that float. State changes repaint a pane where it is. The layout does not move. Progress, size and time are shown to scale: the unlit part of a running pane is the part that has not downloaded yet.\n\nThe light theme is daylight through clear glass, with the lead still dark. The dark theme is the window at night, with panes lit from inside. Both themes ship, and the user switches between them from the account menu.",
+    "keyCharacteristics": [
+      "3px lead gaps between 3px-radius panes, inside a 6px-radius lead window.",
+      "Three app glasses: cobalt (start here), amber (do this, it is happening), ruby (it went wrong). Each job adds its own thumbnail glass.",
+      "A frosted layer over every job's colours, with its opacity solved per job for text contrast.",
+      "Figtree throughout, heavy weights (700 and 800) for headings and actions, tabular figures for every number.",
+      "A charcoal lead header that stays the same in light and dark."
+    ],
+    "rules": [
+      {
+        "name": "The Three Glasses Rule",
+        "body": "The app owns exactly three hues: cobalt, amber and ruby. Every other colour on screen comes from a job's thumbnail. Do not add a fourth app hue; a new state uses one of the three or the neutrals.",
+        "section": "colors"
+      },
+      {
+        "name": "The Amber Is Action Rule",
+        "body": "Amber means \"do this\" or \"this is happening now\". One amber button per surface. Amber is never decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The Solved Frost Rule",
+        "body": "Text never sits directly on a job's colour fields. It sits on a frosted layer tinted with the job's most saturated colour, and the layer's opacity is the smallest value at which every text colour used on a job pane holds at least 4.6:1 against every field colour at double strength. A new text colour on a job pane must be added to that solver before it ships.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Every number that changes or is compared (percent, time left, sizes, speed, page counts, quotas) uses tabular figures, so live values do not shift the line.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "Labels, buttons, tabs and headings are sentence case. There is no uppercase label style in this system.",
+        "section": "typography"
+      },
+      {
+        "name": "The Lead Not Shadow Rule",
+        "body": "Panes in a window are separated by 3px of lead, never by margins and drop shadows. An outer shadow is only for a window that floats above the page.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Unlit Glass Rule",
+        "body": "A running job is lit up to its progress. The part not yet downloaded is covered with the dim colour at 66% opacity, and its edge moves with the percent (0.8s, expo out).",
+        "section": "elevation"
+      },
+      {
+        "name": "The Drain Rule",
+        "body": "When one job's details are open, every other job's colours drain to 10% saturation. Their text does not change.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** build every new surface as a window: panes in a grid with 3px lead between them, a charcoal bar for its heading.",
+      "**Do** use one amber button per surface, with charcoal text.",
+      "**Do** give every changing number tabular figures.",
+      "**Do** add any new text colour used on a job pane to the frost solver's list in both themes.",
+      "**Do** keep touch targets at 44px and focus visible as the 2px amber outline.",
+      "**Do** keep the header and bars charcoal in both themes; change only glass and wall with the theme."
+    ],
+    "donts": [
+      "**Don't** show thumbnails or any pictures in a job pane; the job's identity is its colour, and the app loads no remote images.",
+      "**Don't** put text straight on a job's colour fields without the solved frost layer.",
+      "**Don't** add a fourth app hue, or use amber, cobalt or ruby as decoration.",
+      "**Don't** separate panes with margins and drop shadows; outer shadows are only for floating windows.",
+      "**Don't** let a state change move the layout; repaint the pane where it is.",
+      "**Don't** use uppercase or letter-spaced labels above headings.",
+      "**Don't** make it look like a streaming app: no poster grids, no thumbnail rows, no play-button affordances."
+    ]
+  }
+}

@@ -5,13 +5,16 @@ import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
 import DownloadParams from '@/components/DownloadParams.vue'
 import DestinationSelector from '@/components/DestinationSelector.vue'
-import { Download, Loader2 } from 'lucide-vue-next'
+import { Download, Loader2, ClipboardPaste, CircleAlert } from 'lucide-vue-next'
 
 const store = useJobsStore()
 const auth = useAuthStore()
 const toast = useToast()
 
 const url = ref('')
+// Shown under the link field; cleared as soon as the link changes.
+const urlError = ref('')
+watch(url, () => (urlError.value = ''))
 const submitting = ref(false)
 
 const PARAMS_KEY = 'dl_params'
@@ -93,6 +96,44 @@ watch(
   { deep: true },
 )
 
+const QUALITIES = [
+  { value: 'best', label: 'Best', title: 'Best available' },
+  { value: '1080p', label: '1080', title: '1080p' },
+  { value: '720p', label: '720', title: '720p' },
+  { value: '480p', label: '480', title: '480p' },
+  { value: '360p', label: '360', title: '360p' },
+  { value: 'audio_only', label: 'Audio', title: 'Audio only' },
+]
+const AUDIO_FORMATS = [
+  { value: 'mp3', label: 'MP3' },
+  { value: 'aac', label: 'AAC' },
+  { value: 'flac', label: 'FLAC' },
+  { value: 'opus', label: 'Opus' },
+  { value: 'wav', label: 'WAV' },
+]
+const CONTAINERS = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'mp4', label: 'MP4' },
+  { value: 'mkv', label: 'MKV' },
+  { value: 'webm', label: 'WebM' },
+]
+const isAudioOnly = computed(() => params.quality === 'audio_only')
+
+// The Clipboard API needs a secure context (HTTPS or localhost); on plain HTTP
+// the button is hidden and people paste with a long press or Ctrl+V.
+const canPaste = typeof navigator !== 'undefined' && !!navigator.clipboard?.readText
+const urlInput = ref(null)
+async function pasteLink() {
+  try {
+    const text = (await navigator.clipboard.readText()).trim()
+    if (text) url.value = text
+    else toast.info('The clipboard is empty')
+  } catch {
+    toast.error('Could not read the clipboard. Paste the link into the field instead.')
+  }
+  urlInput.value?.focus()
+}
+
 function resetForm() {
   // Only clear the URL; params and destination are intentionally kept.
   url.value = ''
@@ -105,18 +146,21 @@ function normalizeSubfolder(value) {
 async function submit() {
   const trimmed = url.value.trim()
   if (!trimmed) {
-    toast.error('Enter a URL to download')
+    urlError.value = 'Paste a link to a video or playlist first.'
+    urlInput.value?.focus()
     return
   }
   let parsed
   try {
     parsed = new URL(trimmed)
   } catch {
-    toast.error('Enter a valid URL')
+    urlError.value = 'That doesn’t look like a link. It should start with https://'
+    urlInput.value?.focus()
     return
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    toast.error('Only http and https URLs are supported')
+    urlError.value = 'Only http and https links can be downloaded.'
+    urlInput.value?.focus()
     return
   }
 
@@ -141,7 +185,7 @@ async function submit() {
     if (e.fields) {
       toast.error(Object.values(e.fields).join(' ') || e.message)
     } else {
-      toast.error(e.message || 'Failed to queue download')
+      toast.error(e.message || 'Could not start the download')
     }
   } finally {
     submitting.value = false
@@ -150,46 +194,83 @@ async function submit() {
 </script>
 
 <template>
-  <form class="space-y-4" @submit.prevent="submit">
+  <form class="mt-3 space-y-3.5" novalidate @submit.prevent="submit">
     <div>
-      <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
-        >Video URL</label
+      <label for="download-url">Video or playlist link</label>
+      <div class="relative">
+        <input
+          id="download-url"
+          ref="urlInput"
+          v-model="url"
+          type="url"
+          inputmode="url"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="https://"
+          class="min-h-12! text-base!"
+          :class="canPaste ? 'pr-24!' : ''"
+          :aria-invalid="urlError ? 'true' : undefined"
+          :aria-describedby="urlError ? 'download-url-error' : undefined"
+        />
+        <button
+          v-if="canPaste"
+          type="button"
+          class="btn btn-sm absolute top-1/2 right-1.5 min-h-9! -translate-y-1/2 bg-[#1b1c21] text-[#f3f1ec] hover:bg-[#2a2c33]"
+          @click="pasteLink"
+        >
+          <ClipboardPaste class="h-4 w-4" aria-hidden="true" />
+          Paste
+        </button>
+      </div>
+      <p
+        v-if="urlError"
+        id="download-url-error"
+        class="mt-1.5 flex items-start gap-1.5 text-sm font-semibold text-[#ffd0c9]"
+        role="alert"
       >
-      <input
-        v-model="url"
-        type="url"
-        placeholder="https://…"
-        class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
-      />
+        <CircleAlert class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        {{ urlError }}
+      </p>
+    </div>
+
+    <fieldset>
+      <legend class="mb-1.5 text-[0.8125rem] font-semibold text-[#e4eaf8]">Quality</legend>
+      <div class="seg">
+        <label v-for="q in QUALITIES" :key="q.value" :title="q.title">
+          <input v-model="params.quality" type="radio" name="quality" :value="q.value" />
+          <span aria-hidden="true">{{ q.label }}</span>
+          <span class="sr-only">{{ q.title }}</span>
+        </label>
+      </div>
+    </fieldset>
+
+    <div class="grid gap-3" :class="auth.isAdmin ? 'grid-cols-2' : 'grid-cols-1'">
+      <div v-if="isAudioOnly">
+        <label for="download-audio-format">Audio format</label>
+        <select id="download-audio-format" v-model="params.audio_format">
+          <option v-for="o in AUDIO_FORMATS" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select>
+      </div>
+      <div v-else>
+        <label for="download-container">Format</label>
+        <select id="download-container" v-model="params.container">
+          <option v-for="o in CONTAINERS" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select>
+      </div>
+      <DestinationSelector v-if="auth.isAdmin" v-model="destination" />
     </div>
 
     <DownloadParams v-model="params" />
 
-    <DestinationSelector v-if="auth.isAdmin" v-model="destination" />
-
-    <button
-      type="submit"
-      :disabled="submitting"
-      class="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2.5 text-sm font-semibold transition"
-    >
+    <button type="submit" :disabled="submitting" class="btn btn-primary min-h-12 w-full text-base">
       <component
         :is="submitting ? Loader2 : Download"
-        class="w-4 h-4"
-        :class="submitting ? 'animate-spin' : ''"
+        class="h-5 w-5"
+        :class="{ spin: submitting }"
+        aria-hidden="true"
       />
-      {{ submitting ? 'Queuing…' : 'Start download' }}
+      {{ submitting ? 'Starting…' : 'Start download' }}
     </button>
-
-    <label
-      class="flex items-center gap-2.5 text-sm text-slate-600 dark:text-slate-400 cursor-pointer select-none"
-    >
-      <input
-        type="checkbox"
-        :checked="store.autoDownload"
-        @change="store.setAutoDownload($event.target.checked)"
-        class="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
-      />
-      Auto-download to browser when finished
-    </label>
   </form>
 </template>

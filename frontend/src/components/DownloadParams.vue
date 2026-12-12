@@ -1,11 +1,16 @@
 <script setup>
-import { ref, computed } from 'vue'
-import { ChevronDown, ChevronRight } from 'lucide-vue-next'
+import { ref } from 'vue'
+import { ChevronDown } from 'lucide-vue-next'
+import { useJobsStore } from '@/stores/jobs'
 
+// The less common download options, folded away. Quality and format live in
+// DownloadForm.
 const params = defineModel({
   type: Object,
   required: true,
 })
+
+const store = useJobsStore()
 
 const EXPANDED_KEY = 'dl_params_expanded'
 
@@ -28,119 +33,72 @@ function toggleExpanded() {
   }
 }
 
-const qualityOptions = [
-  { value: 'best', label: 'Best available' },
-  { value: '1080p', label: '1080p' },
-  { value: '720p', label: '720p' },
-  { value: '480p', label: '480p' },
-  { value: '360p', label: '360p' },
-  { value: 'audio_only', label: 'Audio only' },
-]
-
-const audioFormatOptions = [
-  { value: 'mp3', label: 'MP3' },
-  { value: 'aac', label: 'AAC' },
-  { value: 'flac', label: 'FLAC' },
-  { value: 'opus', label: 'Opus' },
-  { value: 'wav', label: 'WAV' },
-]
-
-const containerOptions = [
-  { value: 'auto', label: 'Auto' },
-  { value: 'mp4', label: 'MP4' },
-  { value: 'mkv', label: 'MKV' },
-  { value: 'webm', label: 'WebM' },
-]
-
-const isAudioOnly = computed(() => params.value.quality === 'audio_only')
-
-const selectClass =
-  'w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500'
-
 const checkboxes = [
+  {
+    key: 'allow_playlist',
+    label: 'Download the whole playlist',
+    hint: 'Otherwise only the linked video',
+  },
   { key: 'embed_subtitles', label: 'Embed subtitles' },
-  { key: 'embed_metadata', label: 'Embed metadata, tags & chapters' },
-  { key: 'embed_thumbnail', label: 'Embed thumbnail' },
+  { key: 'embed_metadata', label: 'Embed metadata, tags and chapters' },
+  { key: 'embed_thumbnail', label: 'Embed the thumbnail' },
 ]
+
+const activeCount = () =>
+  checkboxes.filter((cb) => params.value[cb.key]).length + (store.autoDownload ? 1 : 0)
 </script>
 
 <template>
-  <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+  <div class="rounded-lg bg-[#0e0f12]/25">
     <button
       type="button"
-      class="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-slate-700 dark:text-slate-200"
+      class="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 text-sm font-semibold text-white"
+      :aria-expanded="expanded"
+      aria-controls="download-more-options"
       @click="toggleExpanded()"
     >
-      <span>Advanced options</span>
-      <component :is="expanded ? ChevronDown : ChevronRight" class="w-4 h-4 text-slate-400" />
+      <span>
+        More options
+        <span v-if="!expanded && activeCount()" class="num font-medium text-[#d3ddf3]">
+          · {{ activeCount() }} on
+        </span>
+      </span>
+      <ChevronDown
+        class="h-4 w-4 transition-transform duration-200"
+        :class="{ 'rotate-180': expanded }"
+        aria-hidden="true"
+      />
     </button>
 
-    <div
-      v-if="expanded"
-      class="px-4 pb-4 space-y-4 border-t border-slate-100 dark:border-slate-800 pt-4"
-    >
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
-            >Quality</label
-          >
-          <select v-model="params.quality" :class="selectClass">
-            <option v-for="opt in qualityOptions" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </option>
-          </select>
-        </div>
-
-        <div v-if="isAudioOnly">
-          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
-            >Audio format</label
-          >
-          <select v-model="params.audio_format" :class="selectClass">
-            <option v-for="opt in audioFormatOptions" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </option>
-          </select>
-        </div>
-
-        <div v-else>
-          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
-            >Container</label
-          >
-          <select v-model="params.container" :class="selectClass">
-            <option v-for="opt in containerOptions" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </option>
-          </select>
-        </div>
-      </div>
-
-      <div class="space-y-2.5">
-        <label
-          v-for="cb in checkboxes"
-          :key="cb.key"
-          class="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer"
-        >
-          <input
-            v-model="params[cb.key]"
-            type="checkbox"
-            class="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
-          />
+    <div v-if="expanded" id="download-more-options" class="space-y-1 px-3 pb-3">
+      <label
+        v-for="cb in checkboxes"
+        :key="cb.key"
+        class="m-0! flex min-h-10 cursor-pointer items-center gap-3 text-sm font-medium! text-white!"
+      >
+        <input v-model="params[cb.key]" type="checkbox" />
+        <span>
           {{ cb.label }}
-        </label>
-      </div>
-
-      <div class="pt-2 border-t border-slate-100 dark:border-slate-800">
-        <label
-          class="flex items-center justify-between text-sm text-slate-700 dark:text-slate-300 cursor-pointer"
-        >
-          <span>Download entire playlist</span>
-          <input
-            v-model="params.allow_playlist"
-            type="checkbox"
-            class="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
-          />
-        </label>
-      </div>
+          <span v-if="cb.hint" class="block text-[0.8125rem] font-normal text-[#d3ddf3]">{{
+            cb.hint
+          }}</span>
+        </span>
+      </label>
+      <label
+        class="m-0! flex min-h-10 cursor-pointer items-center gap-3 border-t border-white/15 pt-2 text-sm font-medium! text-white!"
+      >
+        <input
+          type="checkbox"
+          :checked="store.autoDownload"
+          @change="store.setAutoDownload($event.target.checked)"
+        />
+        <span>
+          Save to this device when finished
+          <span class="block text-[0.8125rem] font-normal text-[#d3ddf3]">
+            Starts the file download in this browser on its own
+          </span>
+        </span>
+      </label>
     </div>
   </div>
 </template>

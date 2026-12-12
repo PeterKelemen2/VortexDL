@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 import { api } from '@/utils/api'
 import { formatDateTime } from '@/utils/format'
 import Modal from '@/components/Modal.vue'
+import { AlertCircle, AlertTriangle, CheckCircle2, Loader2, LogOut } from 'lucide-vue-next'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -88,132 +89,145 @@ onMounted(loadSessions)
 </script>
 
 <template>
-  <div>
-    <div
-      class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
-    >
-      <div
-        class="px-5 py-5 sm:px-8 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-      >
-        <div>
-          <p
-            class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
-          >
-            Active sessions
-          </p>
-          <p class="text-sm text-slate-500 dark:text-slate-400 mt-1.5">
+  <div class="contents">
+    <section class="pane" aria-labelledby="sessions-heading">
+      <div class="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between sm:p-6">
+        <div class="min-w-0">
+          <h2 id="sessions-heading" class="text-base font-bold text-ink">Active sessions</h2>
+          <p class="mt-1 text-sm text-muted">
             Devices where you are signed in. Revoke any you no longer use.
           </p>
         </div>
         <button
           type="button"
-          class="inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+          class="btn btn-sm btn-danger-quiet shrink-0 self-start"
           :disabled="revokingOthers || sessions.length <= 1"
           @click="revokeOtherSessions"
         >
+          <Loader2 v-if="revokingOthers" class="spin h-4 w-4" aria-hidden="true" />
+          <LogOut v-else class="h-4 w-4" aria-hidden="true" />
           {{ revokingOthers ? 'Signing out…' : 'Sign out all other sessions' }}
         </button>
       </div>
-      <div class="px-5 py-5 sm:px-8">
-        <div v-if="loading" class="text-center py-8 text-slate-600 dark:text-slate-400">
+
+      <div class="px-5 sm:px-6" :class="{ 'pb-5 sm:pb-6': loading || error || successMessage }">
+        <p v-if="loading" class="flex items-center gap-2 py-4 text-sm text-muted" role="status">
+          <Loader2 class="spin h-4 w-4 shrink-0" aria-hidden="true" />
           Loading sessions…
-        </div>
-        <div v-else-if="error" class="text-center text-red-600 dark:text-red-400 font-medium">
-          {{ error }}
-        </div>
-        <div
-          v-if="!loading && successMessage"
-          class="mb-4 text-center text-green-600 dark:text-green-400 font-medium"
-        >
-          {{ successMessage }}
-        </div>
-        <div
-          v-if="!loading && !error && sessions.length === 0"
-          class="text-center text-gray-600 dark:text-slate-400"
-        >
-          No active sessions found.
-        </div>
-
-        <ul v-else-if="!loading" class="divide-y divide-slate-100 dark:divide-slate-800">
-          <li v-for="session in sessions" :key="session.id" class="py-4 first:pt-1 last:pb-0">
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <div class="flex items-center gap-4">
-                  <p class="text-lg font-semibold text-gray-900 dark:text-slate-100">
-                    {{ session.device_name || 'Unknown device' }}
-                  </p>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <p class="text-sm text-gray-500 dark:text-slate-400">
-                      {{ session.ip_address || 'Unknown IP' }}
-                    </p>
-                    <span
-                      v-if="session.current"
-                      class="rounded-full bg-green-100 dark:bg-green-900/40 px-2 py-1 text-xs font-semibold text-green-700 dark:text-green-400"
-                    >
-                      Current session
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div class="text-sm text-gray-500 dark:text-slate-400 text-right">
-                <p>Signed in: {{ formatDateTime(session.created_at) }}</p>
-                <p>Last seen: {{ formatDateTime(session.last_seen_at) }}</p>
-                <p>Expires: {{ formatDateTime(session.expires_at) }}</p>
-              </div>
-            </div>
-            <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <p class="text-sm text-gray-600 dark:text-slate-400 wrap-break-word">
-                <span class="font-medium">User Agent:</span>
-                {{ session.user_agent || 'Not available' }}
-              </p>
-              <button
-                class="inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
-                :disabled="revokingSessionId === session.id"
-                @click="openRevokeModal(session)"
-              >
-                <span v-if="revokingSessionId === session.id">Revoking…</span>
-                <span v-else>
-                  {{ session.current ? 'Sign out this session' : 'Revoke session' }}
-                </span>
-              </button>
-            </div>
-          </li>
-        </ul>
-      </div>
-    </div>
-
-    <Modal v-model="showConfirmModal" title="Revoke session" @close="cancelRevoke">
-      <div class="space-y-4">
-        <p class="text-sm text-slate-700 dark:text-slate-300">
-          Are you sure you want to revoke this session?
-        </p>
-        <p class="text-sm text-slate-600 dark:text-slate-400">
-          <strong>Device:</strong> {{ pendingRevokeSession?.device_name || 'Unknown device' }}<br />
-          <strong>IP address:</strong> {{ pendingRevokeSession?.ip_address || 'Unknown' }}
         </p>
         <p
-          v-if="pendingRevokeSession?.current"
-          class="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
+          v-else-if="error"
+          class="flex items-start gap-2 text-sm font-semibold text-ruby-text"
+          role="alert"
         >
-          Revoking your current session will sign you out immediately.
+          <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {{ error }}
         </p>
-        <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
-          <button
-            type="button"
-            class="btn bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700"
-            @click="cancelRevoke"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            class="btn bg-red-600 hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600 focus:ring-red-300"
-            :disabled="revokingSessionId === pendingRevokeSession?.id"
-            @click="confirmRevokeSession"
-          >
-            {{ revokingSessionId === pendingRevokeSession?.id ? 'Revoking…' : 'Confirm revoke' }}
-          </button>
-        </div>
+        <p
+          v-if="!loading && successMessage"
+          class="flex items-start gap-2 text-sm font-semibold text-ok-text"
+          :class="{ 'mt-3': error }"
+          role="status"
+        >
+          <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {{ successMessage }}
+        </p>
+      </div>
+
+      <p
+        v-if="!loading && !error && sessions.length === 0"
+        class="border-t border-line px-5 py-5 text-sm text-muted sm:px-6"
+      >
+        No active sessions found.
+      </p>
+
+      <ul v-else-if="!loading" class="divide-y divide-line border-t border-line">
+        <li v-for="session in sessions" :key="session.id" class="px-5 py-4 sm:px-6">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h3 class="min-w-0 text-[0.9375rem] font-bold wrap-break-word text-ink">
+                  {{ session.device_name || 'Unknown device' }}
+                </h3>
+                <span
+                  v-if="session.current"
+                  class="inline-flex items-center gap-1 rounded bg-sunken px-1.5 py-0.5 text-xs font-bold text-ok-text"
+                >
+                  <CheckCircle2 class="h-3.5 w-3.5" aria-hidden="true" />
+                  Current session
+                </span>
+              </div>
+              <p class="num mt-0.5 text-sm wrap-break-word text-muted">
+                {{ session.ip_address || 'Unknown IP' }}
+              </p>
+            </div>
+            <dl class="grid shrink-0 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[0.8125rem]">
+              <dt class="text-muted">Signed in</dt>
+              <dd class="num text-ink">{{ formatDateTime(session.created_at) }}</dd>
+              <dt class="text-muted">Last seen</dt>
+              <dd class="num text-ink">{{ formatDateTime(session.last_seen_at) }}</dd>
+              <dt class="text-muted">Expires</dt>
+              <dd class="num text-ink">{{ formatDateTime(session.expires_at) }}</dd>
+            </dl>
+          </div>
+          <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <p class="min-w-0 text-[0.8125rem] wrap-break-word text-muted">
+              <span class="font-semibold text-ink">User agent:</span>
+              {{ session.user_agent || 'Not available' }}
+            </p>
+            <button
+              type="button"
+              class="btn btn-sm btn-danger-quiet shrink-0 self-start sm:self-auto"
+              :disabled="revokingSessionId === session.id"
+              @click="openRevokeModal(session)"
+            >
+              <template v-if="revokingSessionId === session.id">
+                <Loader2 class="spin h-4 w-4" aria-hidden="true" />
+                Revoking…
+              </template>
+              <template v-else>
+                {{ session.current ? 'Sign out this session' : 'Revoke session' }}
+              </template>
+            </button>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <Modal v-model="showConfirmModal" title="Revoke session" @close="cancelRevoke">
+      <p class="text-sm text-ink">Are you sure you want to revoke this session?</p>
+      <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        <dt class="font-semibold text-muted">Device</dt>
+        <dd class="min-w-0 wrap-break-word text-ink">
+          {{ pendingRevokeSession?.device_name || 'Unknown device' }}
+        </dd>
+        <dt class="font-semibold text-muted">IP address</dt>
+        <dd class="num min-w-0 wrap-break-word text-ink">
+          {{ pendingRevokeSession?.ip_address || 'Unknown' }}
+        </dd>
+      </dl>
+      <p
+        v-if="pendingRevokeSession?.current"
+        class="flex items-start gap-2 rounded-md bg-sunken px-3 py-2 text-sm font-semibold text-amber-text"
+      >
+        <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        Revoking your current session will sign you out immediately.
+      </p>
+      <div class="flex flex-wrap justify-end gap-3 pt-1">
+        <button type="button" class="btn btn-secondary" @click="cancelRevoke">Cancel</button>
+        <button
+          type="button"
+          class="btn btn-danger"
+          :disabled="revokingSessionId === pendingRevokeSession?.id"
+          @click="confirmRevokeSession"
+        >
+          <Loader2
+            v-if="revokingSessionId === pendingRevokeSession?.id"
+            class="spin h-4 w-4"
+            aria-hidden="true"
+          />
+          {{ revokingSessionId === pendingRevokeSession?.id ? 'Revoking…' : 'Revoke session' }}
+        </button>
       </div>
     </Modal>
   </div>

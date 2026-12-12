@@ -8,6 +8,20 @@ import { useUserInitials } from '@/composables/useUserInitials'
 import Modal from '@/components/Modal.vue'
 import TextInput from '@/components/TextInput.vue'
 import PasswordInput from '@/components/PasswordInput.vue'
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  KeyRound,
+  Loader2,
+  Search,
+  ShieldCheck,
+  UserPlus,
+} from 'lucide-vue-next'
 
 const auth = useAuthStore()
 const users = ref([])
@@ -390,82 +404,191 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div>
-    <div
-      class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
-    >
-      <div
-        class="px-5 py-5 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-      >
-        <div>
-          <p
-            class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500"
-          >
-            User management
-          </p>
-          <p class="text-sm text-slate-500 dark:text-slate-400 mt-1.5">
+  <div class="contents">
+    <section class="pane p-5 sm:p-6" aria-labelledby="users-heading">
+      <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div class="min-w-0">
+          <h2 id="users-heading" class="text-base font-bold text-ink">User management</h2>
+          <p class="mt-1 text-sm text-muted">
             Add accounts, change roles, update usernames or passwords, and delete users.
           </p>
         </div>
-        <div v-if="auth.isAdmin" class="flex gap-2 shrink-0">
-          <input
-            v-model="search"
-            type="search"
-            placeholder="Search usernames…"
-            class="rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 outline-none transition focus:border-slate-400 dark:focus:border-slate-500 sm:w-48"
-          />
-          <button type="button" class="btn shrink-0" @click="openCreate">Add user</button>
+        <div v-if="auth.isAdmin" class="flex flex-wrap items-end gap-2 sm:shrink-0">
+          <div class="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
+            <label for="users-search" class="sr-only">Search usernames</label>
+            <Search
+              class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-faint"
+              aria-hidden="true"
+            />
+            <input
+              id="users-search"
+              v-model="search"
+              type="search"
+              placeholder="Search usernames…"
+              class="pl-9!"
+            />
+          </div>
+          <button type="button" class="btn btn-primary shrink-0" @click="openCreate">
+            <UserPlus class="h-4 w-4" aria-hidden="true" />
+            Add user
+          </button>
         </div>
       </div>
-      <div class="px-5 py-5 sm:px-6">
-        <div
-          v-if="pageError"
-          class="mb-4 rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+
+      <p
+        v-if="pageError"
+        class="mt-4 flex items-start gap-2 rounded-md bg-sunken px-3 py-2 text-sm font-semibold text-ruby-text"
+        role="alert"
+      >
+        <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        {{ pageError }}
+      </p>
+      <p
+        v-if="pageSuccess"
+        class="mt-4 flex items-start gap-2 rounded-md bg-sunken px-3 py-2 text-sm font-semibold text-ok-text"
+        role="status"
+      >
+        <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        {{ pageSuccess }}
+      </p>
+
+      <p
+        v-if="!auth.isAdmin"
+        class="mt-4 flex items-start gap-2 rounded-md bg-sunken px-3 py-2 text-sm font-semibold text-amber-text"
+      >
+        <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        You do not have permission to manage users.
+      </p>
+    </section>
+
+    <template v-if="auth.isAdmin">
+      <section class="pane min-w-0 overflow-hidden" aria-label="Users">
+        <p
+          v-if="loadingUsers && users.length === 0"
+          class="flex items-center justify-center gap-2 px-5 py-10 text-sm text-muted"
+          role="status"
         >
-          {{ pageError }}
-        </div>
-        <div
-          v-if="pageSuccess"
-          class="mb-4 rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300"
-        >
-          {{ pageSuccess }}
-        </div>
+          <Loader2 class="spin h-4 w-4" aria-hidden="true" />
+          Loading users…
+        </p>
 
-        <div
-          v-if="!auth.isAdmin"
-          class="rounded-2xl border border-yellow-200 dark:border-yellow-800 bg-yellow-50 dark:bg-yellow-950/40 px-4 py-3 text-sm text-yellow-800 dark:text-yellow-300"
-        >
-          You do not have permission to manage users.
+        <div v-else-if="users.length === 0" class="px-5 py-10 text-center">
+          <p class="text-base font-bold text-ink">No users found.</p>
+          <p v-if="search.trim()" class="mt-1 text-sm text-muted">
+            No username matches “{{ search.trim() }}”. Try another search.
+          </p>
         </div>
 
-        <div v-else>
-          <div
-            v-if="loadingUsers && users.length === 0"
-            class="text-center py-8 text-slate-600 dark:text-slate-400"
-          >
-            Loading users…
-          </div>
+        <transition v-else :name="transitionName" mode="out-in">
+          <div :key="pageKey">
+            <!-- Phones: one row per user, actions below -->
+            <ul class="divide-y divide-line sm:hidden">
+              <li v-for="user in users" :key="user.id" class="px-4 py-4">
+                <div class="flex items-center gap-3">
+                  <span
+                    class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-cobalt text-xs font-bold text-white"
+                    aria-hidden="true"
+                  >
+                    <img
+                      v-if="user.avatar_url"
+                      :src="resolveBackendUrl(user.avatar_url, user.updated_at)"
+                      alt=""
+                      class="h-full w-full object-cover"
+                    />
+                    <span v-else>{{ useUserInitials(user.username) }}</span>
+                  </span>
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-[0.9375rem] font-bold text-ink">{{ user.username }}</p>
+                    <p class="text-[0.8125rem] text-muted">
+                      <span class="num">{{ user.active_sessions }}</span> active session{{
+                        user.active_sessions === 1 ? '' : 's'
+                      }}
+                      · last seen <span class="num">{{ formatDateTime(user.last_seen_at) }}</span>
+                    </p>
+                  </div>
+                  <span
+                    class="inline-flex shrink-0 items-center gap-1 rounded bg-sunken px-1.5 py-0.5 text-xs font-bold capitalize"
+                    :class="user.role === 'admin' ? 'text-cobalt-text' : 'text-muted'"
+                  >
+                    <ShieldCheck
+                      v-if="user.role === 'admin'"
+                      class="h-3.5 w-3.5"
+                      aria-hidden="true"
+                    />
+                    {{ user.role }}
+                  </span>
+                </div>
+                <div class="mt-3 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    :aria-label="`Edit ${user.username}`"
+                    @click="openAction(user, 'editDetails')"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    :aria-label="`Change password of ${user.username}`"
+                    @click="openAction(user, 'changePassword')"
+                  >
+                    Change password
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    :aria-label="`Change role of ${user.username}`"
+                    @click="openAction(user, 'changeRole')"
+                  >
+                    Change role
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-danger-quiet btn-sm"
+                    :aria-label="`Sign out ${user.username} everywhere`"
+                    @click="openAction(user, 'signOut')"
+                  >
+                    Sign out
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-danger-quiet btn-sm col-span-2"
+                    :aria-label="`Delete ${user.username}`"
+                    @click="openAction(user, 'deleteUser')"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </li>
+            </ul>
 
-          <div
-            v-else-if="users.length === 0"
-            class="rounded-2xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 p-6 text-center text-slate-600 dark:text-slate-400"
-          >
-            No users found.
-          </div>
-
-          <transition :name="transitionName" mode="out-in">
-            <div :key="pageKey" class="space-y-4">
-              <div class="space-y-4 sm:hidden">
-                <div
-                  v-for="user in users"
-                  :key="user.id"
-                  class="rounded-3xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 shadow-sm"
-                >
-                  <div class="flex flex-col gap-3">
-                    <div class="flex items-start justify-between gap-4">
-                      <div class="flex items-center gap-3 min-w-0">
-                        <div
-                          class="h-8 w-8 shrink-0 overflow-hidden rounded-full bg-blue-400 flex items-center justify-center text-xs font-bold text-white"
+            <!-- Wider screens: a table -->
+            <div class="hidden overflow-x-auto sm:block">
+              <table class="min-w-full">
+                <thead>
+                  <tr class="border-b border-line">
+                    <th scope="col" class="px-4 py-3 text-left text-xs font-bold text-muted">
+                      Username
+                    </th>
+                    <th scope="col" class="px-4 py-3 text-left text-xs font-bold text-muted">
+                      Role
+                    </th>
+                    <th scope="col" class="px-4 py-3 text-left text-xs font-bold text-muted">
+                      Sessions
+                    </th>
+                    <th scope="col" class="px-4 py-3 text-right text-xs font-bold text-muted">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-line">
+                  <tr v-for="user in users" :key="user.id" class="hover:bg-sunken">
+                    <td class="px-4 py-3 text-sm text-ink">
+                      <span class="inline-flex items-center gap-2 font-semibold">
+                        <span
+                          class="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-cobalt text-[10px] font-bold text-white"
+                          aria-hidden="true"
                         >
                           <img
                             v-if="user.avatar_url"
@@ -474,216 +597,128 @@ onMounted(async () => {
                             class="h-full w-full object-cover"
                           />
                           <span v-else>{{ useUserInitials(user.username) }}</span>
-                        </div>
-                        <div class="min-w-0">
-                          <p class="text-base font-semibold text-slate-900 dark:text-slate-100">
-                            {{ user.username }}
-                          </p>
-                        </div>
-                      </div>
+                        </span>
+                        {{ user.username }}
+                      </span>
+                    </td>
+                    <td class="px-4 py-3 text-sm">
                       <span
-                        class="whitespace-nowrap rounded-full bg-slate-100 dark:bg-slate-700 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300"
+                        class="inline-flex items-center gap-1 rounded bg-sunken px-1.5 py-0.5 text-xs font-bold capitalize"
+                        :class="user.role === 'admin' ? 'text-cobalt-text' : 'text-muted'"
                       >
+                        <ShieldCheck
+                          v-if="user.role === 'admin'"
+                          class="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
                         {{ user.role }}
                       </span>
-                    </div>
-                    <p class="text-xs text-slate-500 dark:text-slate-400">
-                      {{ user.active_sessions }} active session{{
-                        user.active_sessions === 1 ? '' : 's'
-                      }}
-                      · last seen {{ formatDateTime(user.last_seen_at) }}
-                    </p>
-                    <div class="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        class="w-full rounded-2xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-left text-sm font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-600"
-                        @click="openAction(user, 'editDetails')"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        class="w-full rounded-2xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-left text-sm font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-600"
-                        @click="openAction(user, 'changePassword')"
-                      >
-                        Change password
-                      </button>
-                      <button
-                        type="button"
-                        class="w-full rounded-2xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-left text-sm font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-600"
-                        @click="openAction(user, 'changeRole')"
-                      >
-                        Change role
-                      </button>
-                      <button
-                        type="button"
-                        class="w-full rounded-2xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-left text-sm font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-600"
-                        @click="openAction(user, 'signOut')"
-                      >
-                        Sign out
-                      </button>
-                      <button
-                        type="button"
-                        class="w-full rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-left text-sm font-medium text-red-700 dark:text-red-400 transition hover:bg-red-100 dark:hover:bg-red-950/60"
-                        @click="openAction(user, 'deleteUser')"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div
-                class="hidden sm:block overflow-auto rounded-xl border border-slate-200 dark:border-slate-700"
-              >
-                <table class="min-w-full divide-y divide-gray-200 dark:divide-slate-700">
-                  <thead class="bg-gray-50 dark:bg-slate-800">
-                    <tr>
-                      <th
-                        class="px-4 py-3 text-left text-sm font-semibold text-slate-700 dark:text-slate-300"
-                      >
-                        Username
-                      </th>
-                      <th
-                        class="px-4 py-3 text-left text-sm font-semibold text-slate-700 dark:text-slate-300"
-                      >
-                        Role
-                      </th>
-                      <th
-                        class="px-4 py-3 text-left text-sm font-semibold text-slate-700 dark:text-slate-300"
-                      >
-                        Sessions
-                      </th>
-                      <th
-                        class="px-4 py-3 text-right text-sm font-semibold text-slate-700 dark:text-slate-300"
-                      >
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody
-                    class="divide-y divide-gray-200 dark:divide-slate-700 bg-white dark:bg-slate-900"
-                  >
-                    <tr v-for="user in users" :key="user.id">
-                      <td class="px-4 py-3 text-sm text-slate-700 dark:text-slate-200">
-                        <span class="inline-flex items-center gap-2">
-                          <span
-                            class="h-6 w-6 shrink-0 overflow-hidden rounded-full bg-blue-400 inline-flex items-center justify-center text-[10px] font-bold text-white"
-                          >
-                            <img
-                              v-if="user.avatar_url"
-                              :src="resolveBackendUrl(user.avatar_url, user.updated_at)"
-                              alt=""
-                              class="h-full w-full object-cover"
-                            />
-                            <span v-else>{{ useUserInitials(user.username) }}</span>
-                          </span>
-                          {{ user.username }}
-                        </span>
-                      </td>
-                      <td class="px-4 py-3 text-sm text-slate-700 dark:text-slate-200">
-                        {{ user.role }}
-                      </td>
-                      <td
-                        class="px-4 py-3 text-sm text-slate-500 dark:text-slate-400"
-                        :title="`Last seen: ${formatDateTime(user.last_seen_at)}`"
-                      >
-                        {{ user.active_sessions }}
-                      </td>
-                      <td class="px-4 py-3 text-sm text-right text-slate-700 dark:text-slate-200">
-                        <div class="flex flex-wrap justify-end gap-2">
-                          <button
-                            type="button"
-                            class="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-700"
-                            @click="openAction(user, 'editDetails')"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            class="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-700"
-                            @click="openAction(user, 'changePassword')"
-                          >
-                            Password
-                          </button>
-                          <button
-                            type="button"
-                            class="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-700"
-                            @click="openAction(user, 'changeRole')"
-                          >
-                            Role
-                          </button>
-                          <button
-                            type="button"
-                            class="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-700"
-                            @click="openAction(user, 'signOut')"
-                          >
-                            Sign out
-                          </button>
-                          <button
-                            type="button"
-                            class="inline-flex items-center rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-1 text-xs font-medium text-red-700 dark:text-red-400 transition hover:bg-red-100 dark:hover:bg-red-950/60"
-                            @click="openAction(user, 'deleteUser')"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </transition>
-
-          <div
-            class="mt-4 flex flex-col gap-3 border-t border-gray-200 dark:border-slate-700 pt-4 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-              <p class="text-sm text-slate-600 dark:text-slate-400">
-                Showing page {{ currentPage }} of {{ totalPages }} — {{ totalUsers }} user{{
-                  totalUsers === 1 ? '' : 's'
-                }}
-                total.
-              </p>
-              <div class="flex items-center gap-2">
-                <label class="text-sm font-medium text-slate-700 dark:text-slate-300"
-                  >Page size</label
-                >
-                <select
-                  v-model.number="pageSize"
-                  @change="changePageSize(pageSize)"
-                  class="rounded-2xl border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 outline-none transition focus:border-slate-400 dark:focus:border-slate-500"
-                >
-                  <option v-for="size in pageSizeOptions" :key="size" :value="size">
-                    {{ size }}
-                  </option>
-                </select>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <button
-                type="button"
-                class="inline-flex items-center justify-center rounded-2xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
-                :disabled="currentPage <= 1"
-                @click="previousPage"
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                class="inline-flex items-center justify-center rounded-2xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
-                :disabled="currentPage >= totalPages"
-                @click="nextPage"
-              >
-                Next
-              </button>
+                    </td>
+                    <td
+                      class="num px-4 py-3 text-sm text-muted"
+                      :title="`Last seen: ${formatDateTime(user.last_seen_at)}`"
+                    >
+                      {{ user.active_sessions }}
+                    </td>
+                    <td class="px-4 py-3 text-right text-sm">
+                      <div class="flex flex-wrap justify-end gap-1.5">
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm"
+                          :aria-label="`Edit ${user.username}`"
+                          @click="openAction(user, 'editDetails')"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm"
+                          :aria-label="`Password of ${user.username}`"
+                          @click="openAction(user, 'changePassword')"
+                        >
+                          Password
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm"
+                          :aria-label="`Role of ${user.username}`"
+                          @click="openAction(user, 'changeRole')"
+                        >
+                          Role
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-danger-quiet btn-sm"
+                          :aria-label="`Sign out ${user.username} everywhere`"
+                          @click="openAction(user, 'signOut')"
+                        >
+                          Sign out
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-danger-quiet btn-sm"
+                          :aria-label="`Delete ${user.username}`"
+                          @click="openAction(user, 'deleteUser')"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
+        </transition>
+      </section>
+
+      <nav
+        class="pane flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+        aria-label="User pages"
+      >
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p class="num text-[0.8125rem] text-muted">
+            Page {{ currentPage }} of {{ totalPages }} · {{ totalUsers }} user{{
+              totalUsers === 1 ? '' : 's'
+            }}
+            in total
+          </p>
+          <div class="flex items-center gap-2">
+            <label for="users-page-size" class="mb-0 font-normal text-muted">Users per page</label>
+            <select
+              id="users-page-size"
+              v-model.number="pageSize"
+              class="num w-auto"
+              @change="changePageSize(pageSize)"
+            >
+              <option v-for="size in pageSizeOptions" :key="size" :value="size">
+                {{ size }}
+              </option>
+            </select>
+          </div>
         </div>
-      </div>
-    </div>
+        <div class="flex items-center justify-between gap-2 sm:justify-end">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="currentPage <= 1"
+            @click="previousPage"
+          >
+            <ChevronLeft class="h-4 w-4" aria-hidden="true" />
+            Previous
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="currentPage >= totalPages"
+            @click="nextPage"
+          >
+            Next
+            <ChevronRight class="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </nav>
+    </template>
 
     <!-- Per-user action -->
     <Modal
@@ -698,30 +733,28 @@ onMounted(async () => {
       @close="closeModal"
     >
       <div v-if="currentUser" class="space-y-4">
-        <p class="text-sm text-slate-600 dark:text-slate-400">
+        <p class="text-[0.9375rem] text-ink">
           {{ actionDetails[currentAction]?.description }}
         </p>
 
-        <div v-if="currentAction === 'editDetails'" class="space-y-4">
+        <div v-if="currentAction === 'editDetails'">
           <TextInput v-model="actionForm.username" label="Username" autocomplete="off" required />
         </div>
 
         <div v-if="currentAction === 'changePassword'" class="space-y-4">
-          <div class="flex gap-4 text-sm text-slate-700 dark:text-slate-300">
-            <label class="inline-flex items-center gap-2 cursor-pointer">
-              <input v-model="actionForm.passwordMode" type="radio" value="set" class="h-4 w-4" />
-              Set a password
-            </label>
-            <label class="inline-flex items-center gap-2 cursor-pointer">
-              <input
-                v-model="actionForm.passwordMode"
-                type="radio"
-                value="generate"
-                class="h-4 w-4"
-              />
-              Generate one
-            </label>
-          </div>
+          <fieldset>
+            <legend class="mb-1.5 text-[0.8125rem] font-semibold text-ink">New password</legend>
+            <div class="seg seg-quiet">
+              <label>
+                <input v-model="actionForm.passwordMode" type="radio" value="set" />
+                Set a password
+              </label>
+              <label>
+                <input v-model="actionForm.passwordMode" type="radio" value="generate" />
+                Generate one
+              </label>
+            </div>
+          </fieldset>
           <template v-if="actionForm.passwordMode === 'set'">
             <PasswordInput
               v-model="actionForm.newPassword"
@@ -738,80 +771,88 @@ onMounted(async () => {
           </template>
         </div>
 
-        <div v-if="currentAction === 'changeRole'" class="space-y-4">
-          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">Role</label>
-          <select
-            v-model="actionForm.role"
-            class="w-full rounded-2xl border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-3 text-sm text-slate-700 dark:text-slate-200 outline-none transition focus:border-slate-400 dark:focus:border-slate-500"
-          >
+        <div v-if="currentAction === 'changeRole'">
+          <label for="user-action-role">Role</label>
+          <select id="user-action-role" v-model="actionForm.role" class="capitalize">
             <option v-for="role in ROLES" :key="role" :value="role">{{ role }}</option>
           </select>
         </div>
 
-        <div v-if="currentAction !== 'signOut' && !generatedPassword" class="space-y-2">
+        <div v-if="currentAction !== 'signOut' && !generatedPassword">
           <TextInput
+            id="user-action-confirm"
             v-model="confirmUsernameInput"
             label="Confirm username"
             autocomplete="off"
             placeholder="Type the user's current username to confirm"
+            aria-describedby="user-action-confirm-hint"
             required
           />
-          <p class="text-sm text-slate-500 dark:text-slate-400">
+          <p id="user-action-confirm-hint" class="mt-1 text-[0.8125rem] text-muted">
             This action requires typing the exact username
-            <strong>{{ currentUser.username }}</strong>.
+            <strong class="font-bold text-ink">{{ currentUser.username }}</strong>.
           </p>
         </div>
 
-        <div
-          v-if="generatedPassword"
-          class="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm text-amber-900 dark:text-amber-200 space-y-2"
-        >
-          <p>New password for <strong>{{ currentUser.username }}</strong> (shown once):</p>
-          <div class="flex items-center gap-2">
+        <div v-if="generatedPassword" class="space-y-2 rounded-md bg-sunken p-3 text-sm text-ink">
+          <p class="flex items-start gap-2">
+            <KeyRound class="mt-0.5 h-4 w-4 shrink-0 text-amber-text" aria-hidden="true" />
+            <span>
+              New password for <strong class="font-bold">{{ currentUser.username }}</strong>
+              (shown once):
+            </span>
+          </p>
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
             <code
-              class="flex-1 select-all break-all rounded-lg bg-white dark:bg-slate-900 px-3 py-2 font-mono"
+              class="min-w-0 flex-1 rounded-md bg-field px-3 py-2 font-mono break-all select-all"
               >{{ generatedPassword }}</code
             >
-            <button type="button" class="btn shrink-0" @click="copyGeneratedPassword">
-              {{ copied ? 'Copied' : 'Copy' }}
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm shrink-0"
+              @click="copyGeneratedPassword"
+            >
+              <component :is="copied ? Check : Copy" class="h-4 w-4" aria-hidden="true" />
+              <span aria-live="polite">{{ copied ? 'Copied' : 'Copy' }}</span>
             </button>
           </div>
         </div>
 
-        <div
+        <p
           v-if="actionError"
-          class="rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+          class="flex items-start gap-2 rounded-md bg-sunken px-3 py-2 text-sm font-semibold text-ruby-text"
+          role="alert"
         >
+          <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           {{ actionError }}
-        </div>
-        <div
+        </p>
+        <p
           v-if="actionSuccess"
-          class="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300"
+          class="flex items-start gap-2 rounded-md bg-sunken px-3 py-2 text-sm font-semibold text-ok-text"
+          role="status"
         >
+          <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           {{ actionSuccess }}
-        </div>
+        </p>
 
-        <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
+        <div class="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
           <button
             type="button"
-            class="btn bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700"
-            @click="closeModal"
+            class="btn btn-secondary"
             :disabled="actionSubmitting"
+            @click="closeModal"
           >
             {{ actionSuccess ? 'Close' : 'Cancel' }}
           </button>
           <button
             v-if="!generatedPassword"
             type="button"
-            :class="[
-              'btn',
-              isDanger
-                ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-primary text-white hover:bg-primary-dark',
-            ]"
+            class="btn"
+            :class="isDanger ? 'btn-danger' : 'btn-primary'"
             :disabled="actionSubmitting"
             @click="submitAction"
           >
+            <Loader2 v-if="actionSubmitting" class="spin h-4 w-4" aria-hidden="true" />
             {{ actionSubmitting ? 'Saving…' : actionLabel }}
           </button>
         </div>
@@ -833,29 +874,24 @@ onMounted(async () => {
         <template v-if="!createdUser">
           <TextInput v-model="createForm.username" label="Username" autocomplete="off" required />
           <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">Role</label>
-            <select
-              v-model="createForm.role"
-              class="w-full rounded-2xl border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-3 text-sm text-slate-700 dark:text-slate-200 outline-none transition focus:border-slate-400 dark:focus:border-slate-500"
-            >
+            <label for="user-create-role">Role</label>
+            <select id="user-create-role" v-model="createForm.role" class="capitalize">
               <option v-for="role in ROLES" :key="role" :value="role">{{ role }}</option>
             </select>
           </div>
-          <div class="flex gap-4 text-sm text-slate-700 dark:text-slate-300">
-            <label class="inline-flex items-center gap-2 cursor-pointer">
-              <input
-                v-model="createForm.passwordMode"
-                type="radio"
-                value="generate"
-                class="h-4 w-4"
-              />
-              Generate a password
-            </label>
-            <label class="inline-flex items-center gap-2 cursor-pointer">
-              <input v-model="createForm.passwordMode" type="radio" value="set" class="h-4 w-4" />
-              Set a password
-            </label>
-          </div>
+          <fieldset>
+            <legend class="mb-1.5 text-[0.8125rem] font-semibold text-ink">Password</legend>
+            <div class="seg seg-quiet">
+              <label>
+                <input v-model="createForm.passwordMode" type="radio" value="generate" />
+                Generate a password
+              </label>
+              <label>
+                <input v-model="createForm.passwordMode" type="radio" value="set" />
+                Set a password
+              </label>
+            </div>
+          </fieldset>
           <template v-if="createForm.passwordMode === 'set'">
             <PasswordInput
               v-model="createForm.password"
@@ -874,34 +910,44 @@ onMounted(async () => {
 
         <div
           v-if="createdUser && generatedPassword"
-          class="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm text-amber-900 dark:text-amber-200 space-y-2"
+          class="space-y-2 rounded-md bg-sunken p-3 text-sm text-ink"
         >
-          <p>
-            Account <strong>{{ createdUser.username }}</strong> created. Its password is shown only
-            once:
+          <p class="flex items-start gap-2">
+            <KeyRound class="mt-0.5 h-4 w-4 shrink-0 text-amber-text" aria-hidden="true" />
+            <span>
+              Account <strong class="font-bold">{{ createdUser.username }}</strong> created. Its
+              password is shown only once:
+            </span>
           </p>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
             <code
-              class="flex-1 select-all break-all rounded-lg bg-white dark:bg-slate-900 px-3 py-2 font-mono"
+              class="min-w-0 flex-1 rounded-md bg-field px-3 py-2 font-mono break-all select-all"
               >{{ generatedPassword }}</code
             >
-            <button type="button" class="btn shrink-0" @click="copyGeneratedPassword">
-              {{ copied ? 'Copied' : 'Copy' }}
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm shrink-0"
+              @click="copyGeneratedPassword"
+            >
+              <component :is="copied ? Check : Copy" class="h-4 w-4" aria-hidden="true" />
+              <span aria-live="polite">{{ copied ? 'Copied' : 'Copy' }}</span>
             </button>
           </div>
         </div>
 
-        <div
+        <p
           v-if="createError"
-          class="rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+          class="flex items-start gap-2 rounded-md bg-sunken px-3 py-2 text-sm font-semibold text-ruby-text"
+          role="alert"
         >
+          <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           {{ createError }}
-        </div>
+        </p>
 
-        <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
+        <div class="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
           <button
             type="button"
-            class="btn bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700"
+            class="btn btn-secondary"
             :disabled="createSubmitting"
             @click="closeCreate"
           >
@@ -910,10 +956,11 @@ onMounted(async () => {
           <button
             v-if="!createdUser"
             type="button"
-            class="btn bg-primary text-white hover:bg-primary-dark"
+            class="btn btn-primary"
             :disabled="createSubmitting"
             @click="submitCreate"
           >
+            <Loader2 v-if="createSubmitting" class="spin h-4 w-4" aria-hidden="true" />
             {{ createSubmitting ? 'Creating…' : 'Create user' }}
           </button>
         </div>

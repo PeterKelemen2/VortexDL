@@ -82,86 +82,41 @@ function selectMenuItem(item) {
 </script>
 
 <template>
-  <div class="flex min-h-[calc(100vh-3.5rem)]">
-    <!-- Left sidebar — desktop only -->
-    <aside
-      class="hidden lg:flex flex-col w-52 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
-    >
-      <div class="px-4 pt-6 pb-1">
-        <p
-          class="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-600 px-2"
-        >
-          Settings
-        </p>
-      </div>
-      <nav class="px-3 py-2 space-y-0.5">
-        <button
-          v-for="item in menuItems"
-          :key="item.id"
-          type="button"
-          @click="selectMenuItem(item)"
-          :class="[
-            'w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-all',
-            selectedTab === item.id
-              ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100',
-          ]"
-        >
-          <component
-            :is="item.icon"
-            :class="[
-              'w-4 h-4 shrink-0',
-              selectedTab === item.id
-                ? 'text-blue-600 dark:text-blue-400'
-                : 'text-slate-400 dark:text-slate-500',
-            ]"
-          />
-          {{ item.label }}
-        </button>
-      </nav>
-    </aside>
-
-    <!-- Main content column -->
-    <div class="flex-1 min-w-0 flex flex-col">
-      <!-- Mobile horizontal tab bar -->
-      <div
-        class="lg:hidden sticky top-14 z-10 flex border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950"
+  <div class="mx-auto sm:px-4 sm:py-6" :class="selectedItem.wide ? 'max-w-7xl' : 'max-w-6xl'">
+    <div class="grid sm:gap-4 lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start">
+      <!-- Section list: a column on desktop, a wrapping strip on phones -->
+      <nav
+        aria-label="Settings"
+        class="window sticky top-14 z-10 rounded-none sm:rounded-md lg:top-[calc(3.5rem+1.5rem)]"
       >
-        <nav class="flex gap-1 px-4 py-2 overflow-x-auto">
+        <div class="pane-bar flex flex-wrap px-1 lg:flex-col lg:flex-nowrap lg:px-2 lg:py-3">
+          <h2 class="hidden px-3 pb-2 text-xs font-bold tracking-wide text-bar-muted lg:block">
+            Settings
+          </h2>
           <button
             v-for="item in menuItems"
             :key="item.id"
             type="button"
+            class="tab shrink-0 text-bar-muted hover:text-bar-ink lg:w-full lg:justify-start"
+            :class="{ 'text-bar-ink! lg:bg-white/10 lg:after:hidden': selectedTab === item.id }"
+            :aria-current="selectedTab === item.id ? 'page' : undefined"
             @click="selectMenuItem(item)"
-            :class="[
-              'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-all shrink-0',
-              selectedTab === item.id
-                ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800',
-            ]"
           >
-            <component :is="item.icon" class="w-4 h-4 shrink-0" />
+            <component :is="item.icon" class="h-4 w-4 shrink-0" aria-hidden="true" />
             {{ item.label }}
           </button>
-        </nav>
-      </div>
-
-      <!-- Page content -->
-      <div class="flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-950">
-        <div :class="['mx-auto px-4 py-8 lg:py-10', selectedItem.wide ? 'max-w-7xl' : 'max-w-3xl']">
-          <div class="mb-7">
-            <p class="text-xl font-bold text-slate-900 dark:text-slate-100">
-              {{ selectedItem.label }}
-            </p>
-            <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              {{ selectedItem.description }}
-            </p>
-          </div>
-          <component :is="selectedItem.component" />
         </div>
+      </nav>
+
+      <div class="window min-w-0 content-start rounded-none max-sm:pt-0 sm:rounded-md">
+        <header class="pane px-5 py-5 sm:px-6">
+          <h1 class="text-2xl font-extrabold tracking-[-0.02em] text-ink">
+            {{ selectedItem.label }}
+          </h1>
+          <p class="mt-1 text-sm text-muted">{{ selectedItem.description }}</p>
+        </header>
+        <component :is="selectedItem.component" />
       </div>
     </div>
   </div>
 </template>
-
-<style scoped></style>
