@@ -8,8 +8,7 @@
 # Build (BuildKit is required; it is the default builder in Docker 23+):
 #   make docker
 #   docker build --build-arg VERSION="$(cat VERSION)" -t vortex-dl:"$(cat VERSION)" .
-# Multi-arch:
-#   docker buildx build --platform linux/amd64,linux/arm64 -t <image> .
+# The image is built for the CPU of the machine that builds it.
 # Only the ffmpeg feature test matrix:
 #   make ffmpeg-matrix
 #
@@ -31,10 +30,9 @@ ARG GO_VERSION=1.27.4
 ARG NODE_VERSION=22
 
 # ---------------------------------------------------------------------------
-# web: the Vue/Vite frontend. Its output doesn't depend on the CPU, so it is
-# built once on the build machine's platform.
+# web: the Vue/Vite frontend.
 # ---------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine${ALPINE_VERSION} AS web
+FROM node:${NODE_VERSION}-alpine${ALPINE_VERSION} AS web
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
@@ -43,10 +41,9 @@ COPY frontend/ ./
 RUN npm run build
 
 # ---------------------------------------------------------------------------
-# build: the Go binary, cross-compiled for the target platform (pure Go,
-# CGO_ENABLED=0), with web/dist embedded.
+# build: the Go binary (pure Go, CGO_ENABLED=0) with web/dist embedded.
 # ---------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS build
+FROM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 \
     GOTOOLCHAIN=local
@@ -58,19 +55,12 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 COPY web/ web/
 COPY --from=web /src/frontend/dist/ web/dist/
-ARG TARGETOS
-ARG TARGETARCH
-ARG TARGETVARIANT
 # Empty: use the VERSION file.
 ARG VERSION=
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build <<'EOF'
 set -eu
 version=${VERSION:-$(tr -d '[:space:]' < VERSION)}
-export GOOS="$TARGETOS" GOARCH="$TARGETARCH"
-if [ "$TARGETARCH" = arm ] && [ -n "$TARGETVARIANT" ]; then
-    export GOARM="${TARGETVARIANT#v}"
-fi
 go build -trimpath \
     -ldflags "-s -w -X github.com/PeterKelemen2/VortexDL/internal/version.Version=${version}" \
     -o /out/vortexdl ./cmd/vortexdl
@@ -81,9 +71,7 @@ EOF
 
 # ---------------------------------------------------------------------------
 # ffmpeg: minimal static ffmpeg + ffprobe (plan §7, "Minimal ffmpeg").
-# Built natively for each target platform (under emulation for a foreign
-# one, which is slow). Cached until a version, checksum, build.sh or the
-# components list changes.
+# Cached until a version, checksum, build.sh or the components list changes.
 #
 # Checksums: every tarball is checked against its SHA-256 before use. To
 # bump a version, get the new checksum from a source you trust, for example:
