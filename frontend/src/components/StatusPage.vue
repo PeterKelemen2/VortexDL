@@ -1,6 +1,6 @@
 <script setup>
 import { useRouter } from 'vue-router'
-import { ArrowLeft, Download } from 'lucide-vue-next'
+import { ArrowLeft, Download } from '@/icons'
 import BrandMark from '@/components/BrandMark.vue'
 import { BRAND_NAME } from '@/constants/branding'
 import { useAuthStore } from '@/stores/auth'

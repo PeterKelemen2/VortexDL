@@ -1,6 +1,6 @@
 <script setup>
 import { onBeforeUnmount, onMounted, computed, watch, ref, nextTick } from 'vue'
-import { X } from 'lucide-vue-next'
+import { X } from '@/icons'
 
 const props = defineProps({
   modelValue: {

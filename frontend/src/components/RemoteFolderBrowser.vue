@@ -11,7 +11,7 @@ import {
   FolderPlus,
   Loader2,
   RefreshCw,
-} from 'lucide-vue-next'
+} from '@/icons'
 
 // Folder picker for a host destination (admin only):
 // GET /destinations/{name}/browse?path= and POST /destinations/{name}/folders.

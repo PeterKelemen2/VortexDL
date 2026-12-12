@@ -21,7 +21,7 @@ import {
   Search,
   ShieldCheck,
   UserPlus,
-} from 'lucide-vue-next'
+} from '@/icons'
 
 const auth = useAuthStore()
 const users = ref([])

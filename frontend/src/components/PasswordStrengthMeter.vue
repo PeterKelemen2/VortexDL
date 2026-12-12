@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { usePasswordStrength } from '@/composables/usePasswordStrength'
-import { Check, X } from 'lucide-vue-next'
+import { Check, X } from '@/icons'
 
 const props = defineProps({
   password: {

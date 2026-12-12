@@ -1,6 +1,6 @@
 <script setup>
 import { ref, useAttrs } from 'vue'
-import { Eye, EyeOff } from 'lucide-vue-next'
+import { Eye, EyeOff } from '@/icons'
 
 const attrs = useAttrs()
 const props = defineProps({

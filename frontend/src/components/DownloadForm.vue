@@ -6,7 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
 import DownloadParams from '@/components/DownloadParams.vue'
 import DestinationSelector from '@/components/DestinationSelector.vue'
-import { Download, Loader2, ClipboardPaste, CircleAlert } from 'lucide-vue-next'
+import { Download, Loader2, ClipboardPaste, AlertCircle } from '@/icons'
 
 const store = useJobsStore()
 const auth = useAuthStore()
@@ -284,7 +284,7 @@ async function submit() {
         class="mt-1.5 flex items-start gap-1.5 text-sm font-semibold text-form-error"
         role="alert"
       >
-        <CircleAlert class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         {{ urlError }}
       </p>
     </div>

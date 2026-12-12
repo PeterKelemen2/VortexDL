@@ -1,13 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import {
-  ChevronUp,
-  ChevronDown,
-  ChevronsUpDown,
-  ChevronLeft,
-  ChevronRight,
-  Loader2,
-} from 'lucide-vue-next'
+import { ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, Loader2 } from '@/icons'
 
 const props = defineProps({
   /** Column definitions: { key, label, sortable?, align?, width?, headerClass?, cellClass? } */

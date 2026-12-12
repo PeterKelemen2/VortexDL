@@ -5,7 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 import { api } from '@/utils/api'
 import { formatDateTime } from '@/utils/format'
 import Modal from '@/components/Modal.vue'
-import { AlertCircle, AlertTriangle, CheckCircle2, Loader2, LogOut } from 'lucide-vue-next'
+import { AlertCircle, AlertTriangle, CheckCircle2, Loader2, LogOut } from '@/icons'
 
 const auth = useAuthStore()
 const router = useRouter()

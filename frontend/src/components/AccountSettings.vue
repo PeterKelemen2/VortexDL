@@ -11,16 +11,7 @@ import TextInput from '@/components/TextInput.vue'
 import ProfileImageCropper from '@/components/ProfileImageCropper.vue'
 import { usePasswordStrength } from '@/composables/usePasswordStrength'
 import { useUserInitials } from '@/composables/useUserInitials'
-import {
-  AlertCircle,
-  Check,
-  CheckCircle2,
-  Crop,
-  ImagePlus,
-  Loader2,
-  Pencil,
-  Trash2,
-} from 'lucide-vue-next'
+import { AlertCircle, Check, CheckCircle2, Crop, ImagePlus, Loader2, Pencil, Trash2 } from '@/icons'
 
 const auth = useAuthStore()
 

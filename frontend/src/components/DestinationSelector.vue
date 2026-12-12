@@ -2,7 +2,7 @@
 import { onMounted, computed, ref } from 'vue'
 import { api } from '@/utils/api'
 import { formatBytes } from '@/utils/format'
-import { FolderSearch } from 'lucide-vue-next'
+import { FolderSearch } from '@/icons'
 import RemoteFolderBrowser from '@/components/RemoteFolderBrowser.vue'
 
 // Admin-only: download to this device, or into a host folder (GET /destinations).

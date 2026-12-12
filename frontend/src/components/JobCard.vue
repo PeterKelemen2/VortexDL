@@ -26,9 +26,9 @@ import {
   RotateCcw,
   Trash2,
   ChevronDown,
-  TriangleAlert,
+  AlertTriangle,
   Archive,
-} from 'lucide-vue-next'
+} from '@/icons'
 
 const props = defineProps({
   job: { type: Object, required: true },
@@ -449,7 +449,7 @@ function download() {
         <summary
           class="-mx-1 flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md px-1 font-semibold select-none"
         >
-          <TriangleAlert class="h-4 w-4 shrink-0" aria-hidden="true" />
+          <AlertTriangle class="h-4 w-4 shrink-0" aria-hidden="true" />
           {{ warningSummary }}
         </summary>
         <ul class="mb-1 ml-6 list-disc space-y-0.5">

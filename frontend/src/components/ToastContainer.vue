@@ -1,5 +1,5 @@
 <script setup>
-import { CheckCircle2, XCircle, Info, AlertTriangle, X } from 'lucide-vue-next'
+import { CheckCircle2, XCircle, Info, AlertTriangle, X } from '@/icons'
 import { useToast } from '@/composables/useToast'
 
 const { toasts, dismiss } = useToast()

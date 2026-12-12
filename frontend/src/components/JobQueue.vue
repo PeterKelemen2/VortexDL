@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useJobsStore } from '@/stores/jobs'
 import JobCard from '@/components/JobCard.vue'
 import { formatBytes, formatTimeLeft } from '@/utils/format'
-import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight } from '@/icons'
 
 const store = useJobsStore()
 

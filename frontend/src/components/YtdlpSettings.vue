@@ -15,7 +15,7 @@ import {
   Pin,
   RefreshCw,
   RotateCcw,
-} from 'lucide-vue-next'
+} from '@/icons'
 
 // Admin-only yt-dlp version manager: status, update/retry, check, auto-update
 // settings and the version list. Release notes are links only; their content

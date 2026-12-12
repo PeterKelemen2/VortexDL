@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useYtdlpStore } from '@/stores/ytdlp'
 import { useToast } from '@/composables/useToast'
 import { formatBytes } from '@/utils/format'
-import { ArrowUp, Loader2, AlertCircle, X } from 'lucide-vue-next'
+import { ArrowUp, Loader2, AlertCircle, X } from '@/icons'
 
 // Admin-only notices about yt-dlp: first-run setup progress, a failed setup,
 // and the "update available" banner.

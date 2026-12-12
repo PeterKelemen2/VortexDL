@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue'
-import { ChevronDown } from 'lucide-vue-next'
+import { ChevronDown } from '@/icons'
 import { useJobsStore } from '@/stores/jobs'
 
 // The less common download options, folded away. Quality and format live in

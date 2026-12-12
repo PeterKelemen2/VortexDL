@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { ContactRound, Users, Shield, ScrollText, Download } from 'lucide-vue-next'
+import { ContactRound, Users, Shield, ScrollText, Download } from '@/icons'
 
 // Each tab loads when it is first opened; three of them are for admins only.
 const AccountSettings = defineAsyncComponent(() => import('@/components/AccountSettings.vue'))

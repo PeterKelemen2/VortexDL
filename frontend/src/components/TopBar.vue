@@ -7,7 +7,7 @@ import { useUserInitials } from '@/composables/useUserInitials'
 import { profileImageUrl } from '@/utils/url'
 import { BRAND_NAME } from '@/constants/branding'
 import BrandMark from '@/components/BrandMark.vue'
-import { Download, Settings, LogOut, Sun, Moon, ShieldCheck } from 'lucide-vue-next'
+import { Download, Settings, LogOut, Sun, Moon, ShieldCheck } from '@/icons'
 
 const route = useRoute()
 const router = useRouter()

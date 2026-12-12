@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { LogOut, ShieldCheck, Settings } from 'lucide-vue-next'
+import { LogOut, ShieldCheck, Settings } from '@/icons'
 import Dropdown from '@/components/Dropdown.vue'
 import { useUserInitials } from '@/composables/useUserInitials'
 import { profileImageUrl } from '@/utils/url'
