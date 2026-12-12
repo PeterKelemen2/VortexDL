@@ -21,6 +21,8 @@ export default defineConfig(({ mode }) => {
       vue(),
       tailwindcss(),
     ],
+    // Every component uses <script setup>, so the Options API code can go.
+    define: { __VUE_OPTIONS_API__: 'false' },
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url))
