@@ -271,7 +271,7 @@ async function submit() {
         <button
           v-if="canPaste"
           type="button"
-          class="btn btn-sm absolute top-1/2 right-1.5 min-h-9! -translate-y-1/2 bg-[#1b1c21] text-[#f3f1ec] hover:bg-[#2a2c33]"
+          class="btn btn-sm absolute top-1/2 right-1.5 min-h-9! -translate-y-1/2 bg-form-chip text-form-ink hover:bg-form-chip-hover"
           @click="pasteLink"
         >
           <ClipboardPaste class="h-4 w-4" aria-hidden="true" />
@@ -281,7 +281,7 @@ async function submit() {
       <p
         v-if="urlError"
         id="download-url-error"
-        class="mt-1.5 flex items-start gap-1.5 text-sm font-semibold text-[#ffd0c9]"
+        class="mt-1.5 flex items-start gap-1.5 text-sm font-semibold text-form-error"
         role="alert"
       >
         <CircleAlert class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -290,7 +290,7 @@ async function submit() {
     </div>
 
     <fieldset>
-      <legend class="mb-1.5 text-[0.8125rem] font-semibold text-[#e4eaf8]">Quality</legend>
+      <legend class="mb-1.5 text-[0.8125rem] font-semibold text-form-ink">Quality</legend>
       <div class="seg">
         <label v-for="q in QUALITIES" :key="q.value" :title="q.title">
           <input v-model="params.quality" type="radio" name="quality" :value="q.value" />
@@ -327,7 +327,7 @@ async function submit() {
             <option v-for="o in CONTAINERS" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
         </template>
-        <p id="download-format-hint" class="mt-1 text-[0.8125rem] text-[#d3ddf3]">
+        <p id="download-format-hint" class="mt-1 text-[0.8125rem] text-form-muted">
           {{ formatHint }}
         </p>
       </div>

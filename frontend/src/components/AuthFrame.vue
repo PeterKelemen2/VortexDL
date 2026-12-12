@@ -18,7 +18,7 @@ defineProps({
       </div>
       <section class="pane pane-cobalt p-5 sm:p-7" aria-labelledby="auth-title">
         <h1 id="auth-title" class="text-2xl font-extrabold tracking-[-0.02em]">{{ title }}</h1>
-        <p v-if="lead" class="mt-1 text-sm text-[#d3ddf3]">{{ lead }}</p>
+        <p v-if="lead" class="mt-1 text-sm text-form-muted">{{ lead }}</p>
         <div class="mt-6">
           <slot />
         </div>

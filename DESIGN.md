@@ -219,18 +219,18 @@ Charcoal lead and warm clear glass, with three saturated app glasses and one bor
 - **Amber Glass** (`amber`): The single primary action on a surface (Start download, Save file, Go to downloads), the progress bar fill, the selected segment, the active-tab underline, the focus ring on dark and cobalt surfaces, the text caret and the text selection. On light panes and the light wall the focus ring is `amber-text` (`--focus`), because amber itself is only about 2:1 there. Text on amber is always the bar charcoal, never white. Amber as text uses `amber-text` (light) or `amber-text-night` (dark).
 
 ### Secondary
-- **Cobalt Glass** (`cobalt`, `cobalt-light`, `cobalt-deep`): The form pane where a download starts, and the main pane of the sign-in and setup frames. It is a radial gradient from `cobalt-light` at the top left through `cobalt` to `cobalt-deep`. Links use `cobalt-text` (light) or `cobalt-text-night` (dark), underlined.
+- **Cobalt Glass** (`cobalt`, and the `form-*` tokens): The form pane where a download starts, and the main pane of the sign-in and setup frames. By day a soft cobalt tint (a radial from `#f2f6fd` at the top left to `#e8eefa`) with the heading in cobalt and charcoal text; at night a quiet navy (`#222d44` to `#1a2232`) with clear-glass text. Fields on it are ordinary fields. Cobalt itself is kept for the heading, links and small accents, never a large saturated block.
 
 ### Tertiary
 - **Ruby Glass** (`ruby`, `ruby-hover`, `ruby-night`): Destructive actions and failures. Filled ruby is for a confirmed destructive action; elsewhere ruby is text only (`ruby-text`, `ruby-text-night`), as in Failed, Cancel and Log out.
 - **Verdigris** (`ok-text`, `ok-text-night`): Text only, for finished states (Ready until, Saved to).
 
 ### Neutral
-- **Lead** (`lead`, `lead-night`): The gaps and outer frame of every window: light grey by day, near-black at night. Segments on cobalt sit in their own dark tray.
+- **Lead** (`lead`, `lead-night`): The gaps and outer frame of every window: light grey by day, near-black at night.
 - **Header and Bars** (`header`, `bar`, and their `-night` values): The fixed header (near-white with a grey bottom line by day) and the heading bars inside windows and dialogs (light grey by day); both charcoal at night. `bar-ink` and `bar-muted` are their text. Toasts stay charcoal in both themes.
 - **Wall** (`wall`, `wall-night`): The page ground outside the windows.
 - **Pane** (`pane`, `pane-night`) and **Sunken Pane** (`pane-sunken`, `pane-sunken-night`): Ordinary glass, and its hover and inset state.
-- **Clear Glass** (`clear-glass`): Fields inside the cobalt pane, the bar text, and the fourth pane of the brand mark.
+- **Clear Glass** (`clear-glass`): Text on the night form pane, the bar text at night, and the fourth pane of the brand mark.
 - **Ink, Muted, Faint**: Text on panes. Muted for metadata and progress lines, faint for placeholders and quiet icons only.
 - **Line, Line Strong, Field Line**: Translucent charcoal (or translucent clear glass at night) for dividers, outlined buttons and field borders.
 
@@ -280,7 +280,7 @@ Depth is made of lead and light, not of floating cards. A pane is flat glass wit
 ### Shadow Vocabulary
 - **Pane highlight** (`box-shadow: inset 0 1px 0 var(--pane-hi), inset 0 0 0 1px var(--pane-edge)`): Every ordinary pane.
 - **Bar highlight** (`box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06)`): Lead bars.
-- **Cobalt highlight** (`box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 0 0 1px rgb(255 255 255 / 0.05)`): The cobalt pane.
+- **Cobalt highlight**: retired; the form pane uses the ordinary pane highlight.
 - **Amber highlight** (`box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4)`): The primary button.
 - **Float** (`box-shadow: 0 12px 32px rgb(0 0 0 / 0.35)`): Account menu and toasts.
 - **Lift** (`box-shadow: 0 24px 60px rgb(0 0 0 / 0.25)` for the auth frame, `0.45` for dialogs): Large floating windows.
@@ -306,11 +306,11 @@ Heavy-weight, compact, and pressed in by 1px on click.
 - **Ghost:** transparent, muted text. Hover fills with sunken pane and turns ink.
 - **Danger:** filled ruby with white text, for the confirming button of a destructive dialog.
 - **Danger quiet:** ruby text with the secondary ring; on hover it fills ruby with white text. For Cancel on a running job.
-- **On dark:** clear-glass text with a 40% clear-glass ring, for buttons on bars and on cobalt.
-- **Focus:** the global 2px outline in `--focus` at 2px offset: `amber-text` on light panes, amber on dark panes, bars, the header and cobalt. Disabled is 55% opacity.
+- **On the form pane:** ordinary secondary buttons (Browse) and a soft chip for Paste (`form-chip`).
+- **Focus:** the global 2px outline in `--focus` at 2px offset: `amber-text` on light surfaces, amber at night. Disabled is 55% opacity.
 
 ### Segmented Control
-Lead between segments and amber on the chosen one. The frame is the lead colour with a 2px gap and 2px padding, 8px radius; segments are 40px tall, 6px radius, 0.8125rem bold. On cobalt the segments are translucent clear glass with white text; the quiet variant on ordinary panes uses pane glass and ink. The selected segment is amber with charcoal text. Used for quality choice.
+A tray with a 2px gap and 2px padding, 8px radius, and amber on the chosen segment; segments are 40px tall, 6px radius, 0.8125rem bold. On the form pane the tray is a faint cobalt tint with white segments by day, and a dark tray with faintly lit segments at night (`seg-*` tokens). On an ordinary pane (`seg-quiet`) the tray is the lead colour and the segments are pane colour. The focus ring is the `--focus` outline.
 
 ### Tabs and Navigation
 - **Header:** fixed charcoal bar, 56px, with the four-pane mark, the wordmark, nav tabs and a round avatar button that opens the account menu (a small window).
@@ -318,15 +318,15 @@ Lead between segments and amber on the chosen one. The frame is the lead colour 
 
 ### Inputs / Fields
 - **Style:** white field (`field-night` at night), 1px `field-line` border, 8px radius, 44px tall, 0.9375rem text, faint placeholders.
-- **Focus:** the border and a 1px ring turn the focus colour (`--focus`); on cobalt, a 3px solid amber ring.
-- **On cobalt:** clear-glass fields with no border, charcoal text.
+- **Focus:** the border and a 1px ring turn the focus colour (`--focus`).
+- **On the form pane:** the same fields as everywhere else.
 - **Disabled:** 60% opacity. Checkboxes and radios use amber as the accent colour.
 
 ### Window, Pane and Bar
 - **Window:** a grid of panes on a lead ground, 3px gap and padding, 6px radius.
 - **Pane:** ordinary glass, 3px radius, highlight shadow.
 - **Bar:** a charcoal pane holding a heading, a live indicator or tabs.
-- **Cobalt pane:** the app's own glass; white headline, `#e4eaf8` labels.
+- **Form pane:** the soft cobalt tint (navy at night); cobalt heading by day, `form-muted` for hints and leads.
 
 ### Job Pane (signature)
 Each download is a pane washed in its thumbnail's colours. The first (most representative) colour fills the pane; the others sit as large radial fields at the top right, bottom left and bottom centre, fading into it. Lightness and chroma are solved per job (see the Solved Wash Rule): pale washes by day, deep tones at night, a true grey staying grey. A job with no palette is the plain pane. Inside: the status line (icon, stage, percent, time left, in the state colour), the title (the link without its scheme until yt-dlp reports a title), a metadata line in the wash's hue (uploader, options, size, and "to Folder/Sub" while a server-folder job runs), a 6px round progress bar in amber on `line`, a progress line, and a row of small buttons with Details and Remove at the end. Saving to this device is the amber Save file; a job saved to a server folder offers a secondary "Save a copy". A failure that retrying can't fix offers Remove instead of Retry. In its last two hours a device file's status reads "Expires in 40 min" in amber text. New panes slide in from 8px above over 0.5s; state changes repaint the pane in place.

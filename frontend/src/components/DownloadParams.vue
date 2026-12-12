@@ -49,17 +49,17 @@ const activeCount = () =>
 </script>
 
 <template>
-  <div class="rounded-lg bg-[#0e0f12]/25">
+  <div class="rounded-lg bg-form-tray">
     <button
       type="button"
-      class="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 text-sm font-semibold text-white"
+      class="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 text-sm font-semibold text-form-ink"
       :aria-expanded="expanded"
       aria-controls="download-more-options"
       @click="toggleExpanded()"
     >
       <span>
         More options
-        <span v-if="!expanded && activeCount()" class="num font-medium text-[#d3ddf3]">
+        <span v-if="!expanded && activeCount()" class="num font-medium text-form-muted">
           · {{ activeCount() }} on
         </span>
       </span>
@@ -74,18 +74,18 @@ const activeCount = () =>
       <label
         v-for="cb in checkboxes"
         :key="cb.key"
-        class="m-0! flex min-h-10 cursor-pointer items-center gap-3 text-sm font-medium! text-white!"
+        class="m-0! flex min-h-10 cursor-pointer items-center gap-3 text-sm font-medium! text-form-ink!"
       >
         <input v-model="params[cb.key]" type="checkbox" />
         <span>
           {{ cb.label }}
-          <span v-if="cb.hint" class="block text-[0.8125rem] font-normal text-[#d3ddf3]">{{
+          <span v-if="cb.hint" class="block text-[0.8125rem] font-normal text-form-muted">{{
             cb.hint
           }}</span>
         </span>
       </label>
       <label
-        class="m-0! flex min-h-10 cursor-pointer items-center gap-3 border-t border-white/15 pt-2 text-sm font-medium! text-white!"
+        class="m-0! flex min-h-10 cursor-pointer items-center gap-3 border-t border-form-line pt-2 text-sm font-medium! text-form-ink!"
       >
         <input
           type="checkbox"
@@ -94,7 +94,7 @@ const activeCount = () =>
         />
         <span>
           Save to this device when finished
-          <span class="block text-[0.8125rem] font-normal text-[#d3ddf3]">
+          <span class="block text-[0.8125rem] font-normal text-form-muted">
             Starts the file download in this browser on its own
           </span>
         </span>

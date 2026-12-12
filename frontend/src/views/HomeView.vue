@@ -24,7 +24,7 @@ onMounted(() => {
     >
       <section class="pane pane-cobalt px-4 pt-3.5 pb-4 sm:p-5" aria-labelledby="download-heading">
         <h1 id="download-heading" class="text-2xl font-extrabold tracking-[-0.02em]">Download</h1>
-        <p class="mt-0.5 text-sm text-[#d3ddf3]">
+        <p class="mt-0.5 text-sm text-form-muted">
           Paste a link, then save the file here{{ auth.isAdmin ? ' or to a server folder' : '' }}.
         </p>
         <DownloadForm />

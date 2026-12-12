@@ -63,7 +63,7 @@ onMounted(async () => {
       <p
         v-if="loadError"
         id="download-destination-error"
-        class="mt-1 text-[0.8125rem] font-semibold text-[#ffd0c9]"
+        class="mt-1 text-[0.8125rem] font-semibold text-form-error"
       >
         Server folders could not be loaded: {{ loadError }}
       </p>
@@ -72,7 +72,7 @@ onMounted(async () => {
     <div v-if="isHost && selected" class="min-[26rem]:col-span-2">
       <label for="download-subfolder">
         Subfolder in {{ selected.name }}
-        <span class="font-normal text-[#d3ddf3]">(optional)</span>
+        <span class="font-normal text-form-muted">(optional)</span>
       </label>
       <div class="flex gap-2">
         <input
@@ -82,12 +82,12 @@ onMounted(async () => {
           placeholder="e.g. music/albums"
           aria-describedby="download-subfolder-hint"
         />
-        <button type="button" class="btn btn-on-dark shrink-0" @click="showBrowser = true">
+        <button type="button" class="btn btn-secondary shrink-0" @click="showBrowser = true">
           <FolderSearch class="h-4 w-4" aria-hidden="true" />
           Browse
         </button>
       </div>
-      <p id="download-subfolder-hint" class="mt-1 text-[0.8125rem] text-[#d3ddf3]">
+      <p id="download-subfolder-hint" class="mt-1 text-[0.8125rem] text-form-muted">
         {{ selected.path }}. Missing folders are created; existing files are never overwritten.
       </p>
     </div>

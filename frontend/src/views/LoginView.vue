@@ -51,12 +51,12 @@ async function onLogin() {
       />
       <p
         v-if="error"
-        class="rounded-md bg-[#0e0f12]/35 px-3 py-2 text-sm font-semibold text-[#ffd0c9]"
+        class="rounded-md bg-form-tray px-3 py-2 text-sm font-semibold text-form-error"
         role="alert"
       >
         {{ error }}
       </p>
-      <p v-if="success" class="text-sm font-semibold text-white" role="status">{{ success }}</p>
+      <p v-if="success" class="text-sm font-semibold text-ok-text" role="status">{{ success }}</p>
       <button type="submit" :disabled="loading" class="btn btn-primary min-h-12 w-full text-base">
         {{ loading ? 'Signing in…' : 'Sign in' }}
       </button>
