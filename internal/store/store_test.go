@@ -79,7 +79,7 @@ func TestPragmas(t *testing.T) {
 
 func TestLegacyDatabaseKeepsDataAndLosesOrphans(t *testing.T) {
 	ctx := context.Background()
-	st := open(t, storetest.NewLegacyDB(t, store.LegacyAlembicHead))
+	st := open(t, storetest.NewLegacyDB(t, "0014_add_jobs_user_status_index"))
 
 	if _, err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
@@ -119,7 +119,7 @@ func TestLegacyDatabaseKeepsDataAndLosesOrphans(t *testing.T) {
 }
 
 func TestOutdatedLegacyDatabaseIsRefused(t *testing.T) {
-	st := open(t, storetest.NewLegacyDB(t, "0013"))
+	st := open(t, storetest.NewLegacyDB(t, "0013_add_jobs_destination"))
 	_, err := st.Migrate(context.Background())
 	if !errors.Is(err, store.ErrLegacySchemaOutdated) {
 		t.Fatalf("Migrate on revision 0013: err = %v, want ErrLegacySchemaOutdated", err)

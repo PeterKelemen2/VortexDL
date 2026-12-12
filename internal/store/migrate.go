@@ -17,9 +17,10 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-// LegacyAlembicHead is the last alembic revision of the Python backend. The
-// Go baseline migration reproduces exactly this schema.
-const LegacyAlembicHead = "0014"
+// LegacyAlembicHead is the last alembic revision of the Python backend, as
+// alembic writes it to alembic_version (the migration's revision id, not its
+// number). The Go baseline migration reproduces exactly this schema.
+const LegacyAlembicHead = "0014_add_jobs_user_status_index"
 
 // ErrLegacySchemaOutdated means the database was created by the Python backend
 // but isn't at its final revision, so the Go baseline doesn't describe it.

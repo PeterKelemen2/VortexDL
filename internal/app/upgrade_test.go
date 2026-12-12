@@ -44,7 +44,9 @@ func TestUpgradeFromPythonVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(dataDir, "app.db")
-	copyFile(t, storetest.NewLegacyDB(t, store.LegacyAlembicHead), dbPath)
+	// The literal revision id, as a real Python install has it, so a wrong
+	// store.LegacyAlembicHead fails here.
+	copyFile(t, storetest.NewLegacyDB(t, "0014_add_jobs_user_status_index"), dbPath)
 	oldDownload := filepath.Join(root, "downloads", "2", "old video.mp4")
 	if err := os.MkdirAll(filepath.Dir(oldDownload), 0o755); err != nil {
 		t.Fatal(err)

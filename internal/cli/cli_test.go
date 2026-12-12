@@ -252,7 +252,7 @@ func TestLegacyDatabaseSeedAndReset(t *testing.T) {
 }
 
 func TestOutdatedLegacyDatabase(t *testing.T) {
-	h := &harness{t: t, dbPath: storetest.NewLegacyDB(t, "0012")}
+	h := &harness{t: t, dbPath: storetest.NewLegacyDB(t, "0012_add_user_remote_machines")}
 	r := h.run("", "migrate")
 	if r.code != ExitError || !strings.Contains(r.stderr, "0012") {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)

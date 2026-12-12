@@ -118,7 +118,7 @@ What changes for users:
 3. **Start it:** `docker compose pull && docker compose up -d`, then follow `docker compose logs -f`. You should see the migrations applied, the photo import summary and the yt-dlp install.
 4. **Sign in** with an existing account. If a login fails, set a new password from the command line: `docker compose exec vortex-dl vortexdl user set-password --username NAME`.
 
-The old image also ran as UID 10001, so the volume's file owner doesn't change. If you add `user:` (the example compose file has `1000:1000`), `chown -R` the folders to that UID first.
+Check who owns the old folders first: `ls -ln data uploads downloads`. The old image ran as UID 10001, but folders that were copied or moved can belong to your own user, and then the old app couldn't write them either. The new container must run as the owner. Set `user:` to the folders' UID:GID (the example compose file has `1000:1000`), or `sudo chown -R` the folders to the UID you run as.
 
 **Automatic image updates** (Watchtower and the like): the Go version is published as `:latest`. If an old install follows `:latest`, it would get the new image on the old compose file, without the backup step and on the wrong port. Pin the old version's tag until you have done the steps above.
 
@@ -127,10 +127,11 @@ The old image also ran as UID 10001, so the volume's file owner doesn't change. 
 Run the new image on a **copy** of the old volume and sign in with a real account:
 
 ```sh
-# sudo keeps the owner (UID 10001), so the container can write the copy.
+# sudo keeps the owner, so the container can write the copy.
 sudo cp -a data /tmp/vortex-upgrade-test
 sudo cp -a uploads /tmp/vortex-upgrade-uploads
-docker run --rm -p 18080:8080 \
+# --user: the UID:GID that owns the copy (see `ls -ln /tmp/vortex-upgrade-test`).
+docker run --rm -p 18080:8080 --user 10001:10001 \
   -v /tmp/vortex-upgrade-test:/app/data \
   -v /tmp/vortex-upgrade-uploads:/app/uploads:ro \
   ghcr.io/peterkelemen2/vortex-dl:latest
