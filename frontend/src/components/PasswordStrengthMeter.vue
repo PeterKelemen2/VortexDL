@@ -76,6 +76,9 @@ const barColor = computed(() => {
 
         <span :class="[rule.valid ? 'text-emerald-700' : '']">{{ rule.label }}</span>
       </li>
+      <li class="text-slate-500 dark:text-slate-400">
+        Very common passwords are refused. A longer passphrase is stronger than symbols.
+      </li>
     </ul>
   </div>
 </template>

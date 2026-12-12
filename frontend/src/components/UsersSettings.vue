@@ -126,6 +126,7 @@ function openAction(user, actionType) {
   generatedPassword.value = ''
   actionError.value = ''
   actionSuccess.value = ''
+  pageSuccess.value = ''
   modalOpen.value = true
 }
 
@@ -253,20 +254,30 @@ async function submitAction() {
 
     if (currentAction.value === 'changePassword') {
       const res = await api.setUserPasswordByAdmin(user.id, payload)
-      generatedPassword.value = res?.generated_password ?? ''
-      actionSuccess.value = generatedPassword.value
-        ? 'Password generated. Copy it now: it is shown only once.'
-        : 'Password updated. The user was signed out everywhere.'
       actionForm.newPassword = ''
       actionForm.newPasswordConfirm = ''
-    } else {
-      const updated = await api.updateUserByAdmin(user.id, payload)
-      currentUser.value = updated
-      actionSuccess.value = 'User updated successfully.'
-      // Own account renamed or changed: refresh the signed-in user.
-      if (updated.id === auth.user?.id) auth.refreshUser().catch(() => {})
+      generatedPassword.value = res?.generated_password ?? ''
+      if (generatedPassword.value) {
+        // The dialog stays open: the password is shown only once.
+        actionSuccess.value = 'Password generated. Copy it now: it is shown only once.'
+        confirmUsernameInput.value = ''
+        await loadUsers()
+        return
+      }
+      closeModal()
+      pageSuccess.value = `Password of ${user.username} updated. They were signed out everywhere.`
+      await loadUsers()
+      return
     }
-    confirmUsernameInput.value = ''
+
+    const updated = await api.updateUserByAdmin(user.id, payload)
+    // Own account renamed or changed: refresh the signed-in user.
+    if (updated.id === auth.user?.id) auth.refreshUser().catch(() => {})
+    closeModal()
+    pageSuccess.value =
+      updated.role !== user.role
+        ? `${updated.username} is now ${updated.role === 'admin' ? 'an admin' : 'a user'}. They were signed out everywhere.`
+        : `${user.username} was renamed to ${updated.username}.`
     await loadUsers()
   } catch (error) {
     actionError.value = errorText(error)

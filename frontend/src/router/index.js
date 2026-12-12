@@ -23,7 +23,7 @@ const routes = [
     path: '/register',
     name: 'register',
     component: RegisterView,
-    meta: { title: 'Register', guestOnly: true },
+    meta: { title: 'Set up', guestOnly: true },
   },
   {
     path: '/login',
