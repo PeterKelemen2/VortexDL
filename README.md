@@ -68,7 +68,7 @@ What the example compose file does:
 - **`user: "1000:1000"`:** the UID:GID that owns `./data` and the media folders on the host. Without it the container runs as 10001:10001.
 - **Hardening:** `read_only`, `cap_drop: [ALL]`, `no-new-privileges` and a `tmpfs` at `/tmp`.
 
-The image has a built-in health check (`vortexdl healthcheck`).
+The image has a built-in health check (`vortexdl healthcheck`). It also carries the app icon as a `dev.dozzle.icon` label, so [Dozzle](https://dozzle.dev) shows the VortexDL icon next to the container without any setup.
 
 **Behind a reverse proxy** (Caddy, Traefik, nginx):
 - set `TRUSTED_PROXIES` to the proxy's address range, so client IPs and HTTPS are detected;

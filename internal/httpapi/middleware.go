@@ -5,8 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/PeterKelemen2/VortexDL/internal/auth"
@@ -18,22 +21,44 @@ import (
 const contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; connect-src 'self'; " +
 	"object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
+// isLoopbackHost reports whether a Host header names this machine: localhost,
+// a name under .localhost, or a loopback IP. Browsers treat these as secure
+// contexts even over plain HTTP.
+func isLoopbackHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
 // securityHeaders sets the headers every response gets. HSTS is only sent
 // over HTTPS (direct, or reported by a trusted proxy), and never with
 // COOKIE_SECURE=false. It has no includeSubDomains: on a home network other
 // services on sibling names may still be plain HTTP.
+//
+// Cross-Origin-Opener-Policy only works in a secure context, so it is sent
+// only over HTTPS or to a loopback name. Browsers ignore it on plain HTTP to
+// a LAN address, and Chrome logs a console warning for each page load.
 func securityHeaders(cookieSecure string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		if cookieSecure != "false" && auth.ClientInfoFrom(r.Context()).Secure {
+		secure := auth.ClientInfoFrom(r.Context()).Secure
+		if cookieSecure != "false" && secure {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if secure || isLoopbackHost(r.Host) {
+			h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		}
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
-		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		next.ServeHTTP(w, r)
 	})

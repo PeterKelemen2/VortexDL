@@ -198,6 +198,11 @@ LABEL org.opencontainers.image.title="VortexDL" \
       org.opencontainers.image.description="Self-hosted yt-dlp web front end" \
       org.opencontainers.image.source="https://github.com/PeterKelemen2/VortexDL" \
       org.opencontainers.image.version="${VERSION}"
+# The app icon for Dozzle (https://dozzle.dev/guide/app-icons):
+# frontend/public/favicon.svg as a base64 data URI. web/icon_test.go fails if
+# the two differ. To update it after a favicon change:
+#   echo "data:image/svg+xml;base64,$(base64 -w0 frontend/public/favicon.svg)"
+LABEL dev.dozzle.icon="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBlMGYxMiIvPjxyZWN0IHg9IjIuNSIgeT0iMi41IiB3aWR0aD0iOC43NSIgaGVpZ2h0PSI4Ljc1IiByeD0iMS41IiBmaWxsPSIjMWU0ZmE4Ii8+PHJlY3QgeD0iMTIuNzUiIHk9IjIuNSIgd2lkdGg9IjguNzUiIGhlaWdodD0iOC43NSIgcng9IjEuNSIgZmlsbD0iI2U4YTMxNyIvPjxyZWN0IHg9IjIuNSIgeT0iMTIuNzUiIHdpZHRoPSI4Ljc1IiBoZWlnaHQ9IjguNzUiIHJ4PSIxLjUiIGZpbGw9IiNhMzEyMmEiLz48cmVjdCB4PSIxMi43NSIgeT0iMTIuNzUiIHdpZHRoPSI4Ljc1IiBoZWlnaHQ9IjguNzUiIHJ4PSIxLjUiIGZpbGw9IiNmM2YxZWMiLz48L3N2Zz4K"
 
 COPY --from=distroless /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=distroless \

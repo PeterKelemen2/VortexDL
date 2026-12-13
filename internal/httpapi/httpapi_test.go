@@ -75,6 +75,27 @@ func TestSecurityHeadersEverywhere(t *testing.T) {
 	}
 }
 
+func TestOpenerPolicyOnlyInSecureContexts(t *testing.T) {
+	h := newTestHandler(fakeDB{}, testFS)
+	for _, tc := range []struct {
+		target string
+		want   bool
+	}{
+		{"http://192.168.1.10:8080/", false},
+		{"http://vortex.lan/", false},
+		{"https://vortex.lan/", true},
+		{"http://localhost:8080/", true},
+		{"http://app.localhost/", true},
+		{"http://127.0.0.1:8080/", true},
+		{"http://[::1]:8080/", true},
+	} {
+		rec := do(h, "GET", tc.target, nil)
+		if got := rec.Header().Get("Cross-Origin-Opener-Policy") == "same-origin"; got != tc.want {
+			t.Errorf("%s: COOP sent=%v, want %v", tc.target, got, tc.want)
+		}
+	}
+}
+
 func TestCrossOriginProtection(t *testing.T) {
 	h := newTestHandler(fakeDB{}, testFS)
 	rec := do(h, "POST", "/auth/login", map[string]string{"Sec-Fetch-Site": "cross-site"})
