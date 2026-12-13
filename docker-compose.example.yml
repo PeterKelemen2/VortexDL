@@ -15,7 +15,7 @@
 #   docker compose exec vortex-dl vortexdl user set-password --username admin
 services:
   vortex-dl:
-    image: ghcr.io/peterkelemen2/vortex-dl:latest # or pin a version, e.g. :0.2.1
+    image: ghcr.io/peterkelemen2/vortex-dl:latest # or pin a version, e.g. :0.2.2
     # The UID:GID that owns ./data and the media folders on the host.
     # Without this line the container runs as 10001:10001.
     user: "1000:1000"
