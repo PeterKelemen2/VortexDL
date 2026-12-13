@@ -10,7 +10,9 @@ The server is a single Go binary with the Vue frontend embedded. It stores every
 </p>
 
 <p align="center">
-  <em>The download page: one video downloading, and a playlist, an MP3 and a video saved to server folders.</em>
+  <em>The download page: one video downloading, and a playlist, an MP3 and a video saved to server folders.
+  The videos are Blender open movies by the Blender Foundation
+  (<a href="https://studio.blender.org">studio.blender.org</a>), licensed CC BY.</em>
 </p>
 
 - [Features](#features)
