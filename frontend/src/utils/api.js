@@ -149,6 +149,7 @@ const api = {
   // Plain URLs: the browser fetches them with the cookie (Content-Disposition: attachment).
   jobFileUrl: (jobId, index) => `/jobs/${jobId}/files/${index}`,
   jobArchiveUrl: (jobId) => `/jobs/${jobId}/archive`,
+  jobThumbnailUrl: (jobId) => `/jobs/${jobId}/thumbnail`,
   eventsUrl: '/events',
 
   // --- Host destinations (admin only) ---

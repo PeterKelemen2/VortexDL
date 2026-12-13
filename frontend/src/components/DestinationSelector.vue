@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, computed, ref } from 'vue'
-import { api } from '@/utils/api'
+import { useJobsStore } from '@/stores/jobs'
 import { formatBytes } from '@/utils/format'
 import { FolderSearch } from '@/icons'
 import RemoteFolderBrowser from '@/components/RemoteFolderBrowser.vue'
@@ -12,7 +12,8 @@ const destination = defineModel({
   required: true,
 })
 
-const destinations = ref([])
+const store = useJobsStore()
+const destinations = computed(() => store.destinations ?? [])
 const loaded = ref(false)
 const loadError = ref('')
 const showBrowser = ref(false)
@@ -29,9 +30,8 @@ function onFolderPicked(path) {
 
 onMounted(async () => {
   try {
-    destinations.value = (await api.listDestinations()) ?? []
+    await store.fetchDestinations(true)
   } catch (e) {
-    destinations.value = []
     loadError.value = e.message || 'Failed to load destinations'
   } finally {
     loaded.value = true

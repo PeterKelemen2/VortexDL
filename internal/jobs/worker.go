@@ -305,10 +305,10 @@ func abs(n int) int {
 	return n
 }
 
-// setPalette takes the job's colours from the first thumbnail yt-dlp wrote,
-// stores them and publishes the job. It does nothing once a thumbnail has
-// been read. A thumbnail problem only leaves the palette empty; it never
-// fails the job.
+// setPalette takes the job's colours and a small copy of the first
+// thumbnail yt-dlp wrote, stores them and publishes the job. It does nothing
+// once a thumbnail has been read. A thumbnail problem only leaves the
+// palette and the copy empty; it never fails the job.
 func (s *Service) setPalette(ctx context.Context, a *activeJob, rc ytdlp.RunConfig) {
 	a.paletteMu.Lock()
 	defer a.paletteMu.Unlock()
@@ -320,26 +320,33 @@ func (s *Service) setPalette(ctx context.Context, a *activeJob, rc ytdlp.RunConf
 		return // none (yet)
 	}
 	a.paletteTried = true
-	colours, err := media.Palette(ctx, f)
+	colours, thumb, err := media.Cover(ctx, f)
 	f.Close()
-	if err != nil || len(colours) == 0 {
-		if err != nil && ctx.Err() == nil {
+	if err != nil {
+		if ctx.Err() == nil {
 			s.log.Info("no palette from the thumbnail", "job_id", a.job.ID, "err", err)
 		}
 		return
 	}
-	b, err := json.Marshal(colours)
-	if err != nil {
-		return
+	var palette string
+	if len(colours) > 0 {
+		b, err := json.Marshal(colours)
+		if err != nil {
+			return
+		}
+		palette = string(b)
 	}
-	if err := store.SetJobPalette(ctx, s.st.W, a.job.ID, string(b)); err != nil {
+	if err := store.SetJobCover(ctx, s.st.W, a.job.ID, palette, thumb.Data); err != nil {
 		if !errors.Is(err, store.ErrNotFound) && ctx.Err() == nil {
 			s.log.Warn("store palette", "job_id", a.job.ID, "err", err)
 		}
 		return
 	}
 	a.mu.Lock()
-	a.job.Palette = sql.NullString{String: string(b), Valid: true}
+	if palette != "" {
+		a.job.Palette = sql.NullString{String: palette, Valid: true}
+	}
+	a.job.HasThumbnail = true
 	lv, j := a.live, a.job
 	a.mu.Unlock()
 	s.hub.Publish(j.UserID, EventJobUpdate, view(j, nil, &lv, s.now()))
@@ -394,8 +401,9 @@ func (s *Service) execute(ctx context.Context, a *activeJob) ([]store.JobFile, s
 		return nil, "", err
 	}
 
-	// The thumbnail, for the palette, goes to a folder of its own, never
-	// among the job's files. Without it the job just has no palette.
+	// The thumbnail, for the palette and the job list, goes to a folder of
+	// its own, never among the job's files. Without it the job just has no
+	// palette and no picture.
 	thumbDir := s.thumbnailDir(j.ID)
 	_ = os.RemoveAll(thumbDir)
 	if err := os.MkdirAll(thumbDir, 0o700); err != nil {

@@ -1,11 +1,16 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useJobsStore } from '@/stores/jobs'
+import { useAuthStore } from '@/stores/auth'
 import JobCard from '@/components/JobCard.vue'
 import { formatBytes, formatTimeLeft } from '@/utils/format'
 import { ChevronLeft, ChevronRight } from '@/icons'
 
 const store = useJobsStore()
+
+// Server-folder jobs show their path on the server. Only admins can save
+// there, and only they can read the destination paths.
+if (useAuthStore().isAdmin) store.fetchDestinations().catch(() => {})
 
 const filters = [
   { value: '', label: 'All', empty: 'No downloads yet' },

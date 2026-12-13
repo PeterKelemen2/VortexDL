@@ -89,7 +89,7 @@ func Args(c RunConfig) []string {
 		a = append(a, "--no-playlist", "--output", "%(title).180B.%(ext)s")
 	}
 	if o.AudioOnly() {
-		a = append(a, "--format", "bestaudio/best", "--extract-audio", "--audio-format", o.AudioFormat)
+		a = append(a, o.audioArgs()...)
 	} else {
 		a = append(a, "--format", formats[o.Quality])
 		if o.Container != "auto" {

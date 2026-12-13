@@ -66,6 +66,26 @@ func TestArgs(t *testing.T) {
 	if joined = strings.Join(ytdlp.Args(c), " "); !strings.Contains(joined, "--merge-output-format mp4") || !strings.Contains(joined, "height<=720") {
 		t.Errorf("720p mp4: %s", joined)
 	}
+	if c.Options = (ytdlp.Options{Quality: "2160p"}); !strings.Contains(strings.Join(ytdlp.Args(c), " "), "height<=2160") {
+		t.Errorf("2160p: %s", strings.Join(ytdlp.Args(c), " "))
+	}
+	for _, tc := range []struct {
+		format, quality, want string
+	}{
+		{"mp3", "best", "--audio-format mp3 --audio-quality 0"},
+		{"mp3", "320k", "--audio-format mp3 --audio-quality 320K"},
+		{"aac", "128k", "--audio-format aac --audio-quality 128K"},
+		{"opus", "best", "--audio-format opus --audio-quality 192K"},
+		{"original", "320k", "--audio-format best --"},
+		{"flac", "320k", "--audio-format flac --"},
+	} {
+		c.Options = ytdlp.Options{Quality: "audio_only", AudioFormat: tc.format, AudioQuality: tc.quality}
+		if joined := strings.Join(ytdlp.Args(c), " "); !strings.Contains(joined, tc.want) {
+			t.Errorf("%s %s: want %q in %s", tc.format, tc.quality, tc.want, joined)
+		}
+	}
+	c.Options = ytdlp.Options{Quality: "720p", Container: "mp4"}
+	joined = strings.Join(ytdlp.Args(c), " ")
 	if strings.Contains(joined, "--write-thumbnail") || strings.Contains(joined, "before_dl") {
 		t.Errorf("thumbnail options without a thumbnail folder: %s", joined)
 	}
@@ -88,8 +108,8 @@ func TestValidateOptions(t *testing.T) {
 	if errs := (ytdlp.Options{}).WithDefaults().Validate(); errs != nil {
 		t.Fatalf("defaults invalid: %v", errs)
 	}
-	errs := ytdlp.Options{Quality: "4k", AudioFormat: "ogg", Container: "avi"}.Validate()
-	if len(errs) != 3 {
+	errs := ytdlp.Options{Quality: "4k", AudioFormat: "ogg", AudioQuality: "999k", Container: "avi"}.Validate()
+	if len(errs) != 4 {
 		t.Fatalf("errors: %v", errs)
 	}
 }

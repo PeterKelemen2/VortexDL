@@ -313,6 +313,13 @@ func (s *Service) Get(ctx context.Context, userID, id int64) (View, error) {
 	return s.viewOf(ctx, j)
 }
 
+// Thumbnail returns the small JPEG copy of the thumbnail of one of the
+// user's jobs, or ErrNotFound when there is none.
+func (s *Service) Thumbnail(ctx context.Context, userID, id int64) ([]byte, error) {
+	b, err := store.GetJobThumbnail(ctx, s.st.R, id, userID)
+	return b, notFound(err)
+}
+
 func (s *Service) viewOf(ctx context.Context, j store.Job) (View, error) {
 	files, err := store.JobFiles(ctx, s.st.R, j.ID)
 	if err != nil {

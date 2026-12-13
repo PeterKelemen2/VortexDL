@@ -835,7 +835,7 @@
   ],
   "narrative": {
     "northStar": "Leaded Light",
-    "overview": "The interface is a leaded window. Content sits on panes of glass, and thin lines of lead separate the panes. The app has its own glass, cobalt for the place where a download starts and amber for the one primary action and for live progress. Each job pane is lit in the colours of its own thumbnail, so a person knows a download by its colour before they read its title. The lead header and the lead bars are the same dark charcoal in both themes. Only the glass and the wall behind the window change with the theme.\n\nThe system is dense and calm. It is a tool for getting files, not a media app, so the panes never show pictures, only light. Depth comes from the lead and from inset highlights on the glass, not from stacked cards that float. State changes repaint a pane where it is. The layout does not move. Progress, size and time are shown to scale: the unlit part of a running pane is the part that has not downloaded yet.\n\nThe light theme is daylight through clear glass, with the lead still dark. The dark theme is the window at night, with panes lit from inside. Both themes ship, and the user switches between them from the account menu.",
+    "overview": "The interface is a leaded window. Content sits on panes of glass, and thin lines of lead separate the panes. The app has its own glass, cobalt for the place where a download starts and amber for the one primary action and for live progress. Each job pane is lit in the colours of its own thumbnail, so a person knows a download by its colour before they read its title. The lead header and the lead bars are the same dark charcoal in both themes. Only the glass and the wall behind the window change with the theme.\n\nThe system is dense and calm. It is a tool for getting files, not a media app: a pane shows one small picture of its video, beside the title, and otherwise only light. Depth comes from the lead and from inset highlights on the glass, not from stacked cards that float. State changes repaint a pane where it is. The layout does not move. Progress, size and time are shown to scale: the unlit part of a running pane is the part that has not downloaded yet.\n\nThe light theme is daylight through clear glass, with the lead still dark. The dark theme is the window at night, with panes lit from inside. Both themes ship, and the user switches between them from the account menu.",
     "keyCharacteristics": [
       "4px lead gaps between 16px-radius panes, inside a 20px-radius lead window.",
       "Three app glasses: cobalt (start here), amber (do this, it is happening), ruby (it went wrong). Each job adds its own thumbnail glass.",
@@ -894,7 +894,7 @@
       "**Do** keep the header and bars charcoal in both themes; change only glass and wall with the theme."
     ],
     "donts": [
-      "**Don't** show thumbnails or any pictures in a job pane; the job's identity is its colour, and the app loads no remote images.",
+      "**Don't** show any picture in a job pane except its one small thumbnail (served by VortexDL itself; the app loads no remote images). The job's identity is still its colour.",
       "**Don't** put text straight on a job's colour fields without the solved frost layer.",
       "**Don't** add a fourth app hue, or use amber, cobalt or ruby as decoration.",
       "**Don't** separate panes with margins and drop shadows; outer shadows are only for floating windows.",

@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useJobsStore } from '@/stores/jobs'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
@@ -28,6 +28,9 @@ import {
   ChevronDown,
   AlertTriangle,
   Archive,
+  Folder,
+  Video,
+  Music,
 } from '@/icons'
 
 const props = defineProps({
@@ -58,12 +61,22 @@ const STAGE_LABELS = {
 
 const QUALITY_LABELS = {
   best: 'Best quality',
+  '2160p': '2160p',
   '1080p': '1080p',
   '720p': '720p',
   '480p': '480p',
   '360p': '360p',
-  audio_only: 'Audio only',
+  audio_only: 'Audio',
 }
+const AUDIO_FORMAT_LABELS = {
+  original: 'Original audio',
+  mp3: 'MP3',
+  aac: 'AAC',
+  opus: 'Opus',
+  flac: 'FLAC',
+  wav: 'WAV',
+}
+const LOSSY_AUDIO = new Set(['mp3', 'aac', 'opus'])
 
 // JobWarning: problems in a job that still finished, such as skipped playlist entries.
 // The server lists up to 20 skipped entries, then adds one warning that counts the rest.
@@ -131,9 +144,18 @@ const percent = computed(() => {
   return Math.max(0, Math.min(100, Math.round(value)))
 })
 
-const hostTarget = computed(() =>
-  isHost.value ? [props.job.destination, props.job.subfolder].filter(Boolean).join('/') : '',
+// The download's place on the server (a server-folder job only).
+const serverLocation = computed(() => store.serverLocation(props.job))
+
+const isAudio = computed(() => props.job.options?.quality === 'audio_only')
+// The small copy of the thumbnail; the icon stands in until it exists, and
+// if it can't be loaded.
+const thumbFailed = ref(false)
+watch(
+  () => props.job.has_thumbnail,
+  () => (thumbFailed.value = false),
 )
+const showThumb = computed(() => props.job.has_thumbnail && !thumbFailed.value)
 
 const status = computed(() => {
   const job = props.job
@@ -160,7 +182,7 @@ const status = computed(() => {
     }
     case 'finished':
       if (isHost.value)
-        return { label: `Saved to ${hostTarget.value}`, icon: HardDrive, tone: 'text-ok-text' }
+        return { label: `Saved to ${props.job.destination}`, icon: HardDrive, tone: 'text-ok-text' }
       if (filesGone.value) return { label: 'Expired', icon: Archive, tone: 'text-muted' }
       if (expiresSoon.value)
         return {
@@ -211,18 +233,16 @@ const totalSize = computed(() => {
 const optionsLine = computed(() => {
   const o = props.job.options || {}
   const parts = [QUALITY_LABELS[o.quality] || o.quality]
-  if (o.quality === 'audio_only') parts.push((o.audio_format || '').toUpperCase())
-  else if (o.container && o.container !== 'auto') parts.push(o.container.toUpperCase())
+  if (o.quality === 'audio_only') {
+    parts.push(AUDIO_FORMAT_LABELS[o.audio_format] || (o.audio_format || '').toUpperCase())
+    if (LOSSY_AUDIO.has(o.audio_format) && o.audio_quality && o.audio_quality !== 'best')
+      parts.push(o.audio_quality)
+  } else if (o.container && o.container !== 'auto') parts.push(o.container.toUpperCase())
   return parts.filter(Boolean).join(' · ')
 })
 
 const metaLine = computed(() =>
-  [
-    props.job.uploader,
-    optionsLine.value,
-    props.job.status === 'finished' ? totalSize.value : '',
-    isActive.value && isHost.value ? `to ${hostTarget.value}` : '',
-  ]
+  [props.job.uploader, optionsLine.value, props.job.status === 'finished' ? totalSize.value : '']
     .filter(Boolean)
     .join(' · '),
 )
@@ -320,10 +340,11 @@ const litTo = computed(() => {
   if (props.job.status === 'finished' && (isHost.value || availableCount.value > 0)) return 100
   return 0
 })
+const isLit = computed(() => isRunning.value || litTo.value > 0)
 const glass = computed(() =>
   jobGlass(props.job.palette, isDark.value, {
     failed: isFailed.value,
-    lit: isRunning.value || litTo.value > 0,
+    lit: isLit.value,
   }),
 )
 const destinationLabel = computed(() =>
@@ -356,7 +377,7 @@ async function retry() {
 async function remove() {
   let consequence = ''
   if (isHost.value && props.job.status === 'finished')
-    consequence = ` The files saved to ${hostTarget.value} stay there.`
+    consequence = ` The files saved to ${serverLocation.value} stay there.`
   else if (canDownload.value)
     consequence =
       ' Its files are deleted from the server, so save them first if you still need them.'
@@ -396,28 +417,57 @@ function download() {
     <div v-if="isRunning" class="job-unlit" :style="{ left: `${litTo}%` }" aria-hidden="true" />
 
     <div class="job-body px-4 pt-4 pb-3">
-      <div class="flex items-center justify-between gap-3 text-[0.8125rem] font-bold">
-        <p class="flex min-w-0 items-center gap-1.5" :class="status.tone">
-          <component
-            :is="status.icon"
-            class="h-4 w-4 shrink-0"
-            :class="{ spin: status.spin }"
-            aria-hidden="true"
+      <div class="flex items-start gap-3">
+        <div class="job-thumb" :class="{ 'is-quiet': !isLit }" aria-hidden="true">
+          <img
+            v-if="showThumb"
+            :src="api.jobThumbnailUrl(job.id)"
+            alt=""
+            loading="lazy"
+            decoding="async"
+            @error="thumbFailed = true"
           />
-          <span class="num truncate">{{ status.label }}</span>
-          <span v-if="isRunning && job.stage === 'downloading'" class="num">· {{ percent }}%</span>
-        </p>
-        <p v-if="timeLeft" class="num shrink-0 text-ink">{{ timeLeft }}</p>
-      </div>
+          <component :is="isAudio ? Music : Video" v-else class="h-6 w-6" />
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center justify-between gap-3 text-[0.8125rem] font-bold">
+            <p class="flex min-w-0 items-center gap-1.5" :class="status.tone">
+              <component
+                :is="status.icon"
+                class="h-4 w-4 shrink-0"
+                :class="{ spin: status.spin }"
+                aria-hidden="true"
+              />
+              <span class="num truncate">{{ status.label }}</span>
+              <span v-if="isRunning && job.stage === 'downloading'" class="num"
+                >· {{ percent }}%</span
+              >
+            </p>
+            <p v-if="timeLeft" class="num shrink-0 text-ink">{{ timeLeft }}</p>
+          </div>
 
-      <h3
-        :id="`job-${job.id}-title`"
-        class="mt-1 line-clamp-2 text-base leading-snug font-bold wrap-break-word text-ink"
-        :title="title"
-      >
-        {{ title }}
-      </h3>
-      <p v-if="metaLine" class="num mt-0.5 truncate text-[0.8125rem] text-muted">{{ metaLine }}</p>
+          <h3
+            :id="`job-${job.id}-title`"
+            class="mt-1 line-clamp-2 text-base leading-snug font-bold wrap-break-word text-ink"
+            :title="title"
+          >
+            {{ title }}
+          </h3>
+          <p v-if="metaLine" class="num mt-0.5 truncate text-[0.8125rem] text-muted">
+            {{ metaLine }}
+          </p>
+          <p
+            v-if="isHost"
+            class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.8125rem] text-muted"
+            :title="serverLocation"
+          >
+            <Folder class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span class="sr-only">{{ destinationLabel }}</span>
+            <!-- Cut from the start, so the file or folder name stays visible. -->
+            <span class="truncate text-left [direction:rtl]"><bdi>{{ serverLocation }}</bdi></span>
+          </p>
+        </div>
+      </div>
 
       <div v-if="isActive" class="mt-3">
         <div
@@ -538,7 +588,7 @@ function download() {
           <dt class="text-muted">Options</dt>
           <dd class="text-ink">{{ optionsLine || '—' }}</dd>
           <dt class="text-muted">{{ destinationLabel }}</dt>
-          <dd class="truncate text-ink">{{ isHost ? hostTarget : 'This device' }}</dd>
+          <dd class="text-ink wrap-break-word">{{ isHost ? serverLocation : 'This device' }}</dd>
           <template v-if="job.duration_seconds">
             <dt class="text-muted">Length</dt>
             <dd class="num text-ink">{{ formatDuration(job.duration_seconds) }}</dd>

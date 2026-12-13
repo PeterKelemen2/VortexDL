@@ -40,8 +40,8 @@ func TestFreshDatabaseMigrates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 7 {
-		t.Fatalf("applied %d migrations, want 7", len(applied))
+	if len(applied) != 8 {
+		t.Fatalf("applied %d migrations, want 8", len(applied))
 	}
 	if n := count(t, st, `SELECT count(*) FROM roles WHERE name IN ('admin','user')`); n != 2 {
 		t.Fatalf("roles seeded: %d, want 2", n)
@@ -86,8 +86,8 @@ func TestMigrationHistoryKeepsGooseFormat(t *testing.T) {
 		got = append(got, v)
 	}
 	rows.Close()
-	if fmt.Sprint(got) != "[0 1 2 3 4 5 6 7]" {
-		t.Fatalf("history versions = %v, want goose's 0 row, then 1..7", got)
+	if fmt.Sprint(got) != "[0 1 2 3 4 5 6 7 8]" {
+		t.Fatalf("history versions = %v, want goose's 0 row, then 1..8", got)
 	}
 
 	states, err := st.MigrationStatus(ctx)
@@ -102,17 +102,17 @@ func TestMigrationHistoryKeepsGooseFormat(t *testing.T) {
 
 	// Older goose versions recorded a down migration as a row with
 	// is_applied = 0; the latest row for a version decides.
-	if _, err := st.W.ExecContext(ctx, `INSERT INTO goose_db_version (version_id, is_applied) VALUES (7, 0)`); err != nil {
+	if _, err := st.W.ExecContext(ctx, `INSERT INTO goose_db_version (version_id, is_applied) VALUES (8, 0)`); err != nil {
 		t.Fatal(err)
 	}
 	if pending, err := st.HasPendingMigrations(ctx); err != nil || !pending {
-		t.Fatalf("after a down row for 7: HasPendingMigrations = %v, %v; want true", pending, err)
+		t.Fatalf("after a down row for 8: HasPendingMigrations = %v, %v; want true", pending, err)
 	}
-	if _, err := st.W.ExecContext(ctx, `INSERT INTO goose_db_version (version_id, is_applied) VALUES (7, 1)`); err != nil {
+	if _, err := st.W.ExecContext(ctx, `INSERT INTO goose_db_version (version_id, is_applied) VALUES (8, 1)`); err != nil {
 		t.Fatal(err)
 	}
 	if pending, err := st.HasPendingMigrations(ctx); err != nil || pending {
-		t.Fatalf("after 7 is applied again: HasPendingMigrations = %v, %v; want false", pending, err)
+		t.Fatalf("after 8 is applied again: HasPendingMigrations = %v, %v; want false", pending, err)
 	}
 }
 

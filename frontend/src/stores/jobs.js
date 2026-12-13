@@ -31,6 +31,10 @@ export const useJobsStore = defineStore(() => {
   const sseConnected = ref(false)
   // Device storage and its limits (GET /jobs/usage); null until loaded.
   const usage = ref(null)
+  // Host destinations (GET /destinations, admins only), for the Save to
+  // choice and the server paths on job panes; null until loaded.
+  const destinations = ref(null)
+  let destinationsRequest = null
   // The latest job that finished or failed while the page was open, for the
   // screen-reader announcement in the job list.
   const announcement = ref('')
@@ -79,6 +83,32 @@ export const useJobsStore = defineStore(() => {
     } catch {
       // Not essential: the bar just leaves the storage line out.
     }
+  }
+
+  // Loads the destinations once; later calls reuse them unless refresh is
+  // set (free space changes). Errors are thrown to the caller.
+  function fetchDestinations(refresh = false) {
+    if (destinations.value && !refresh) return Promise.resolve(destinations.value)
+    destinationsRequest ??= api
+      .listDestinations()
+      .then((list) => (destinations.value = list ?? []))
+      .finally(() => (destinationsRequest = null))
+    return destinationsRequest
+  }
+
+  // Where a host job's download is on the server: the file itself when
+  // there is one, otherwise the folder (a playlist's own folder once it has
+  // finished). An absolute path when the destination's path is known, else
+  // the destination name and the path inside it.
+  function serverLocation(job) {
+    if (!job || job.destination === 'device') return ''
+    const files = job.files ?? []
+    const first = files[0]?.relative_path
+    let inside = job.subfolder ?? ''
+    if (first) inside = files.length === 1 ? first : first.split('/').slice(0, -1).join('/')
+    const root = destinations.value?.find((d) => d.name === job.destination)?.path
+    if (!root) return [job.destination, inside].filter(Boolean).join('/')
+    return inside ? `${root.replace(/\/+$/, '')}/${inside}` : root
   }
 
   async function startDownload(payload) {
@@ -293,6 +323,7 @@ export const useJobsStore = defineStore(() => {
     jobs.value = []
     total.value = 0
     usage.value = null
+    destinations.value = null
     announcement.value = ''
     page.value = 1
     statusFilter.value = ''
@@ -308,6 +339,9 @@ export const useJobsStore = defineStore(() => {
     loading,
     sseConnected,
     usage,
+    destinations,
+    fetchDestinations,
+    serverLocation,
     announcement,
     autoDownload,
     setAutoDownload,

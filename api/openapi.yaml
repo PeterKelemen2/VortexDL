@@ -694,6 +694,33 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /jobs/{job_id}/thumbnail:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [jobs]
+      operationId: getJobThumbnail
+      summary: A small copy of the job's thumbnail
+      description: |
+        A JPEG of at most 320×320 pixels, re-encoded from the thumbnail yt-dlp saved (the first entry's for a playlist), with no metadata. It exists when `Job.has_thumbnail` is true, from the moment the palette is set. Served with an `ETag` and `Cache-Control: private, no-cache`, because a retried job can get a new one under the same URL.
+      responses:
+        "200":
+          description: The image
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            image/jpeg:
+              schema: { type: string, contentMediaType: image/jpeg }
+        "304":
+          description: Not modified (`If-None-Match`)
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: "`not_found`: no such job of the caller's, or it has no thumbnail"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   # -------------------------------------------------------------- events
   /events:
     get:
@@ -1529,11 +1556,17 @@ components:
     # ----------------------------------------------------------------- jobs
     Quality:
       type: string
-      enum: [best, 1080p, 720p, 480p, 360p, audio_only]
+      enum: [best, 2160p, 1080p, 720p, 480p, 360p, audio_only]
+      description: The highest video height to download (the best available up to it), or `audio_only` to extract the audio.
     AudioFormat:
       type: string
-      enum: [mp3, aac, flac, opus, wav]
-      description: Used only when `quality` is `audio_only`.
+      enum: [original, mp3, aac, opus, flac, wav]
+      description: Used only when `quality` is `audio_only`. `original` keeps the site's own audio stream without converting it.
+    AudioQuality:
+      type: string
+      enum: [best, 320k, 256k, 192k, 128k]
+      description: |
+        The bitrate of a converted lossy file (`mp3`, `aac`, `opus`); ignored for the other formats, and when the source is already in the chosen codec (it is copied). `best` is the highest VBR level for MP3 and AAC and 192 kbit/s for Opus.
     Container:
       type: string
       enum: [auto, mp4, mkv, webm]
@@ -1555,6 +1588,7 @@ components:
       properties:
         quality: { $ref: "#/components/schemas/Quality", default: best }
         audio_format: { $ref: "#/components/schemas/AudioFormat", default: mp3 }
+        audio_quality: { $ref: "#/components/schemas/AudioQuality", default: best }
         container: { $ref: "#/components/schemas/Container", default: auto }
         embed_subtitles: { type: boolean, default: false }
         embed_metadata:
@@ -1653,7 +1687,7 @@ components:
         message: { type: string }
     Job:
       type: object
-      required: [id, status, stage, url, options, destination, subfolder, progress, title, uploader, duration_seconds, source_url, palette, files, files_expire_at, error, warnings, ytdlp_version, created_at, started_at, finished_at]
+      required: [id, status, stage, url, options, destination, subfolder, progress, title, uploader, duration_seconds, source_url, palette, has_thumbnail, files, files_expire_at, error, warnings, ytdlp_version, created_at, started_at, finished_at]
       additionalProperties: false
       properties:
         id: { type: integer }
@@ -1682,6 +1716,9 @@ components:
             job keeps its palette until the new run reads a thumbnail. Empty
             when unknown: before the thumbnail is read, when there is none or
             it can't be read, and for jobs from before this field existed.
+        has_thumbnail:
+          type: boolean
+          description: True once a small copy of the thumbnail is stored (set together with the palette). Get it from `GET /jobs/{job_id}/thumbnail`.
         files:
           type: array
           items: { $ref: "#/components/schemas/JobFile" }

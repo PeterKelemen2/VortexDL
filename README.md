@@ -20,7 +20,7 @@ The HTTP API is described in [`api/openapi.yaml`](api/openapi.yaml). The design 
 
 **Downloads**
 - Any URL yt-dlp supports, a single video or a whole playlist.
-- Quality (best, 1080p, 720p, 480p, 360p, audio only), audio format (MP3, AAC, FLAC, Opus, WAV) and container (MP4, MKV, WebM).
+- Video or audio. Video: quality (best, 2160p, 1080p, 720p, 480p, 360p) and container (MP4, MKV, WebM). Audio: format (original, MP3, AAC, Opus, FLAC, WAV) and bitrate (best, 320k, 256k, 192k, 128k).
 - Optional embedded subtitles, metadata and thumbnail.
 - Live progress over Server-Sent Events. Cancel, retry and delete jobs.
 - **To your device:** finished files wait on the server for 24 h (configurable) and download as one file or a zip. Each user has a quota.

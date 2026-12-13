@@ -167,3 +167,30 @@ func TestPaletteRejects(t *testing.T) {
 		t.Fatalf("canceled: %v", err)
 	}
 }
+
+func TestCover(t *testing.T) {
+	brick, navy := color.RGBA{0xc8, 0x3c, 0x28, 255}, color.RGBA{0x28, 0x50, 0xb4, 255}
+	for _, tc := range []struct {
+		w, h, wantW, wantH int
+	}{
+		{1280, 720, 320, 180},  // a video thumbnail
+		{1000, 1000, 320, 320}, // an album cover
+		{720, 1280, 180, 320},  // a vertical video
+		{160, 90, 160, 90},     // never enlarged
+	} {
+		p, img, err := Cover(context.Background(), bytes.NewReader(encodePNG(t, split(tc.w, tc.h, 0.75, brick, navy))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p) != 2 || img.ContentType != "image/jpeg" || img.Width != tc.wantW || img.Height != tc.wantH {
+			t.Fatalf("%d×%d: palette %v, %s %d×%d", tc.w, tc.h, p, img.ContentType, img.Width, img.Height)
+		}
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(img.Data))
+		if err != nil || format != "jpeg" || cfg.Width != tc.wantW || cfg.Height != tc.wantH {
+			t.Fatalf("%d×%d: decoded %v %s %v", tc.w, tc.h, cfg, format, err)
+		}
+	}
+	if _, _, err := Cover(context.Background(), bytes.NewReader([]byte("not an image"))); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("garbage: %v", err)
+	}
+}

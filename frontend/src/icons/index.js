@@ -296,6 +296,13 @@ export const Moon = icon([
   ],
 ])
 
+// music
+export const Music = icon([
+  ['path', { d: 'M9 18V5l12-2v13' }],
+  ['circle', { cx: '6', cy: '18', r: '3' }],
+  ['circle', { cx: '18', cy: '16', r: '3' }],
+])
+
 // pencil
 export const Pencil = icon([
   [
@@ -419,6 +426,12 @@ export const Users = icon([
   ['path', { d: 'M16 3.128a4 4 0 0 1 0 7.744' }],
   ['path', { d: 'M22 21v-2a4 4 0 0 0-3-3.87' }],
   ['circle', { cx: '9', cy: '7', r: '4' }],
+])
+
+// video
+export const Video = icon([
+  ['path', { d: 'm16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5' }],
+  ['rect', { x: '2', y: '6', width: '14', height: '12', rx: '2' }],
 ])
 
 // x

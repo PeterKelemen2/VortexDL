@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/draw"
+	"image/jpeg"
 	"io"
 	"math"
 	"slices"
@@ -43,30 +45,76 @@ const (
 // image. The result is never nil; a fully transparent image has no colours.
 // The same image always gives the same palette.
 func Palette(ctx context.Context, r io.Reader) ([]string, error) {
+	palette, _, err := cover(ctx, r, false)
+	return palette, err
+}
+
+// Cover reads a thumbnail like Palette and returns its palette and a small
+// JPEG copy of it, at most CoverWidth×CoverHeight with its aspect ratio
+// kept. The copy is re-encoded, so it carries no metadata.
+func Cover(ctx context.Context, r io.Reader) ([]string, Image, error) {
+	return cover(ctx, r, true)
+}
+
+func cover(ctx context.Context, r io.Reader, withImage bool) ([]string, Image, error) {
 	lim := paletteLimits
 	data, err := readLimited(r, lim.MaxBytes)
 	if err != nil {
-		return nil, err
+		return nil, Image{}, err
 	}
 	f, err := sniff(data)
 	if err != nil {
-		return nil, err
+		return nil, Image{}, err
 	}
 	if err := checkConfig(f, data, lim); err != nil {
-		return nil, err
+		return nil, Image{}, err
 	}
 	if f == formatWebP && webpAnimated(data) {
-		return nil, fmt.Errorf("%w: animated WebP", ErrUnsupported)
+		return nil, Image{}, fmt.Errorf("%w: animated WebP", ErrUnsupported)
 	}
 	if err := acquire(ctx); err != nil {
-		return nil, err
+		return nil, Image{}, err
 	}
 	defer release()
 	img, err := f.decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		return nil, Image{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
-	return paletteOf(samplePixels(img)), nil
+	palette := paletteOf(samplePixels(img))
+	if !withImage {
+		return palette, Image{}, nil
+	}
+	small, err := coverImage(img)
+	return palette, small, err
+}
+
+// The largest size of the copy Cover returns: twice the size the job list
+// shows it at, for high-density screens.
+const (
+	CoverWidth  = 320
+	CoverHeight = 320
+)
+
+// coverQuality is enough for a picture shown at half its size.
+const coverQuality = 80
+
+func coverImage(img image.Image) (Image, error) {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return Image{}, ErrUnsupported
+	}
+	scale := min(1, float64(CoverWidth)/float64(w), float64(CoverHeight)/float64(h))
+	dw, dh := max(1, int(math.Round(float64(w)*scale))), max(1, int(math.Round(float64(h)*scale)))
+	// JPEG has no alpha: transparent parts become white, not black.
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, b, xdraw.Over, nil)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: coverQuality}); err != nil {
+		return Image{}, fmt.Errorf("media: encode jpeg: %w", err)
+	}
+	return Image{Data: buf.Bytes(), ContentType: "image/jpeg", Ext: ".jpg", Width: dw, Height: dh}, nil
 }
 
 type rgb struct{ r, g, b uint8 }

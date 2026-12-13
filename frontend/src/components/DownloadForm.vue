@@ -6,7 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
 import DownloadParams from '@/components/DownloadParams.vue'
 import DestinationSelector from '@/components/DestinationSelector.vue'
-import { Download, Loader2, ClipboardPaste, AlertCircle } from '@/icons'
+import { Download, Loader2, ClipboardPaste, AlertCircle, Video, Music } from '@/icons'
 
 const store = useJobsStore()
 const auth = useAuthStore()
@@ -21,6 +21,8 @@ watch(url, () => (urlError.value = ''))
 const submitting = ref(false)
 
 const PARAMS_KEY = 'dl_params'
+// The last video quality, so switching to Audio and back keeps it.
+const VIDEO_QUALITY_KEY = 'dl_video_quality'
 // Each admin's last destination choice (regular users always download to their device).
 const destinationKey = computed(() => `dl_destination:${auth.user?.id ?? 'anon'}`)
 
@@ -29,6 +31,7 @@ const destinationKey = computed(() => `dl_destination:${auth.user?.id ?? 'anon'}
 const defaultParams = () => ({
   quality: 'best',
   audio_format: 'mp3',
+  audio_quality: 'best',
   container: 'auto',
   embed_subtitles: false,
   embed_metadata: false,
@@ -99,21 +102,39 @@ watch(
   { deep: true },
 )
 
-const QUALITIES = [
+const MEDIA_TYPES = [
+  { value: 'video', label: 'Video', icon: Video },
+  { value: 'audio', label: 'Audio', icon: Music },
+]
+const VIDEO_QUALITIES = [
   { value: 'best', label: 'Best', title: 'Best available' },
-  { value: '1080p', label: '1080', title: '1080p' },
-  { value: '720p', label: '720', title: '720p' },
-  { value: '480p', label: '480', title: '480p' },
-  { value: '360p', label: '360', title: '360p' },
-  { value: 'audio_only', label: 'Audio', title: 'Audio only' },
+  { value: '2160p', label: '2160p', title: '2160p (4K)' },
+  { value: '1080p', label: '1080p', title: '1080p' },
+  { value: '720p', label: '720p', title: '720p' },
+  { value: '480p', label: '480p', title: '480p' },
+  { value: '360p', label: '360p', title: '360p' },
+]
+const AUDIO_QUALITIES = [
+  { value: 'best', label: 'Best', title: 'Best quality' },
+  { value: '320k', label: '320k', title: '320 kbit/s' },
+  { value: '256k', label: '256k', title: '256 kbit/s' },
+  { value: '192k', label: '192k', title: '192 kbit/s' },
+  { value: '128k', label: '128k', title: '128 kbit/s' },
 ]
 const AUDIO_FORMATS = [
+  {
+    value: 'original',
+    label: 'Original',
+    hint: 'The site’s own audio, not converted, so nothing is lost. Usually Opus or AAC.',
+  },
   { value: 'mp3', label: 'MP3', hint: 'Plays on everything.' },
-  { value: 'aac', label: 'AAC', hint: 'Smaller than MP3 at the same quality.' },
-  { value: 'flac', label: 'FLAC', hint: 'Lossless, so the files are large.' },
+  { value: 'aac', label: 'AAC (M4A)', hint: 'Smaller than MP3 at the same quality.' },
   { value: 'opus', label: 'Opus', hint: 'Small and clear; some older players can’t play it.' },
+  { value: 'flac', label: 'FLAC', hint: 'Lossless, so the files are large.' },
   { value: 'wav', label: 'WAV', hint: 'Uncompressed: very large files.' },
 ]
+// Only these are encoded at a bitrate; the others keep the source as it is.
+const LOSSY_AUDIO = new Set(['mp3', 'aac', 'opus'])
 const CONTAINERS = [
   {
     value: 'auto',
@@ -124,7 +145,38 @@ const CONTAINERS = [
   { value: 'mkv', label: 'MKV', hint: 'Keeps every audio and subtitle track. For media players.' },
   { value: 'webm', label: 'WebM', hint: 'For browsers; some TVs and Apple devices can’t play it.' },
 ]
-const isAudioOnly = computed(() => params.quality === 'audio_only')
+function loadVideoQuality() {
+  try {
+    const saved = localStorage.getItem(VIDEO_QUALITY_KEY)
+    if (VIDEO_QUALITIES.some((q) => q.value === saved)) return saved
+  } catch {
+    // storage unavailable
+  }
+  return 'best'
+}
+const videoQuality = ref(params.quality === 'audio_only' ? loadVideoQuality() : params.quality)
+watch(
+  () => params.quality,
+  (q) => {
+    if (q === 'audio_only') return
+    videoQuality.value = q
+    try {
+      localStorage.setItem(VIDEO_QUALITY_KEY, q)
+    } catch {
+      // storage unavailable
+    }
+  },
+  { immediate: true },
+)
+// Video or Audio. Audio is quality "audio_only" in the API.
+const mediaType = computed({
+  get: () => (params.quality === 'audio_only' ? 'audio' : 'video'),
+  set: (type) => {
+    params.quality = type === 'audio' ? 'audio_only' : videoQuality.value
+  },
+})
+const isAudioOnly = computed(() => mediaType.value === 'audio')
+const usesBitrate = computed(() => LOSSY_AUDIO.has(params.audio_format))
 const formatHint = computed(() =>
   isAudioOnly.value
     ? AUDIO_FORMATS.find((o) => o.value === params.audio_format)?.hint
@@ -290,14 +342,49 @@ async function submit() {
     </div>
 
     <fieldset>
-      <legend class="mb-1.5 text-[0.8125rem] font-semibold text-form-ink">Quality</legend>
-      <div class="seg">
-        <label v-for="q in QUALITIES" :key="q.value" :title="q.title">
-          <input v-model="params.quality" type="radio" name="quality" :value="q.value" />
-          <span aria-hidden="true">{{ q.label }}</span>
-          <span class="sr-only">{{ q.title }}</span>
+      <legend class="sr-only">Download</legend>
+      <div class="seg seg-lg">
+        <label v-for="t in MEDIA_TYPES" :key="t.value">
+          <input v-model="mediaType" type="radio" name="media-type" :value="t.value" />
+          <component :is="t.icon" class="h-4.5 w-4.5" aria-hidden="true" />
+          {{ t.label }}
         </label>
       </div>
+    </fieldset>
+
+    <fieldset v-if="!isAudioOnly">
+      <legend class="mb-1.5 text-[0.8125rem] font-semibold text-form-ink">Quality</legend>
+      <div class="seg">
+        <label v-for="q in VIDEO_QUALITIES" :key="q.value" :title="q.title">
+          <input v-model="params.quality" type="radio" name="quality" :value="q.value" />
+          {{ q.label }}
+        </label>
+      </div>
+    </fieldset>
+    <fieldset
+      v-else
+      :disabled="!usesBitrate"
+      :aria-describedby="usesBitrate ? undefined : 'download-bitrate-hint'"
+    >
+      <legend class="mb-1.5 text-[0.8125rem] font-semibold text-form-ink">Bitrate</legend>
+      <div class="seg">
+        <label v-for="q in AUDIO_QUALITIES" :key="q.value" :title="q.title">
+          <input
+            v-model="params.audio_quality"
+            type="radio"
+            name="audio-quality"
+            :value="q.value"
+          />
+          {{ q.label }}
+        </label>
+      </div>
+      <p
+        v-if="!usesBitrate"
+        id="download-bitrate-hint"
+        class="mt-1 text-[0.8125rem] text-pretty text-form-muted"
+      >
+        Only MP3, AAC and Opus are encoded at a bitrate.
+      </p>
     </fieldset>
 
     <div

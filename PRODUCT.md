@@ -28,7 +28,7 @@ It runs on your own server, for the people in your home: no ads, no accounts wit
 
 ## Capabilities and Constraints
 
-- Download options: quality (best, 1080p, 720p, 480p, 360p, audio only), audio format (MP3, AAC, FLAC, Opus, WAV), container (MP4, MKV, WebM), optional embedded subtitles, metadata and thumbnail.
+- Download options: video or audio; for video a quality (best, 2160p, 1080p, 720p, 480p, 360p) and container (MP4, MKV, WebM); for audio a format (original, MP3, AAC, Opus, FLAC, WAV) and bitrate (best, 320k, 256k, 192k, 128k), optional embedded subtitles, metadata and thumbnail.
 - Job states: queued (including "Waiting for yt-dlp setup"), running (downloading, processing, moving to folder), finished (possibly with warnings such as skipped playlist entries), failed, canceled. Cancel, retry, delete.
 - Accounts: cookie sessions, session list with sign-out, admin password reset, profile photos. No email, no 2FA.
 - Decided (2026-12-12, not built yet): each job gets an identity from its thumbnail's colours. The server reads the thumbnail that yt-dlp reports, extracts a few colours, and sends them with the job; the UI shows them as a low-opacity field behind the item. Text contrast must not suffer. The UI still loads no remote images.
@@ -43,7 +43,7 @@ It runs on your own server, for the people in your home: no ads, no accounts wit
 
 ## Evidence on Hand
 
-- No thumbnails or media previews are fetched by the UI today; job titles, URLs, sizes, durations and file lists are the real content.
+- Decided (2026-12-13, 0.2.1): each job shows a small copy of its thumbnail beside the title. The server keeps a re-encoded JPEG of the thumbnail it already reads for the colours and serves it itself, so the UI still loads no remote images. Server-folder jobs show where they were saved on the server.
 - No testimonials, user counts or benchmarks exist. Do not invent any.
 
 ## Product Principles

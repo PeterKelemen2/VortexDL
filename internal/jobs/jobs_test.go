@@ -249,8 +249,18 @@ func TestPaletteDuringDownload(t *testing.T) {
 	}
 	// Stored, not only sent.
 	j, err := store.GetJob(context.Background(), e.st.R, v.ID)
-	if err != nil || j.Palette.String != `["#c83c28","#2850b4"]` {
-		t.Fatalf("stored palette %q %v", j.Palette.String, err)
+	if err != nil || j.Palette.String != `["#c83c28","#2850b4"]` || !j.HasThumbnail {
+		t.Fatalf("stored palette %q, thumbnail %v, %v", j.Palette.String, j.HasThumbnail, err)
+	}
+	if !v.HasThumbnail {
+		t.Fatal("finished job without has_thumbnail")
+	}
+	b, err := e.svc.Thumbnail(context.Background(), e.userID, v.ID)
+	if err != nil || !bytes.HasPrefix(b, []byte{0xFF, 0xD8, 0xFF}) {
+		t.Fatalf("thumbnail: %d bytes, %v", len(b), err)
+	}
+	if _, err := e.svc.Thumbnail(context.Background(), e.addUser("mallory"), v.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another user read the thumbnail: %v", err)
 	}
 }
 
@@ -261,8 +271,11 @@ func TestBadThumbnailLeavesPaletteEmpty(t *testing.T) {
 	if v.Status != "finished" || len(v.Files) != 1 || v.Files[0].Name != "Fake Video.mp4" {
 		t.Fatalf("job: %s %+v %+v", v.Status, v.Error, v.Files)
 	}
-	if v.Palette == nil || len(v.Palette) != 0 {
-		t.Fatalf("palette: %#v, want an empty list", v.Palette)
+	if v.Palette == nil || len(v.Palette) != 0 || v.HasThumbnail {
+		t.Fatalf("palette: %#v, thumbnail %v, want neither", v.Palette, v.HasThumbnail)
+	}
+	if _, err := e.svc.Thumbnail(context.Background(), e.userID, v.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("thumbnail of a job without one: %v", err)
 	}
 	e.waitIdle(v.ID)
 	if _, err := os.Stat(e.svc.thumbnailDir(v.ID)); !os.IsNotExist(err) {

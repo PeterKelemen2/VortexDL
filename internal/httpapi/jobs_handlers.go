@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"mime"
 	"net/http"
@@ -26,6 +29,7 @@ func (h *handlers) jobRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /jobs/{job_id}/retry", h.user(h.retryJob))
 	mux.HandleFunc("GET /jobs/{job_id}/files/{index}", h.user(h.downloadJobFile))
 	mux.HandleFunc("GET /jobs/{job_id}/archive", h.user(h.downloadJobArchive))
+	mux.HandleFunc("GET /jobs/{job_id}/thumbnail", h.user(h.jobThumbnail))
 	mux.HandleFunc("GET /events", h.user(h.events))
 
 	mux.HandleFunc("GET /destinations", h.admin(h.listDestinations))
@@ -274,6 +278,31 @@ func (h *handlers) downloadJobFile(w http.ResponseWriter, r *http.Request, p *au
 	fileHeaders(w, servedType(f.MediaType), f.Name)
 	// ServeContent handles Range (resumable downloads) and conditional requests.
 	http.ServeContent(w, r, "", f.ModTime, f.File)
+}
+
+// jobThumbnail serves the small JPEG copy of a job's thumbnail. A retried
+// job can get a new one under the same URL, so the browser revalidates it
+// (ETag) instead of caching it for a time.
+func (h *handlers) jobThumbnail(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	id, ok := pathID(r, "job_id")
+	if !ok {
+		h.jobError(w, r, jobs.ErrNotFound)
+		return
+	}
+	b, err := h.deps.Jobs.Thumbnail(r.Context(), p.User.ID, id)
+	if err != nil {
+		h.jobError(w, r, err)
+		return
+	}
+	sum := sha256.Sum256(b)
+	hd := w.Header()
+	hd.Set("Content-Type", "image/jpeg")
+	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Cache-Control", "private, no-cache")
+	hd.Set("ETag", `"`+hex.EncodeToString(sum[:12])+`"`)
+	// Opened directly as a page, the image can't run anything.
+	hd.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
 }
 
 func (h *handlers) downloadJobArchive(w http.ResponseWriter, r *http.Request, p *auth.Principal) {

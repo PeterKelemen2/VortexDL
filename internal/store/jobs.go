@@ -44,6 +44,9 @@ type Job struct {
 	// Palette is a JSON array of "#rrggbb" colours from the thumbnail, or
 	// NULL when unknown.
 	Palette sql.NullString
+	// HasThumbnail reports whether a copy of the thumbnail is stored. The
+	// image itself is read only by GetJobThumbnail.
+	HasThumbnail bool
 }
 
 // Terminal reports whether the job has stopped for good.
@@ -62,12 +65,13 @@ type JobFile struct {
 }
 
 const jobCols = `id, user_id, status, payload, result, error, error_code, progress, destination,
-	subfolder, ytdlp_version, created_at, started_at, finished_at, files_expire_at, files_deleted_at, stage, palette`
+	subfolder, ytdlp_version, created_at, started_at, finished_at, files_expire_at, files_deleted_at, stage, palette,
+	thumbnail IS NOT NULL`
 
 func jobDest(j *Job) []any {
 	return []any{&j.ID, &j.UserID, &j.Status, &j.Payload, &j.Result, &j.Error, &j.ErrorCode, &j.Progress,
 		&j.Destination, &j.Subfolder, &j.YtdlpVersion, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
-		&j.FilesExpireAt, &j.FilesDeletedAt, &j.Stage, &j.Palette}
+		&j.FilesExpireAt, &j.FilesDeletedAt, &j.Stage, &j.Palette, &j.HasThumbnail}
 }
 
 func scanJobs(rows *sql.Rows) ([]Job, error) {
@@ -207,10 +211,24 @@ func SetJobYtdlpVersion(ctx context.Context, q Querier, id int64, version string
 	return err
 }
 
-// SetJobPalette stores the colours of a running job's thumbnail (a JSON
-// array). It returns ErrNotFound if the job is no longer running.
-func SetJobPalette(ctx context.Context, q Querier, id int64, palette string) error {
-	return execOne(ctx, q, `UPDATE jobs SET palette = ? WHERE id = ? AND status = 'running'`, palette, id)
+// SetJobCover stores the colours of a running job's thumbnail (a JSON
+// array, or "" to keep the stored ones) and a small JPEG copy of it. It
+// returns ErrNotFound if the job is no longer running.
+func SetJobCover(ctx context.Context, q Querier, id int64, palette string, thumbnail []byte) error {
+	return execOne(ctx, q, `UPDATE jobs SET palette = coalesce(?, palette), thumbnail = ?
+		WHERE id = ? AND status = 'running'`, nullString(palette), thumbnail, id)
+}
+
+// GetJobThumbnail returns the stored thumbnail copy of userID's job, or
+// ErrNotFound when the job doesn't exist, isn't theirs or has none.
+func GetJobThumbnail(ctx context.Context, q Querier, id, userID int64) ([]byte, error) {
+	var b []byte
+	err := q.QueryRowContext(ctx, `SELECT thumbnail FROM jobs WHERE id = ? AND user_id = ? AND thumbnail IS NOT NULL`,
+		id, userID).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return b, err
 }
 
 // JobOutcome is what a finished job stores.

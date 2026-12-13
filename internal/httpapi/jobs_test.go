@@ -112,6 +112,21 @@ func TestJobLifecycleHTTP(t *testing.T) {
 		t.Fatalf("archive: %v %v", err, res.Header)
 	}
 
+	// The thumbnail copy, revalidated by ETag.
+	if j["has_thumbnail"] != true {
+		t.Fatalf("has_thumbnail: %v", j)
+	}
+	res = bob.raw("GET", "/jobs/"+jsonNum(id)+"/thumbnail", nil)
+	body, _ = io.ReadAll(res.Body)
+	etag := res.Header.Get("ETag")
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/jpeg" || !bytes.HasPrefix(body, []byte{0xFF, 0xD8, 0xFF}) ||
+		etag == "" || res.Header.Get("Cache-Control") != "private, no-cache" || !strings.Contains(res.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("thumbnail: %d %v", res.StatusCode, res.Header)
+	}
+	if res = bob.raw("GET", "/jobs/"+jsonNum(id)+"/thumbnail", map[string]string{"If-None-Match": etag}); res.StatusCode != 304 {
+		t.Fatalf("thumbnail revalidation: %d", res.StatusCode)
+	}
+
 	// Lists, filters and other users.
 	var page jobPage
 	if err := json.Unmarshal(bob.must(200, "GET", "/jobs?status=finished&page_size=5", nil).raw, &page); err != nil || page.Total != 1 || page.PageSize != 5 || len(page.Items) != 1 {
@@ -136,7 +151,7 @@ func TestJobIsolationAndDestinations(t *testing.T) {
 	r := admin.must(202, "POST", "/jobs/downloads", map[string]any{"url": "https://media.example/ok"})
 	id := jsonNum(r.body["id"].(float64))
 	admin.waitJob(r.body["id"].(float64), done)
-	for _, path := range []string{"/jobs/" + id, "/jobs/" + id + "/files/0", "/jobs/" + id + "/archive"} {
+	for _, path := range []string{"/jobs/" + id, "/jobs/" + id + "/files/0", "/jobs/" + id + "/archive", "/jobs/" + id + "/thumbnail"} {
 		if r := bob.do("GET", path, nil); r.status != 404 {
 			t.Errorf("bob GET %s: %d", path, r.status)
 		}

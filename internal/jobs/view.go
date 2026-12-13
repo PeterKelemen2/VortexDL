@@ -28,7 +28,9 @@ type View struct {
 	SourceURL       *string       `json:"source_url"`
 	// Palette holds up to 4 "#rrggbb" colours from the thumbnail, the most
 	// representative first. Empty while unknown.
-	Palette       []string      `json:"palette"`
+	Palette []string `json:"palette"`
+	// HasThumbnail: GET /jobs/{id}/thumbnail serves a small copy of it.
+	HasThumbnail  bool          `json:"has_thumbnail"`
 	Files         []FileView    `json:"files"`
 	FilesExpireAt *time.Time    `json:"files_expire_at"`
 	Error         *ErrorView    `json:"error"`
@@ -196,6 +198,7 @@ func view(j store.Job, files []store.JobFile, lv *live, now time.Time) View {
 		Files:        []FileView{},
 		Warnings:     []WarningView{},
 		Palette:      decodePalette(j.Palette),
+		HasThumbnail: j.HasThumbnail,
 		YtdlpVersion: strPtr(j.YtdlpVersion.String),
 		CreatedAt:    j.CreatedAt.UTC(),
 		StartedAt:    optTime(j.StartedAt),
