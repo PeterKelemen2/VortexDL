@@ -8,10 +8,10 @@ import JobQueue from '@/components/JobQueue.vue'
 const store = useJobsStore()
 const auth = useAuthStore()
 
-// The SSE connection lives in App.vue for the whole session; its `ready`
-// event reloads the list too.
+// The SSE connection lives in App.vue for the whole session. On page load
+// its `ready` event loads the list; coming back from another page, this does.
 onMounted(() => {
-  store.fetchJobs().catch(() => {})
+  store.loadJobs().catch(() => {})
 })
 </script>
 

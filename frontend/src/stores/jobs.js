@@ -60,6 +60,13 @@ export const useJobsStore = defineStore(() => {
   // Reconnect backoff bounds (milliseconds).
   const SSE_BASE_DELAY = 1000
   const SSE_MAX_DELAY = 30000
+  // True once the current stream has sent `ready` (and so loaded the list).
+  let streamReady = false
+  // While a page waits for `ready` to load the list: the timer that loads it
+  // anyway if `ready` doesn't come, for example behind a proxy that buffers
+  // the stream.
+  let deferredLoad = null
+  const READY_WAIT = 3000
 
   async function fetchJobs() {
     loading.value = true
@@ -75,6 +82,31 @@ export const useJobsStore = defineStore(() => {
       loading.value = false
     }
     fetchUsage()
+  }
+
+  // Loads the list for a page that just opened. A stream that is still
+  // opening loads it on `ready`, which has to happen after the stream is
+  // subscribed so no update falls in between; loading it here too would
+  // only send the same request twice.
+  function loadJobs() {
+    if (eventSource && !streamReady) {
+      deferredLoad ??= setTimeout(runDeferredLoad, READY_WAIT)
+      return Promise.resolve()
+    }
+    return fetchJobs()
+  }
+
+  // Loads the list now if a page is still waiting for `ready` to do it.
+  function runDeferredLoad() {
+    if (!cancelDeferredLoad()) return
+    fetchJobs().catch(() => {})
+  }
+
+  function cancelDeferredLoad() {
+    if (!deferredLoad) return false
+    clearTimeout(deferredLoad)
+    deferredLoad = null
+    return true
   }
 
   async function fetchUsage() {
@@ -221,7 +253,9 @@ export const useJobsStore = defineStore(() => {
     // events, so reload what we show.
     eventSource.addEventListener('ready', () => {
       sseConnected.value = true
+      streamReady = true
       reconnectAttempts = 0
+      cancelDeferredLoad()
       fetchJobs().catch(() => {})
       if (auth.isAdmin) useYtdlpStore().fetchStatus()
     })
@@ -263,6 +297,8 @@ export const useJobsStore = defineStore(() => {
 
     eventSource.addEventListener('error', () => {
       sseConnected.value = false
+      // A page waiting for `ready` gets its list now, not after the retry.
+      runDeferredLoad()
       // Take over from the browser's own retry so we control the backoff and
       // can notice an ended session (an EventSource that gets a 401 just stops).
       disconnectSSE()
@@ -302,6 +338,7 @@ export const useJobsStore = defineStore(() => {
       eventSource.close()
       eventSource = null
     }
+    streamReady = false
     sseConnected.value = false
   }
 
@@ -319,6 +356,7 @@ export const useJobsStore = defineStore(() => {
   // On logout: drop everything that belonged to the previous user.
   function reset() {
     disconnectSSE()
+    cancelDeferredLoad()
     reconnectAttempts = 0
     jobs.value = []
     total.value = 0
@@ -346,6 +384,7 @@ export const useJobsStore = defineStore(() => {
     autoDownload,
     setAutoDownload,
     fetchJobs,
+    loadJobs,
     startDownload,
     cancelJob,
     retryJob,
