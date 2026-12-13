@@ -1,17 +1,17 @@
 # Frontend slimming plan
 
-Status: done · 2026-12-13 · items 1–5 are commits `78ee6df` to `a59c5d5` on `go-rewrite`
+Status: done · 2026-12-13 · items 1–5 are commits `78ee6df` to `a59c5d5` on `go-rewrite`; item 7 is `bcd60fb`
 
 ## Result
 
 | What | Before | After |
 |---|---|---|
-| JS that the first page loads | 272 kB, 90 kB gzipped | 185 kB, 67 kB gzipped |
+| JS that the first page loads | 272 kB, 90 kB gzipped | 163 kB, 59 kB gzipped |
 | Settings and its tabs | in the first bundle | separate chunks, 0.3–22 kB each, loaded when opened |
 | CSS | 48 kB, 10.7 kB gzipped | 47 kB, 10.6 kB gzipped |
-| `node_modules` (`npm ci`) | 159 MB | 109 MB |
-| `node_modules` in the Docker build | 159 MB | 71 MB (`npm ci --omit=dev`, see item 6) |
-| Runtime dependencies | vue, vue-router, pinia, lucide-vue-next | vue, vue-router |
+| `node_modules` (`npm ci`) | 159 MB | 97 MB |
+| `node_modules` in the Docker build | 159 MB | 60 MB (`npm ci --omit=dev`, see item 6) |
+| Runtime dependencies | vue, vue-router, pinia, lucide-vue-next | vue |
 
 Notes on what changed from the plan:
 
@@ -19,13 +19,15 @@ Notes on what changed from the plan:
 - Item 4: `src/stores/defineStore.js` makes each store in a detached effect scope, as Pinia did. Without that, a store's computeds stop when the component that first used the store unmounts.
 - Item 6 (added): Vite, its Vue plugin and Tailwind moved to `dependencies`. `devDependencies` holds only oxlint and oxfmt, so the Docker build skips them with `npm ci --omit=dev`.
 
-The rest of the JS is the Vue runtime and vue-router, which stay (see Constraints).
+- Item 7 (added later, by decision on 2026-12-13, which replaces the "keep vue-router" constraint): `src/router/router.js` replaces vue-router. It supports only what the app uses: fixed paths without parameters, one `beforeEach` guard, `onBeforeRouteLeave`, `<router-link>` and `<router-view>`. Add features there only when a page needs them. `NavBar.vue` and `Dropdown.vue` were unused and were removed.
+
+The rest of the JS is the Vue runtime, which stays.
 
 Goal: fewer dependencies, and less JavaScript for the browser to load at startup. Each item below can be done and committed on its own.
 
 ## Constraints
 
-- Keep Vue, vue-router and Tailwind v4. Do not rewrite or replace the framework.
+- Keep Vue and Tailwind v4. Do not rewrite or replace the framework. (vue-router was in this list at first; see item 7.)
 - The UI must look and behave the same after each change.
 - The production result is more important than developer tools. It is acceptable to lose Vue devtools support for the stores.
 - A small amount of local code is better than a dependency, if the code stays simple.
