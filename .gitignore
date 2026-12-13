@@ -1,15 +1,8 @@
 *.env
 *.env.*
-.venv
-__pycache__
 *.db
 uploads
 downloads
-
-# Python cache and test artifacts
-*.pyc
-.mypy_cache/
-.pytest_cache/
 
 # SQLite and other local dev DBs
 *.sqlite3

@@ -7,9 +7,6 @@
 .idea
 **/.DS_Store
 
-# Python backend (not part of the Go image)
-backend/
-
 # Docs and compose files aren't needed to build
 docs/
 *.md

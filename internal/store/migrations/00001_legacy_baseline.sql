@@ -1,5 +1,6 @@
 -- Schema of the Python backend at alembic revision 0014, reconstructed from
--- backend/alembic/versions/0001..0014.
+-- backend/alembic/versions/0001..0014 (removed from the repository after
+-- v0.1.0, the last Python release; see that tag).
 --
 -- Every statement is IF NOT EXISTS:
 --   * on a database the Python backend created, this migration changes nothing;
