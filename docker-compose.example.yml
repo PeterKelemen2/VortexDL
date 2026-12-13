@@ -19,7 +19,7 @@ services:
     # The UID:GID that owns ./data and the media folders on the host.
     # Without this line the container runs as 10001:10001.
     user: "1000:1000"
-    # Docker's init reaps orphaned ffmpeg processes (distroless has no tini).
+    # Docker's init reaps orphaned ffmpeg processes (the image has no tini).
     init: true
     read_only: true
     tmpfs:

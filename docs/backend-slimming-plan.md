@@ -1,6 +1,6 @@
 # Backend slimming plan
 
-Status: done · 2026-12-13 · items 1–5 are commits `9f7dc53` to `11cf374` on `go-rewrite`; item 6 was added later
+Status: done · 2026-12-13 · items 1–5 are commits `9f7dc53` to `11cf374` on `go-rewrite`; item 6 was added later; round 2 (items 7–10) is at the end
 
 ## Result
 
@@ -128,3 +128,57 @@ If a later yt-dlp build loads another system library, the first-run install fail
 - **UPX or other binary packers.** They make the file smaller but the process larger and slower to start, and virus scanners often flag packed binaries.
 - **`GOAMD64=v3`.** It makes the binary unusable on older CPUs, for very little gain in an I/O-bound server.
 - **`ncruces/go-sqlite3` (SQLite in WebAssembly).** No CGO, but it adds a WebAssembly runtime and compiles SQLite when the server starts. It is not lighter than item 1.
+
+## Round 2 (2026-12-13)
+
+Asked for "10 times lighter". Measured first, to see what is left:
+
+- The Go binary can't get much smaller. A program with only an HTTP server, the HTTPS client, SQLite and JSON, with the same build tags, is 6.9 MB; the server is 10.2 MB. `net/http` always links TLS. The app's own code is about 600 kB.
+- Builds are already fast: 0.1–0.3 s after an edit. A cold build is 5.8 s, of which about 3 s is the standard library, which the build cache keeps.
+- The image's 48 MB (`docker image ls`) is 30.9 MB of file content: ffmpeg + ffprobe 13.7 MB, the server 11.8 MB, glibc for yt-dlp 3.3 MB, and distroless. Its 1265 small time zone files count 4.2 MB on disk but hold 1.3 MB.
+
+So no part gets 10 times lighter without a rewrite in another language. These four items were done instead.
+
+### 7. Install yt-dlp's one-folder build
+
+The default asset is now `yt-dlp_linux.zip` (`yt-dlp_linux_aarch64.zip` on arm64) instead of the one-file `yt-dlp_linux`. The one-file build unpacks about 96 MB into `TMPDIR` every time it starts, which goes to the data volume when `/tmp` is `noexec` (the compose example).
+
+- After the zip's signed checksum is checked, `internal/ytdlp/manager/unpack.go` unpacks it into the `.install-*` folder, and the program is renamed to `yt-dlp`, so `YTDLP_DIR/<version>/yt-dlp` stays the program's path, with `_internal/` next to it. Only regular files and folders are accepted, all paths go through `os.Root`, duplicates are refused, and the unpacked size (1 GiB) and the number of entries (10000) are capped by what is really written.
+- `YTDLP_ASSET=yt-dlp_linux` (a one-file build) still works, as do versions installed before. The per-run `TMPDIR` handling stays for them and for `YTDLP_PATH`.
+- Measured with yt-dlp 2026.12.12, `--version`: 0.46 s for the one-file build, 0.29 s for the one-folder build. Each job runs yt-dlp once, so this is about 0.17 s and 96 MB of writes saved per job. The cost: an installed version takes 96 MB on disk instead of 41 MB (two are usually kept).
+- `LD_DEBUG=libs` with an HTTPS request: the one-folder build loads the same system files as the one-file build, `libz.so.1` included, so the `glibc` stage is unchanged.
+
+### 8. Run on scratch
+
+The runtime stage is `scratch`. From distroless static it copies only `ca-certificates.crt`, `/etc/passwd`, `/etc/group`, `/etc/nsswitch.conf`, `/etc/services` and `/etc/protocols`. `/tmp` (1777) comes from the build stage inside a parent folder, because a tmpfs mounted on `/tmp` takes the mode of the folder it covers.
+
+- Left out: tzdata, `/etc/mime.types` (the server has its own table of media types), os-release, and the dpkg status files. The server is built with `timetzdata` (about 450 kB), so `TZ` still works for it. yt-dlp and ffmpeg see UTC; they only handle UTC times from the sites.
+- Image scanners that read the dpkg status files no longer see a Debian package list. They didn't see the copied glibc before either.
+
+### 9. Build ffmpeg for size
+
+`-ffunction-sections -fdata-sections` for LAME, libopus and ffmpeg, `-Wl,--gc-sections` and `--enable-lto` (with the existing `--enable-small`). ffmpeg 6.93 → 6.49 MB, ffprobe 6.74 → 6.26 MB. The feature matrix passes (47 cases).
+
+### 10. A faster lock test
+
+`TestInstallRefusedWhileAnotherProcessHoldsTheLock` waited the real 3 s `lockWait`; it is now a variable that the test sets to 100 ms.
+
+### Round 2 result
+
+| What | Before | After |
+|---|---|---|
+| Docker image (`docker image ls`) | 48.1 MB | 41.6 MB |
+| Image download (`docker save \| gzip`) | 13.6 MB | 12.7 MB |
+| ffmpeg + ffprobe | 13.7 MB | 12.8 MB |
+| Binary in the image | 11.8 MB | 12.3 MB (time zone data) |
+| yt-dlp start (`--version`) | 0.46 s | 0.29 s |
+| Written to `TMPDIR` per yt-dlp start | about 96 MB | none |
+| yt-dlp version on disk | 41 MB | 96 MB |
+| `go test -short ./...`, warm cache | 4.9 s | 3.6 s |
+
+Checked in the new image, run like the compose example (read-only, `--tmpfs /tmp`, all capabilities dropped): the first start installed the real yt-dlp 2026.12.12 zip from GitHub and passed the health check; `TZ=Europe/Budapest` showed in the logs; a YouTube job made an MP3 with metadata, and the per-run temp folder was empty afterwards.
+
+### Not done, on purpose
+
+- **One ffmpeg library for ffmpeg and ffprobe.** Both static programs carry the same libraries (about 6 MB each). Linking them to shared `libav*` would save about 6 MB, but the shared libraries would need a dynamic loader and a libc in the image, and the build would move off Alpine.
+- **Dropping `regexp`, `httputil` and other small packages.** About 0.3 MB of binary.

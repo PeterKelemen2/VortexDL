@@ -282,4 +282,4 @@ Layout: `cmd/vortexdl` (entry point), `internal/…` (one package per concern: `
 - **Profile photos:** the type is detected from the bytes, and the dimensions are checked before decoding. Photos are re-encoded with all metadata removed and served only to signed-in users, with `nosniff`.
 - **Admin safety:** the last admin can't be demoted or deleted. Destructive admin actions need the target's username typed again.
 - **Audit log:** each change and its audit record are written in the same transaction. The log keeps its records when a user is deleted.
-- **Container:** distroless, non-root, no shell, read-only root filesystem in the example.
+- **Container:** built from scratch (CA certificates and a few files from distroless), non-root, no shell, read-only root filesystem in the example.

@@ -2,7 +2,7 @@
 #
 # VortexDL image (docs/go-rewrite-plan.md §7): one static binary (Go, with
 # SQLite linked in) with the embedded SPA, a minimal static ffmpeg/ffprobe,
-# on distroless. No shell, no
+# on an empty (scratch) base with a few files from distroless. No shell, no
 # package manager, no Python, no nginx. yt-dlp isn't in the image; the app
 # downloads and verifies it at run time (§3.10).
 #
@@ -20,13 +20,17 @@
 #   web          builds frontend/ (Vite)                  -> /src/frontend/dist
 #   build        builds the Go binary with the SPA embedded,
 #                statically linked against Alpine's SQLite  -> /out/vortexdl
+#                (also /out/root/tmp and /out/app/data, as scratch has no
+#                shell)
 #   ffmpeg       builds minimal static ffmpeg + ffprobe   -> /out
 #   ffmpeg-test  runs docker/ffmpeg/test-matrix.sh on them; the final stage
 #                copies the binaries from here, so a failing matrix fails the
 #                build
 #   glibc        the glibc files and libz.so.1 from Debian 12 that
 #                yt-dlp_linux loads from the system
-#   (final)      gcr.io/distroless/static-debian12:nonroot
+#   distroless   gcr.io/distroless/static-debian12:nonroot, only as a source
+#                of the CA certificates and the files in /etc
+#   (final)      scratch
 
 ARG ALPINE_VERSION=3.24
 # Must match the go directive in go.mod.
@@ -48,8 +52,10 @@ RUN npm run build
 
 # ---------------------------------------------------------------------------
 # build: the Go binary with web/dist embedded. CGO links Alpine's SQLite
-# (sqlite-static) into a fully static musl binary, which runs on distroless
-# without any shared library. The build tags are the Makefile's TAGS.
+# (sqlite-static) into a fully static musl binary, which runs without any
+# shared library. The build tags are the Makefile's TAGS plus timetzdata:
+# the image has no /usr/share/zoneinfo, so the time zone database (about
+# 450 kB) is built into the binary and TZ still works.
 # ---------------------------------------------------------------------------
 FROM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS build
 RUN apk add --no-cache gcc musl-dev sqlite-dev sqlite-static
@@ -71,12 +77,17 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 set -eu
 version=${VERSION:-$(tr -d '[:space:]' < VERSION)}
 go build -trimpath \
-    -tags "libsqlite3 sqlite_omit_load_extension netgo osusergo nethttpomithttp2" \
+    -tags "libsqlite3 sqlite_omit_load_extension netgo osusergo nethttpomithttp2 timetzdata" \
     -ldflags "-s -w -linkmode external -extldflags -static -X github.com/PeterKelemen2/VortexDL/internal/version.Version=${version}" \
     -o /out/vortexdl ./cmd/vortexdl
-# The data directory, created here because the final image has no shell.
-mkdir -p /out/app/data
+# The data directory and /tmp, created here because the final image has
+# no shell.
+# /tmp is copied as part of /out/root, so it keeps mode 1777: copying the
+# folder's own contents would create it 0755, and a tmpfs mounted there
+# (docker-compose.example.yml) takes the mode of the folder it covers.
+mkdir -p /out/app/data /out/root/tmp
 chmod 0700 /out/app/data
+chmod 1777 /out/root/tmp
 EOF
 
 # ---------------------------------------------------------------------------
@@ -163,10 +174,24 @@ cp /usr/share/doc/zlib1g/copyright /out/usr/share/licenses/zlib/copyright
 EOF
 
 # ---------------------------------------------------------------------------
-# Runtime. distroless static: CA certificates, tzdata, /etc/passwd. No shell
-# and no package manager. The glibc stage adds what yt-dlp needs.
+# distroless: the files the runtime takes from distroless static, so they
+# keep coming from the same Debian release, and are updated with it:
+#   /etc/ssl/certs/ca-certificates.crt  for the HTTPS client (yt-dlp brings
+#                                       its own certifi bundle)
+#   /etc/passwd, /etc/group             the nonroot and root entries
+#   /etc/nsswitch.conf, /etc/services,  host and service lookups, for Go's
+#   /etc/protocols                      resolver and yt-dlp's glibc
+# Left out: tzdata (1265 small files; the Go binary has its own copy, and
+# yt-dlp and ffmpeg only use UTC times), /etc/mime.types (the server maps
+# media types itself), os-release and the dpkg status files.
 # ---------------------------------------------------------------------------
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot AS distroless
+
+# ---------------------------------------------------------------------------
+# Runtime: scratch. No shell and no package manager. The glibc stage adds
+# what yt-dlp needs.
+# ---------------------------------------------------------------------------
+FROM scratch
 
 ARG VERSION=
 LABEL org.opencontainers.image.title="VortexDL" \
@@ -174,6 +199,12 @@ LABEL org.opencontainers.image.title="VortexDL" \
       org.opencontainers.image.source="https://github.com/PeterKelemen2/VortexDL" \
       org.opencontainers.image.version="${VERSION}"
 
+COPY --from=distroless /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=distroless \
+     /etc/passwd /etc/group /etc/nsswitch.conf /etc/services /etc/protocols \
+     /etc/
+COPY --from=distroless /usr/share/doc/netbase/copyright /usr/share/licenses/netbase/copyright
+COPY --from=build /out/root/ /
 COPY --from=glibc /out/ /
 COPY --from=build /out/vortexdl /usr/local/bin/vortexdl
 # The ffmpeg binaries come from the test stage, so the image only builds
