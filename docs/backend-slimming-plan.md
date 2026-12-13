@@ -1,6 +1,34 @@
 # Backend slimming plan
 
-Status: in progress · 2026-12-13
+Status: done · 2026-12-13 · items 1–5 are commits `9f7dc53` to `11cf374` on `go-rewrite`
+
+## Result
+
+Measured the same way as the starting point below, with the build tags from the Makefile.
+
+| What | Before | After |
+|---|---|---|
+| Module download (`go mod download`) | 438 MB | 58 MB |
+| Cold build (empty caches) | 11.1 s wall, 56 s CPU | 5.8 s wall, 34 s CPU |
+| Cold build on top of a built standard library | 7.9 s wall, 28 s CPU | 2.8 s wall, 12.3 s CPU |
+| Build cache after a cold build | 214 MB | 136 MB |
+| Binary in the image (static) | 15.8 MB | 11.8 MB, SQLite included |
+| Local binary (links the system `libsqlite3`) | 15.8 MB | 10.2 MB |
+| Server start to first `/health` (new database) | 16 ms | 14 ms |
+| Idle memory (RSS) | 24.5 MB | 20.5 MB |
+| Modules in `go.mod` | 8 direct, 12 indirect | 6 direct, none indirect |
+
+Database speed, from a store benchmark through the real pools (not committed; median of 3 runs):
+
+| Operation | `modernc.org/sqlite` | system SQLite |
+|---|---|---|
+| Write transaction with one `INSERT` | 18.2 µs | 13.5 µs |
+| Single-row lookup by primary key | 7.3 µs | 5.3 µs |
+| Read 100 rows of 7 columns | 76 µs | 92 µs |
+
+Writes and single-row reads are faster. Long result sets are slower, because `mattn/go-sqlite3` makes a C call for each column of each row. All of these are microseconds, and the server's work is waiting for yt-dlp and the disk, so neither direction is visible in use.
+
+Checks beyond the tests: the new migrator and the old goose binary read each other's history; `vortexdl ytdlp install` installed the real yt-dlp 2026.12.12 from GitHub over HTTP/1.1 and verified it with `internal/pgp`; the image builds, passes its health check, and installs yt-dlp on first start.
 
 Goal: a Go backend that is faster to build, smaller to ship, and no heavier to run. Fewer modules to download and compile, and a smaller binary. Each item below can be done and committed on its own.
 
