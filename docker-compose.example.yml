@@ -10,9 +10,11 @@
 # remove the INITIAL_ADMIN_* lines and both `secrets:` entries: Compose
 # won't start with a secret file that is gone.
 #
-# Admin CLI (no shell in the image; the binary runs directly):
+# Admin CLI:
 #   docker compose exec vortex-dl vortexdl user list
 #   docker compose exec vortex-dl vortexdl user set-password --username admin
+# A shell for debugging (busybox):
+#   docker compose exec vortex-dl sh
 services:
   vortex-dl:
     image: ghcr.io/peterkelemen2/vortex-dl:latest # or pin a version, e.g. :0.2.2

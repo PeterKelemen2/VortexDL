@@ -603,7 +603,7 @@ CMD ["serve"]
 HEALTHCHECK CMD ["/usr/local/bin/vortexdl","healthcheck"]
 ```
 
-The runtime image contains only the Go binary, a static ffmpeg/ffprobe pair, CA certificates and glibc. yt-dlp isn't bundled; it is installed at runtime (§3.10). There's no Python, nginx, curl, shell or package manager. `docker exec … vortexdl user set-password` still works, because it runs the binary directly and needs no shell.
+The runtime image contains only the Go binary, a static ffmpeg/ffprobe pair, CA certificates and glibc. yt-dlp isn't bundled; it is installed at runtime (§3.10). There's no Python, nginx, curl or package manager. A static busybox was added on 2026-12-13 for a debugging shell (`docker exec -it … sh`); the admin CLI doesn't need it, because `docker exec … vortexdl user set-password` runs the binary directly.
 
 ### Minimal ffmpeg
 

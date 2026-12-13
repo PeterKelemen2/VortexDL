@@ -2,9 +2,10 @@
 #
 # VortexDL image (docs/go-rewrite-plan.md §7): one static binary (Go, with
 # SQLite linked in) with the embedded SPA, a minimal static ffmpeg/ffprobe,
-# on an empty (scratch) base with a few files from distroless. No shell, no
-# package manager, no Python, no nginx. yt-dlp isn't in the image; the app
-# downloads and verifies it at run time (§3.10).
+# on an empty (scratch) base with a few files from distroless, and a static
+# busybox for a shell when debugging. No package manager, no Python, no nginx.
+# yt-dlp isn't in the image; the app downloads and verifies it at run time
+# (§3.10).
 #
 # Build (BuildKit is required; it is the default builder in Docker 23+):
 #   make docker
@@ -30,12 +31,14 @@
 #                yt-dlp_linux loads from the system
 #   distroless   gcr.io/distroless/static-debian12:nonroot, only as a source
 #                of the CA certificates and the files in /etc
+#   busybox      the static (musl) busybox, for sh and the basic tools
 #   (final)      scratch
 
 ARG ALPINE_VERSION=3.24
 # Must match the go directive in go.mod.
 ARG GO_VERSION=1.27.5
 ARG NODE_VERSION=22
+ARG BUSYBOX_VERSION=1.37
 
 # ---------------------------------------------------------------------------
 # web: the Vue/Vite frontend.
@@ -188,8 +191,15 @@ EOF
 FROM gcr.io/distroless/static-debian12:nonroot AS distroless
 
 # ---------------------------------------------------------------------------
-# Runtime: scratch. No shell and no package manager. The glibc stage adds
-# what yt-dlp needs.
+# busybox: a static shell and the basic tools (ls, cat, ps, wget, ...) for
+# `docker exec -it <container> sh`. /bin/busybox is one statically linked
+# file (about 1.2 MB); the other entries in /bin are hard links to it.
+# ---------------------------------------------------------------------------
+FROM busybox:${BUSYBOX_VERSION}-musl AS busybox
+
+# ---------------------------------------------------------------------------
+# Runtime: scratch. No package manager; busybox is the only shell. The glibc
+# stage adds what yt-dlp needs.
 # ---------------------------------------------------------------------------
 FROM scratch
 
@@ -209,6 +219,7 @@ COPY --from=distroless \
      /etc/passwd /etc/group /etc/nsswitch.conf /etc/services /etc/protocols \
      /etc/
 COPY --from=distroless /usr/share/doc/netbase/copyright /usr/share/licenses/netbase/copyright
+COPY --from=busybox /bin/ /bin/
 COPY --from=build /out/root/ /
 COPY --from=glibc /out/ /
 COPY --from=build /out/vortexdl /usr/local/bin/vortexdl

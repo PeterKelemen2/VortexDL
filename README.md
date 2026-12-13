@@ -168,7 +168,7 @@ A smaller version runs in the test suite (`TestUpgradeFromPythonVolume` in `inte
 
 ## Command line
 
-The binary is also the admin tool. The image has no shell, so run it directly:
+The binary is also the admin tool:
 
 ```sh
 docker compose exec vortex-dl vortexdl user list
@@ -184,6 +184,8 @@ docker compose exec vortex-dl vortexdl migrate --status
 ```
 
 `vortexdl <command> -h` lists the flags. Without `--generate`, `create` and `set-password` ask for the password, or read it with `--password-stdin`, so it doesn't end up in your shell history. `set-password` and `set-role` sign the user out everywhere.
+
+For debugging, the image has a busybox shell: `docker compose exec vortex-dl sh`.
 
 ---
 
@@ -296,4 +298,4 @@ Layout: `cmd/vortexdl` (entry point), `internal/…` (one package per concern: `
 - **Profile photos:** the type is detected from the bytes, and the dimensions are checked before decoding. Photos are re-encoded with all metadata removed and served only to signed-in users, with `nosniff`.
 - **Admin safety:** the last admin can't be demoted or deleted. Destructive admin actions need the target's username typed again.
 - **Audit log:** each change and its audit record are written in the same transaction. The log keeps its records when a user is deleted.
-- **Container:** built from scratch (CA certificates and a few files from distroless), non-root, no shell, read-only root filesystem in the example.
+- **Container:** built from scratch (CA certificates and a few files from distroless), non-root, only a busybox shell, read-only root filesystem in the example.
