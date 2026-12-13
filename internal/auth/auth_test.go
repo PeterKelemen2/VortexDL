@@ -94,6 +94,28 @@ func TestLimiter(t *testing.T) {
 	}
 }
 
+func TestLimiterRefills(t *testing.T) {
+	l := NewLimiter(2, 100*time.Millisecond, true) // one token per 50 ms
+	l.Allow("a")
+	l.Allow("a")
+	ok, wait := l.Allow("a")
+	if ok || wait <= 0 || wait > 50*time.Millisecond {
+		t.Fatalf("3rd request: ok=%v wait=%v, want refused with up to 50ms wait", ok, wait)
+	}
+	time.Sleep(wait)
+	if ok, wait := l.Allow("a"); !ok {
+		t.Fatalf("after the wait: refused, wait %v", wait)
+	}
+	if ok, _ := l.Allow("a"); ok {
+		t.Fatal("refill went past one token")
+	}
+	time.Sleep(150 * time.Millisecond)
+	l.Prune()
+	if n := len(l.buckets); n != 0 {
+		t.Fatalf("Prune kept %d full buckets", n)
+	}
+}
+
 func TestBackoff(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	b := NewBackoff()

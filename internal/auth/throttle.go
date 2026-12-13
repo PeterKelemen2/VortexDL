@@ -3,25 +3,24 @@ package auth
 import (
 	"sync"
 	"time"
-
-	"golang.org/x/time/rate"
 )
 
 // Limiter is a set of token buckets keyed by a string (normally the client
 // IP), for "N requests per period" limits. A disabled Limiter allows
 // everything (RATE_LIMIT_ENABLED=false, used in tests).
 type Limiter struct {
-	limit   rate.Limit
-	burst   int
-	enabled bool
+	perSecond float64 // tokens added per second
+	burst     float64 // bucket size
+	enabled   bool
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
 }
 
+// bucket holds the tokens it had at last, when it was last used.
 type bucket struct {
-	lim      *rate.Limiter
-	lastSeen time.Time
+	tokens float64
+	last   time.Time
 }
 
 // pruneAbove is the map size at which Allow drops idle buckets, so the
@@ -31,10 +30,10 @@ const pruneAbove = 10_000
 // NewLimiter allows count requests per period per key, with bursts of up to count.
 func NewLimiter(count int, per time.Duration, enabled bool) *Limiter {
 	return &Limiter{
-		limit:   rate.Limit(float64(count) / per.Seconds()),
-		burst:   count,
-		enabled: enabled,
-		buckets: map[string]*bucket{},
+		perSecond: float64(count) / per.Seconds(),
+		burst:     float64(count),
+		enabled:   enabled,
+		buckets:   map[string]*bucket{},
 	}
 }
 
@@ -52,16 +51,16 @@ func (l *Limiter) Allow(key string) (bool, time.Duration) {
 	}
 	b, ok := l.buckets[key]
 	if !ok {
-		b = &bucket{lim: rate.NewLimiter(l.limit, l.burst)}
+		b = &bucket{tokens: l.burst, last: now}
 		l.buckets[key] = b
 	}
-	b.lastSeen = now
-	res := b.lim.ReserveN(now, 1)
-	if d := res.DelayFrom(now); d > 0 {
-		res.CancelAt(now)
-		return false, d
+	b.tokens = min(l.burst, b.tokens+max(0, now.Sub(b.last).Seconds())*l.perSecond)
+	b.last = now
+	if b.tokens >= 1 {
+		b.tokens--
+		return true, 0
 	}
-	return true, 0
+	return false, time.Duration((1 - b.tokens) / l.perSecond * float64(time.Second))
 }
 
 // Prune drops buckets that have refilled completely, which hold no state.
@@ -75,9 +74,9 @@ func (l *Limiter) Prune() {
 }
 
 func (l *Limiter) pruneLocked(now time.Time) {
-	full := time.Duration(float64(l.burst) / float64(l.limit) * float64(time.Second))
+	full := time.Duration(l.burst / l.perSecond * float64(time.Second))
 	for k, b := range l.buckets {
-		if now.Sub(b.lastSeen) > full {
+		if now.Sub(b.last) > full {
 			delete(l.buckets, k)
 		}
 	}

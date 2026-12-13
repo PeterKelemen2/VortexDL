@@ -120,7 +120,7 @@ I confirmed each item below in the code. These problems are the reasons for the 
 | Release signature check | `internal/pgp` (on `crypto/rsa`) | Checks the yt-dlp `SHA2-256SUMS.sig` against yt-dlp's signing key, which is embedded in the binary. Was `ProtonMail/go-crypto/openpgp` until 2026-12-13; `internal/pgp` supports only what the check needs (a v4 RSA key, a v4 binary-document signature, SHA-2). |
 | Filesystem confinement | `os.Root` (stdlib) | Every read and write in a destination folder is confined to that folder, including through symlinks. |
 | Images | stdlib `image/*` + `x/image/webp` (decode) + `x/image/draw` | `image.DecodeConfig` checks dimensions **before** decoding. |
-| Rate limiting | `x/time/rate`, keyed buckets with TTL eviction | |
+| Rate limiting | Local token buckets (`auth.Limiter`), keyed, with TTL eviction | Was `x/time/rate` until 2026-12-13. |
 | CLI | stdlib `flag`, one `FlagSet` per subcommand | About ten commands don't need a framework. |
 | Password prompt | `golang.org/x/term` | No-echo prompt in `docker exec -it`. |
 
