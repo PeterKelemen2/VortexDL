@@ -1,17 +1,17 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
-	"io/fs"
 	"path"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
-
-	"github.com/pressly/goose/v3"
 )
 
 //go:embed migrations/*.sql
@@ -41,35 +41,118 @@ type MigrationState struct {
 	AppliedAt time.Time
 }
 
-func (s *Store) migrator() (*goose.Provider, error) {
-	sub, err := fs.Sub(migrationFiles, "migrations")
+// The migration history is kept in goose's table and format, because goose
+// applied the migrations until 2026-12. Databases it migrated stay correct,
+// and an older build can still read the history.
+const (
+	versionTable       = "goose_db_version"
+	createVersionTable = `CREATE TABLE goose_db_version (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		version_id INTEGER NOT NULL,
+		is_applied INTEGER NOT NULL,
+		tstamp TIMESTAMP DEFAULT (datetime('now'))
+	)`
+	insertVersion = `INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`
+)
+
+// upMarker starts the SQL of a migration. The text before it is comments.
+const upMarker = "-- +goose Up"
+
+type migration struct {
+	version int64
+	name    string // file name without .sql
+	up      string // the SQL after upMarker
+}
+
+// migrations reads the embedded migrations, ordered by version. Each file is
+// NNNNN_name.sql with one upMarker line; there are no down migrations.
+func migrations() ([]migration, error) {
+	entries, err := migrationFiles.ReadDir("migrations")
 	if err != nil {
 		return nil, err
 	}
-	return goose.NewProvider(goose.DialectSQLite3, s.W, sub, goose.WithDisableGlobalRegistry(true))
+	var out []migration
+	for _, e := range entries {
+		file := e.Name()
+		num, _, ok := strings.Cut(file, "_")
+		version, err := strconv.ParseInt(num, 10, 64)
+		if !ok || err != nil || version < 1 {
+			return nil, fmt.Errorf("migration %s: name must start with a version number and '_'", file)
+		}
+		b, err := migrationFiles.ReadFile("migrations/" + file)
+		if err != nil {
+			return nil, err
+		}
+		_, up, ok := strings.Cut(string(b), upMarker+"\n")
+		if !ok {
+			return nil, fmt.Errorf("migration %s: no %q line", file, upMarker)
+		}
+		if strings.Contains(up, "-- +goose") {
+			return nil, fmt.Errorf("migration %s: only one %q line is supported", file, upMarker)
+		}
+		out = append(out, migration{version: version, name: migrationName(file), up: up})
+	}
+	slices.SortFunc(out, func(a, b migration) int { return cmp.Compare(a.version, b.version) })
+	for i := 1; i < len(out); i++ {
+		if out[i].version == out[i-1].version {
+			return nil, fmt.Errorf("migrations %s and %s have the same version", out[i-1].name, out[i].name)
+		}
+	}
+	return out, nil
 }
 
 // Migrate applies all pending migrations, then checks that no row breaks a
-// foreign key.
+// foreign key. Each migration runs in its own write transaction, together
+// with its history row, so another process that migrates at the same time
+// waits for the lock and then skips what this one applied.
 func (s *Store) Migrate(ctx context.Context) ([]MigrationResult, error) {
 	if err := s.checkLegacy(ctx); err != nil {
 		return nil, err
 	}
-	p, err := s.migrator()
+	ms, err := migrations()
 	if err != nil {
 		return nil, err
 	}
-	results, err := p.Up(ctx)
+	err = s.WriteTx(ctx, func(tx *sql.Tx) error {
+		exists, err := versionTableExists(ctx, tx)
+		if err != nil || exists {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, createVersionTable); err != nil {
+			return err
+		}
+		// goose's marker for "no migration applied yet".
+		_, err = tx.ExecContext(ctx, insertVersion, 0)
+		return err
+	})
 	if err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
+		return nil, fmt.Errorf("migrate: create %s: %w", versionTable, err)
 	}
-	out := make([]MigrationResult, 0, len(results))
-	for _, r := range results {
-		out = append(out, MigrationResult{
-			Version:  r.Source.Version,
-			Name:     migrationName(r.Source.Path),
-			Duration: r.Duration,
+	var out []MigrationResult
+	for _, m := range ms {
+		start := time.Now()
+		ran := false
+		err := s.WriteTx(ctx, func(tx *sql.Tx) error {
+			applied, err := appliedVersions(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if _, ok := applied[m.version]; ok {
+				return nil
+			}
+			if _, err := tx.ExecContext(ctx, m.up); err != nil {
+				return err
+			}
+			ran = true
+			_, err = tx.ExecContext(ctx, insertVersion, m.version)
+			return err
 		})
+		if err != nil {
+			return out, fmt.Errorf("migrate: %s: %w", m.name, err)
+		}
+		if ran {
+			out = append(out, MigrationResult{Version: m.version, Name: m.name, Duration: time.Since(start)})
+		}
 	}
 	if err := s.checkForeignKeys(ctx); err != nil {
 		return out, err
@@ -79,33 +162,74 @@ func (s *Store) Migrate(ctx context.Context) ([]MigrationResult, error) {
 
 // MigrationStatus lists every known migration and whether it is applied.
 func (s *Store) MigrationStatus(ctx context.Context) ([]MigrationState, error) {
-	p, err := s.migrator()
+	ms, err := migrations()
 	if err != nil {
 		return nil, err
 	}
-	st, err := p.Status(ctx)
+	applied, err := appliedVersions(ctx, s.R)
 	if err != nil {
 		return nil, fmt.Errorf("migration status: %w", err)
 	}
-	out := make([]MigrationState, 0, len(st))
-	for _, m := range st {
-		out = append(out, MigrationState{
-			Version:   m.Source.Version,
-			Name:      migrationName(m.Source.Path),
-			Applied:   m.State == goose.StateApplied,
-			AppliedAt: m.AppliedAt,
-		})
+	out := make([]MigrationState, 0, len(ms))
+	for _, m := range ms {
+		at, ok := applied[m.version]
+		out = append(out, MigrationState{Version: m.version, Name: m.name, Applied: ok, AppliedAt: at})
 	}
 	return out, nil
 }
 
 // HasPendingMigrations reports whether Migrate would change the schema.
 func (s *Store) HasPendingMigrations(ctx context.Context) (bool, error) {
-	p, err := s.migrator()
+	ms, err := migrations()
 	if err != nil {
 		return false, err
 	}
-	return p.HasPending(ctx)
+	applied, err := appliedVersions(ctx, s.R)
+	if err != nil {
+		return false, fmt.Errorf("migration status: %w", err)
+	}
+	for _, m := range ms {
+		if _, ok := applied[m.version]; !ok {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func versionTableExists(ctx context.Context, q Querier) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx,
+		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, versionTable).Scan(&n)
+	return n > 0, err
+}
+
+// appliedVersions returns when each applied migration was applied. Rows are
+// read in the order they were written: goose's down migrations deleted the
+// row (or, in older versions, added one with is_applied = 0).
+func appliedVersions(ctx context.Context, q Querier) (map[int64]time.Time, error) {
+	applied := map[int64]time.Time{}
+	if exists, err := versionTableExists(ctx, q); err != nil || !exists {
+		return applied, err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT version_id, is_applied, tstamp FROM goose_db_version ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var version int64
+		var isApplied bool
+		var at sql.Null[Time]
+		if err := rows.Scan(&version, &isApplied, &at); err != nil {
+			return nil, err
+		}
+		if isApplied {
+			applied[version] = at.V.Time
+		} else {
+			delete(applied, version)
+		}
+	}
+	return applied, rows.Err()
 }
 
 // checkLegacy refuses a Python-era database that isn't at the final alembic

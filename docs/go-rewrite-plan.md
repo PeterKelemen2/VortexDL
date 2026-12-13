@@ -115,7 +115,7 @@ I confirmed each item below in the code. These problems are the reasons for the 
 | HTTP | `net/http` stdlib (Go ≥1.25) | Method and path patterns, `CrossOriginProtection`. No framework needed. |
 | DB driver | `mattn/go-sqlite3`, linked against the system SQLite (`libsqlite3` tag) | Was `modernc.org/sqlite` (pure Go). Replaced by decision on 2026-12-13 (`docs/backend-slimming-plan.md`): it was 80% of the cold build and a quarter of the binary. The image links SQLite statically, so the binary still needs no shared library. |
 | Queries | Hand-written `database/sql` in `internal/store` | Plain SQL, no ORM and no code generator. The app needs a few dozen queries, so a generator costs more than it saves. Each query helper takes a `Querier`, so it runs inside or outside a transaction. |
-| Migrations | `pressly/goose` (embedded) | Runs from the binary (`vortexdl migrate`). |
+| Migrations | Embedded SQL files, applied by `internal/store/migrate.go` | Runs from the binary (`vortexdl migrate`). Was `pressly/goose` until 2026-12-13; the history stays in goose's `goose_db_version` table and format. |
 | Passwords | `golang.org/x/crypto/argon2` (argon2id) + legacy bcrypt verifier | Existing users can still log in (see §6). |
 | Release signature check | `ProtonMail/go-crypto/openpgp` | Checks the yt-dlp `SHA2-256SUMS.sig` against yt-dlp's signing key, which is embedded in the binary. |
 | Filesystem confinement | `os.Root` (stdlib) | Every read and write in a destination folder is confined to that folder, including through symlinks. |
@@ -129,7 +129,7 @@ I confirmed each item below in the code. These problems are the reasons for the 
 ```
 cmd/vortexdl/            main.go: serve | migrate | user … | healthcheck | version
 internal/config/         env parsing, *_FILE secret support, fail-fast validation
-internal/store/          sqlite open (separate writer/reader pools), pragmas, goose migrations, query helpers
+internal/store/          sqlite open (separate writer/reader pools), pragmas, migrations, query helpers
 internal/auth/           sessions, login, middleware, throttling (phase 2)
 internal/password/       argon2id + legacy bcrypt verification, policy, generation
 internal/users/          account rules shared by CLI and API (create, set password/role, last-admin rule)

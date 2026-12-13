@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -56,6 +57,62 @@ func TestFreshDatabaseMigrates(t *testing.T) {
 	pending, err := st.HasPendingMigrations(ctx)
 	if err != nil || pending {
 		t.Fatalf("HasPendingMigrations = %v, %v", pending, err)
+	}
+}
+
+// The history stays in goose's table and format, so databases that goose
+// migrated keep working, and an older build that still uses goose reads the
+// history the migrator writes.
+func TestMigrationHistoryKeepsGooseFormat(t *testing.T) {
+	ctx := context.Background()
+	st := open(t, filepath.Join(t.TempDir(), "h.db"))
+	if _, err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.R.QueryContext(ctx, `SELECT version_id, is_applied, typeof(tstamp) FROM goose_db_version ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int64
+	for rows.Next() {
+		var v, applied int64
+		var tstampType string
+		if err := rows.Scan(&v, &applied, &tstampType); err != nil {
+			t.Fatal(err)
+		}
+		if applied != 1 || tstampType != "text" {
+			t.Fatalf("version %d: is_applied = %d, tstamp is %s; want 1 and text", v, applied, tstampType)
+		}
+		got = append(got, v)
+	}
+	rows.Close()
+	if fmt.Sprint(got) != "[0 1 2 3 4 5 6 7]" {
+		t.Fatalf("history versions = %v, want goose's 0 row, then 1..7", got)
+	}
+
+	states, err := st.MigrationStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range states {
+		if !m.Applied || time.Since(m.AppliedAt) > time.Hour || time.Since(m.AppliedAt) < -time.Minute {
+			t.Fatalf("status of %s = applied %v at %v", m.Name, m.Applied, m.AppliedAt)
+		}
+	}
+
+	// Older goose versions recorded a down migration as a row with
+	// is_applied = 0; the latest row for a version decides.
+	if _, err := st.W.ExecContext(ctx, `INSERT INTO goose_db_version (version_id, is_applied) VALUES (7, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := st.HasPendingMigrations(ctx); err != nil || !pending {
+		t.Fatalf("after a down row for 7: HasPendingMigrations = %v, %v; want true", pending, err)
+	}
+	if _, err := st.W.ExecContext(ctx, `INSERT INTO goose_db_version (version_id, is_applied) VALUES (7, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := st.HasPendingMigrations(ctx); err != nil || pending {
+		t.Fatalf("after 7 is applied again: HasPendingMigrations = %v, %v; want false", pending, err)
 	}
 }
 
