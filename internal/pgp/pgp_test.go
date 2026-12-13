@@ -235,7 +235,7 @@ func TestReadArmoredPublicKeyRejects(t *testing.T) {
 func TestPacketHeaders(t *testing.T) {
 	body := bytes.Repeat([]byte{7}, 300)
 	for name, hdr := range map[string][]byte{
-		"old 1-byte length": {0x80 | 2<<2 | 0, 200},
+		"old 1-byte length": {0x80 | 2<<2, 200},
 		"old 2-byte length": {0x80 | 2<<2 | 1, 1, 44},
 		"old 4-byte length": {0x80 | 2<<2 | 2, 0, 0, 1, 44},
 		"new 1-byte length": {0xc0 | 2, 100},

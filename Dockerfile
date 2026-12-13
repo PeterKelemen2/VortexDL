@@ -30,7 +30,7 @@
 
 ARG ALPINE_VERSION=3.24
 # Must match the go directive in go.mod.
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 ARG NODE_VERSION=22
 
 # ---------------------------------------------------------------------------
