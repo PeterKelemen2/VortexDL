@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1.7
 #
-# VortexDL image (docs/go-rewrite-plan.md §7): one static Go binary with the
-# embedded SPA, a minimal static ffmpeg/ffprobe, on distroless. No shell, no
+# VortexDL image (docs/go-rewrite-plan.md §7): one static binary (Go, with
+# SQLite linked in) with the embedded SPA, a minimal static ffmpeg/ffprobe,
+# on distroless. No shell, no
 # package manager, no Python, no nginx. yt-dlp isn't in the image; the app
 # downloads and verifies it at run time (§3.10).
 #
@@ -17,7 +18,8 @@
 #
 # Stages:
 #   web          builds frontend/ (Vite)                  -> /src/frontend/dist
-#   build        builds the Go binary with the SPA embedded -> /out/vortexdl
+#   build        builds the Go binary with the SPA embedded,
+#                statically linked against Alpine's SQLite  -> /out/vortexdl
 #   ffmpeg       builds minimal static ffmpeg + ffprobe   -> /out
 #   ffmpeg-test  runs docker/ffmpeg/test-matrix.sh on them; the final stage
 #                copies the binaries from here, so a failing matrix fails the
@@ -44,11 +46,14 @@ COPY frontend/ ./
 RUN npm run build
 
 # ---------------------------------------------------------------------------
-# build: the Go binary (pure Go, CGO_ENABLED=0) with web/dist embedded.
+# build: the Go binary with web/dist embedded. CGO links Alpine's SQLite
+# (sqlite-static) into a fully static musl binary, which runs on distroless
+# without any shared library. The build tags are the Makefile's TAGS.
 # ---------------------------------------------------------------------------
 FROM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS build
+RUN apk add --no-cache gcc musl-dev sqlite-dev sqlite-static
 WORKDIR /src
-ENV CGO_ENABLED=0 \
+ENV CGO_ENABLED=1 \
     GOTOOLCHAIN=local
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -65,7 +70,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 set -eu
 version=${VERSION:-$(tr -d '[:space:]' < VERSION)}
 go build -trimpath \
-    -ldflags "-s -w -X github.com/PeterKelemen2/VortexDL/internal/version.Version=${version}" \
+    -tags "libsqlite3 sqlite_omit_load_extension netgo osusergo" \
+    -ldflags "-s -w -linkmode external -extldflags -static -X github.com/PeterKelemen2/VortexDL/internal/version.Version=${version}" \
     -o /out/vortexdl ./cmd/vortexdl
 # The data directory, created here because the final image has no shell.
 mkdir -p /out/app/data

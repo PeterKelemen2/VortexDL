@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
-	_ "modernc.org/sqlite"
 
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 )
@@ -42,7 +41,7 @@ func LegacyHash(t testing.TB, pw string) string {
 func NewLegacyDB(t testing.TB, alembicVersion string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	db, err := sql.Open("sqlite", path) // no pragmas: foreign keys stay off
+	db, err := sql.Open(store.DriverName, path) // no pragmas: foreign keys stay off
 	if err != nil {
 		t.Fatal(err)
 	}

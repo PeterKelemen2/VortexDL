@@ -22,9 +22,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
+	"github.com/mattn/go-sqlite3"
 )
+
+// DriverName is the database/sql driver the store uses. Build with the
+// libsqlite3 tag to link the system SQLite instead of compiling the copy
+// bundled with the driver (see the Makefile).
+const DriverName = "sqlite3"
 
 // BusyTimeoutMillis is how long a statement waits for a lock held by another
 // connection or process before failing with SQLITE_BUSY.
@@ -71,7 +75,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("database directory %s is not a directory", dir)
 	}
 
-	w, err := sql.Open("sqlite", dsn(abs, false))
+	w, err := sql.Open(DriverName, dsn(abs, false))
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -86,7 +90,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("open database %s: %w", abs, err)
 	}
 
-	r, err := sql.Open("sqlite", dsn(abs, true))
+	r, err := sql.Open(DriverName, dsn(abs, true))
 	if err != nil {
 		w.Close()
 		return nil, fmt.Errorf("open database: %w", err)
@@ -156,22 +160,18 @@ func (s *Store) WriteTx(ctx context.Context, fn func(tx *sql.Tx) error) (err err
 // IsBusy reports whether err means another connection or process held the
 // database lock for longer than BusyTimeoutMillis.
 func IsBusy(err error) bool {
-	var se *sqlite.Error
+	var se sqlite3.Error
 	if !errors.As(err, &se) {
 		return false
 	}
-	switch se.Code() & 0xff {
-	case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
-		return true
-	}
-	return false
+	return se.Code == sqlite3.ErrBusy || se.Code == sqlite3.ErrLocked
 }
 
 // IsUniqueViolation reports whether err is a UNIQUE or PRIMARY KEY constraint failure.
 func IsUniqueViolation(err error) bool {
-	var se *sqlite.Error
+	var se sqlite3.Error
 	if !errors.As(err, &se) {
 		return false
 	}
-	return se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE || se.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY
+	return se.ExtendedCode == sqlite3.ErrConstraintUnique || se.ExtendedCode == sqlite3.ErrConstraintPrimaryKey
 }

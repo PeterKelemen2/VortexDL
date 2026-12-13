@@ -67,7 +67,7 @@ func TestUpgradeFromPythonVolume(t *testing.T) {
 	if err := os.WriteFile(original, jpg.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	legacyDB, err := sql.Open("sqlite", dbPath)
+	legacyDB, err := sql.Open(store.DriverName, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

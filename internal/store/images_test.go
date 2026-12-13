@@ -17,7 +17,7 @@ import (
 func TestMigrationKeepsNewestActiveImage(t *testing.T) {
 	ctx := context.Background()
 	path := storetest.NewLegacyDB(t, store.LegacyAlembicHead)
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open(store.DriverName, path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -113,7 +113,7 @@ I confirmed each item below in the code. These problems are the reasons for the 
 | Concern | Choice | Why |
 |---|---|---|
 | HTTP | `net/http` stdlib (Go ≥1.25) | Method and path patterns, `CrossOriginProtection`. No framework needed. |
-| DB driver | `modernc.org/sqlite` | Pure Go and CGO-free, so the binary builds simply. |
+| DB driver | `mattn/go-sqlite3`, linked against the system SQLite (`libsqlite3` tag) | Was `modernc.org/sqlite` (pure Go). Replaced by decision on 2026-12-13 (`docs/backend-slimming-plan.md`): it was 80% of the cold build and a quarter of the binary. The image links SQLite statically, so the binary still needs no shared library. |
 | Queries | Hand-written `database/sql` in `internal/store` | Plain SQL, no ORM and no code generator. The app needs a few dozen queries, so a generator costs more than it saves. Each query helper takes a `Querier`, so it runs inside or outside a transaction. |
 | Migrations | `pressly/goose` (embedded) | Runs from the binary (`vortexdl migrate`). |
 | Passwords | `golang.org/x/crypto/argon2` (argon2id) + legacy bcrypt verifier | Existing users can still log in (see §6). |

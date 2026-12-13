@@ -246,7 +246,7 @@ The update mode (notify, install, off) and the channel (stable, nightly) are set
 
 ## Development
 
-You need Go (the version in `go.mod`) and, for the frontend, Node.js 22.
+You need Go (the version in `go.mod`), a C compiler and the SQLite headers (`libsqlite3-dev` on Debian and Ubuntu, `sqlite` on Arch, `sqlite-dev` on Alpine), and, for the frontend, Node.js 22. The Makefile links the system SQLite; see `TAGS` there for the build tags to give a plain `go` command.
 
 ```sh
 make test          # all Go tests with the race detector (no network needed)

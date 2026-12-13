@@ -15,10 +15,18 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # The Makefile's TAGS: link the system SQLite instead of compiling the
+      # copy bundled with the driver.
+      CGO_ENABLED: "1"
+      GOFLAGS: -tags=libsqlite3,sqlite_omit_load_extension,netgo,osusergo
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install SQLite headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev
 
       - name: Set up Go
         uses: actions/setup-go@v5
