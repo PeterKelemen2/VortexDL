@@ -401,8 +401,8 @@ func (m *Manager) activate(ctx context.Context, version string, actor audit.Acto
 }
 
 // lockWait is how long an install waits for a cleanup to let go of the
-// lock before reporting install_in_progress.
-const lockWait = 3 * time.Second
+// lock before reporting install_in_progress. A variable for the tests.
+var lockWait = 3 * time.Second
 
 // lockDirWait retries lockDir until it succeeds or wait has passed.
 func lockDirWait(dir string, wait time.Duration) (func(), error) {

@@ -279,6 +279,9 @@ func TestConcurrentInstallIsRefused(t *testing.T) {
 }
 
 func TestInstallRefusedWhileAnotherProcessHoldsTheLock(t *testing.T) {
+	saved := lockWait
+	lockWait = 100 * time.Millisecond // not the real 3 s: only the refusal is tested
+	t.Cleanup(func() { lockWait = saved })
 	e := newEnv(t, nil)
 	e.add(current)
 	unlock, err := lockDir(e.cfg.Dir)
