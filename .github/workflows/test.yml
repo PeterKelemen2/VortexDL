@@ -19,7 +19,7 @@ jobs:
       # The Makefile's TAGS: link the system SQLite instead of compiling the
       # copy bundled with the driver.
       CGO_ENABLED: "1"
-      GOFLAGS: -tags=libsqlite3,sqlite_omit_load_extension,netgo,osusergo
+      GOFLAGS: -tags=libsqlite3,sqlite_omit_load_extension,netgo,osusergo,nethttpomithttp2
 
     steps:
       - name: Checkout

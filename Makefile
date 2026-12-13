@@ -7,9 +7,12 @@ LDFLAGS := -s -w -X github.com/PeterKelemen2/VortexDL/internal/version.Version=$
 #                               driver, which takes about a minute
 #   sqlite_omit_load_extension  the app never loads SQLite extensions
 #   netgo osusergo              pure-Go DNS and user lookup, also with CGO on
+#   nethttpomithttp2            leave out HTTP/2: the server speaks plain HTTP/1.1
+#                               behind the reverse proxy, and GitHub downloads
+#                               work over HTTP/1.1
 # A plain `go test ./...` without them works too, but compiles the bundled
 # SQLite on its first run.
-TAGS := libsqlite3 sqlite_omit_load_extension netgo osusergo
+TAGS := libsqlite3 sqlite_omit_load_extension netgo osusergo nethttpomithttp2
 export CGO_ENABLED := 1
 
 IMAGE ?= vortex-dl

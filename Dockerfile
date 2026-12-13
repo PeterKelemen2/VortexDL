@@ -70,7 +70,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 set -eu
 version=${VERSION:-$(tr -d '[:space:]' < VERSION)}
 go build -trimpath \
-    -tags "libsqlite3 sqlite_omit_load_extension netgo osusergo" \
+    -tags "libsqlite3 sqlite_omit_load_extension netgo osusergo nethttpomithttp2" \
     -ldflags "-s -w -linkmode external -extldflags -static -X github.com/PeterKelemen2/VortexDL/internal/version.Version=${version}" \
     -o /out/vortexdl ./cmd/vortexdl
 # The data directory, created here because the final image has no shell.
