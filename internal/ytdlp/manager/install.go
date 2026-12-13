@@ -256,8 +256,8 @@ func (m *Manager) fetchAndVerify(ctx context.Context, rel Release, asset string)
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	bin := filepath.Join(tmp, binaryName)
-	f, err := os.OpenFile(bin, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
+	dl := filepath.Join(tmp, ".download")
+	f, err := os.OpenFile(dl, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -276,7 +276,7 @@ func (m *Manager) fetchAndVerify(ctx context.Context, rel Release, asset string)
 	case err != nil:
 		return upstream(err)
 	}
-	fi, err := os.Stat(bin)
+	fi, err := os.Stat(dl)
 	if err != nil {
 		return err
 	}
@@ -285,6 +285,10 @@ func (m *Manager) fetchAndVerify(ctx context.Context, rel Release, asset string)
 		return &Error{Code: "checksum_mismatch", Message: fmt.Sprintf("The downloaded %s doesn't match the signed checksum.", asset)}
 	}
 
+	bin := filepath.Join(tmp, binaryName)
+	if err := placeBinary(dl, tmp, bin, asset); err != nil {
+		return err
+	}
 	if err := os.Chmod(bin, 0o755); err != nil {
 		return err
 	}
@@ -304,6 +308,31 @@ func (m *Manager) fetchAndVerify(ctx context.Context, rel Release, asset string)
 		return fmt.Errorf("move into place: %w", err)
 	}
 	return nil
+}
+
+// placeBinary puts the verified download dl in place as bin. A one-file
+// build is the program itself. A one-folder build (a .zip) is unpacked into
+// dir, and its program, named like the archive without ".zip", is renamed
+// to bin; the _internal folder next to it holds the rest.
+func placeBinary(dl, dir, bin, asset string) error {
+	if !isArchive(asset) {
+		return os.Rename(dl, bin)
+	}
+	err := unpack(dl, dir)
+	if errors.Is(err, errBadArchive) {
+		return &Error{Code: "smoke_test_failed", Message: fmt.Sprintf("%s can't be unpacked: %v", asset, err)}
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(dl); err != nil {
+		return err
+	}
+	prog := filepath.Join(dir, strings.TrimSuffix(asset, ".zip"))
+	if fi, err := os.Lstat(prog); err != nil || !fi.Mode().IsRegular() {
+		return &Error{Code: "smoke_test_failed", Message: fmt.Sprintf("%s has no program named %s.", asset, filepath.Base(prog))}
+	}
+	return os.Rename(prog, bin)
 }
 
 func tooLarge(size, limit int64) *Error {
@@ -422,7 +451,7 @@ const keepFresh = 24 * time.Hour
 
 // cleanup deletes versions other than the active and previous ones, and
 // leftovers of interrupted installs. A version that a running job uses is
-// kept (the standalone build reads its own file while it runs); a later
+// kept (the standalone build reads its own files while it runs); a later
 // cleanup, after the next check or activation, removes it.
 func (m *Manager) cleanup(ctx context.Context) {
 	unlock, err := lockDir(m.cfg.Dir)

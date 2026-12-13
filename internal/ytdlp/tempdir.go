@@ -15,7 +15,7 @@ const runTempPrefix = "vortexdl-ytdlp-"
 var tempRoot atomic.Pointer[string]
 
 // SetTempRoot makes every later yt-dlp process use a fresh TMPDIR under
-// dir, removed when the process ends. The standalone yt-dlp build unpacks
+// dir, removed when the process ends. A one-file yt-dlp build unpacks
 // itself into TMPDIR at every start and runs code from there, so dir must
 // allow running programs; and a killed yt-dlp can't clean up after itself,
 // so the folder is removed for it. An empty dir leaves TMPDIR alone again.

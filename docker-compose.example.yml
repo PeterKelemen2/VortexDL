@@ -23,8 +23,9 @@ services:
     init: true
     read_only: true
     tmpfs:
-      # Writable /tmp. Docker mounts it noexec, so the app unpacks the
-      # standalone yt-dlp into /app/data/tmp instead.
+      # Writable /tmp for yt-dlp's temporary files. Docker mounts it
+      # noexec; a one-file yt-dlp build (YTDLP_ASSET) unpacks itself into
+      # /app/data/tmp instead.
       - /tmp
     cap_drop: [ALL]
     security_opt:

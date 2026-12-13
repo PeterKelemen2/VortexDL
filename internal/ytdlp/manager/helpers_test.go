@@ -171,10 +171,11 @@ func newEnv(t *testing.T, mod func(*Config)) *env {
 	return &env{t: t, ctx: ctx, st: st, gh: gh, m: m, pub: pub, clk: clk, cfg: m.cfg}
 }
 
-// add publishes stable releases with working binaries.
+// add publishes stable releases with working binaries, as the asset the
+// manager is set up to use.
 func (e *env) add(versions ...string) {
 	for _, v := range versions {
-		e.gh.Add(ChannelStable, managertest.Release{Version: v})
+		e.gh.Add(ChannelStable, managertest.Release{Version: v, AssetName: e.cfg.Asset})
 	}
 }
 

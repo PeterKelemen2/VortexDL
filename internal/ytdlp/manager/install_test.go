@@ -224,7 +224,7 @@ func TestInstallRequestValidation(t *testing.T) {
 }
 
 func TestAssetName(t *testing.T) {
-	for arch, want := range map[string]string{"amd64": "yt-dlp_linux", "arm64": "yt-dlp_linux_aarch64", "arm": "", "386": ""} {
+	for arch, want := range map[string]string{"amd64": "yt-dlp_linux.zip", "arm64": "yt-dlp_linux_aarch64.zip", "arm": "", "386": ""} {
 		m := &Manager{cfg: Config{Arch: arch}}
 		if got := m.assetName(); got != want {
 			t.Errorf("assetName(%s) = %q, want %q", arch, got, want)

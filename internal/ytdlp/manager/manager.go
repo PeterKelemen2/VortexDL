@@ -45,7 +45,8 @@ const (
 	EventUpdated         = "ytdlp_updated"
 )
 
-// binaryName is the file name inside YTDLP_DIR/<version>/.
+// binaryName is the program's file name inside YTDLP_DIR/<version>/. A
+// one-folder build also has its _internal folder there.
 const binaryName = "yt-dlp"
 
 // Error is a failure with a stable code (YtdlpError in the API).
@@ -292,7 +293,9 @@ func (m *Manager) Ready(ctx context.Context) bool {
 	return err == nil
 }
 
-// assetName picks the standalone build for this CPU.
+// assetName picks the standalone build for this CPU: the one-folder build
+// (a zip), which starts without unpacking itself into TMPDIR first. The
+// one-file builds (yt-dlp_linux, ...) still work through YTDLP_ASSET.
 func (m *Manager) assetName() string {
 	if m.cfg.Asset != "" {
 		return m.cfg.Asset
@@ -306,11 +309,10 @@ func (m *Manager) assetName() string {
 	}
 	switch arch {
 	case "amd64":
-		return "yt-dlp_linux"
+		return "yt-dlp_linux.zip"
 	case "arm64":
-		return "yt-dlp_linux_aarch64"
+		return "yt-dlp_linux_aarch64.zip"
 	}
-	// armv7 has only a zipped build; other CPUs have none.
 	return ""
 }
 

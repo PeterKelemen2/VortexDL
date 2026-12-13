@@ -22,8 +22,8 @@ const (
 func ytdlpStack(t *testing.T, jobs bool) (*stack, *managertest.Server, *client, *client) {
 	t.Helper()
 	gh := managertest.New(t)
-	gh.Add("stable", managertest.Release{Version: ytOld, PublishedAt: time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)})
-	gh.Add("stable", managertest.Release{Version: ytNew, PublishedAt: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)})
+	gh.Add("stable", managertest.Release{Version: ytOld, AssetName: managertest.ArchiveAsset, PublishedAt: time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)})
+	gh.Add("stable", managertest.Release{Version: ytNew, AssetName: managertest.ArchiveAsset, PublishedAt: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)})
 	s := newStack(t, stackOpts{ytdlpGH: gh, jobs: jobs})
 	admin := setupAdmin(t, s)
 	admin.must(201, "POST", "/admin/users", map[string]any{"username": "bob", "role": "user", "password": pw})
@@ -246,7 +246,7 @@ func TestYtdlpFlow(t *testing.T) {
 func TestYtdlpInstallFailure(t *testing.T) {
 	s, gh, admin, _ := ytdlpStack(t, false)
 	adminID := admin.must(200, "GET", "/auth/me", nil).body["id"].(float64)
-	gh.Add("stable", managertest.Release{Version: "2026.11.21", BadChecksum: true})
+	gh.Add("stable", managertest.Release{Version: "2026.11.21", AssetName: managertest.ArchiveAsset, BadChecksum: true})
 
 	admin.must(202, "POST", "/admin/ytdlp/install", map[string]any{"version": "latest"})
 	st := s.waitInstall(admin, "2026.11.21")

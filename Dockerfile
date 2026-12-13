@@ -129,7 +129,7 @@ RUN MIN_FFMPEG=/opt/ffmpeg/ffmpeg \
     && rm -rf /tmp/ffmpeg-matrix
 
 # ---------------------------------------------------------------------------
-# glibc: the standalone yt-dlp build (yt-dlp_linux) is a PyInstaller bundle
+# glibc: the standalone yt-dlp build (yt-dlp_linux.zip) is a PyInstaller bundle
 # that brings its own Python, OpenSSL, libgcc_s and libffi, but loads these
 # from the system: the glibc loader, libc, libdl, libm, libpthread, librt,
 # libutil, and libz. Measured with LD_DEBUG=libs on yt-dlp 2026.12.12 making

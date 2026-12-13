@@ -10,9 +10,10 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
 )
 
-// SetupYtdlpTemp picks where yt-dlp unpacks itself (plan §7, "/tmp and
-// yt-dlp"). The standalone yt-dlp build unpacks into TMPDIR at every start
-// and runs code from there. Docker mounts a tmpfs /tmp noexec, and a
+// SetupYtdlpTemp picks yt-dlp's TMPDIR (plan §7, "/tmp and yt-dlp"). The
+// default one-folder build only keeps temporary files there, but a one-file
+// build (YTDLP_ASSET, or YTDLP_PATH) unpacks into TMPDIR at every start and
+// runs code from there. Docker mounts a tmpfs /tmp noexec, and a
 // read-only root filesystem without a tmpfs has no writable /tmp at all,
 // so in both cases <data dir>/tmp is used instead.
 //
@@ -30,7 +31,7 @@ func SetupYtdlpTemp(dataDir string, log *slog.Logger, clean bool) {
 				"tmpdir", root, "tmpdir_problem", problem, "data_tmp", dir, "data_tmp_problem", p)
 			return
 		}
-		log.Info("TMPDIR can't be used for yt-dlp; it unpacks itself into the data volume instead",
+		log.Info("TMPDIR can't be used for yt-dlp; its temporary folder goes on the data volume instead",
 			"tmpdir", root, "problem", problem, "dir", dir)
 		root = dir
 	}

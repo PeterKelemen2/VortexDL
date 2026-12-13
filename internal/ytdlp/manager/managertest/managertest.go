@@ -6,12 +6,16 @@
 package managertest
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,9 +28,13 @@ import (
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/ytdlptest"
 )
 
-// Asset is the binary's asset name for amd64 (set manager.Config.Arch to
-// "amd64", or Asset to this).
+// Asset is the one-file build's asset name for amd64. The tests use it
+// through manager.Config.Asset (YTDLP_ASSET).
 const Asset = "yt-dlp_linux"
+
+// ArchiveAsset is the one-folder build's asset name for amd64, the manager's
+// default there (set manager.Config.Arch to "amd64", or Asset to this).
+const ArchiveAsset = "yt-dlp_linux.zip"
 
 // Release is one fake release.
 type Release struct {
@@ -34,7 +42,8 @@ type Release struct {
 	Title       string // default "yt-dlp <version>"
 	PublishedAt time.Time
 	Draft       bool
-	// Binary is the asset's content; nil means FakeBinary(Version).
+	// Binary is the asset's content; nil means FakeBinary(Version), or
+	// FakeArchive(Version, AssetName) when AssetName ends in ".zip".
 	Binary []byte
 	// AssetName defaults to Asset.
 	AssetName string
@@ -108,13 +117,46 @@ func FakeBinary(version string) []byte {
 	return []byte(strings.Replace(ytdlptest.Script, `echo "`+ytdlptest.Version+`"`, `echo "`+version+`"`, 1))
 }
 
+// FakeArchive is a one-folder build named asset (a .zip): the program,
+// named like the asset without ".zip", and an _internal folder. The
+// program is FakeBinary(version), but exits 9 when _internal isn't next to
+// it, as the real one can't start without it.
+func FakeArchive(version, asset string) []byte {
+	prog := strings.Replace(string(FakeBinary(version)), "#!/bin/sh\n",
+		"#!/bin/sh\n[ -f \"$(dirname \"$0\")/_internal/base_library.zip\" ] || { echo 'no _internal' >&2; exit 9; }\n", 1)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name string, mode uint32, data string) {
+		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		h.SetMode(fs.FileMode(mode))
+		w, err := zw.CreateHeader(h)
+		if err != nil {
+			panic(err)
+		}
+		if _, err := io.WriteString(w, data); err != nil {
+			panic(err)
+		}
+	}
+	add("_internal/", 0o755|uint32(fs.ModeDir), "")
+	add("_internal/base_library.zip", 0o644, "python")
+	add("_internal/lib-dynload/_ssl.so", 0o755, "elf")
+	add(strings.TrimSuffix(asset, ".zip"), 0o755, prog)
+	if err := zw.Close(); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
+
 // Add publishes a release in a channel ("stable" or "nightly").
 func (s *Server) Add(channel string, r Release) {
-	if r.Binary == nil {
-		r.Binary = FakeBinary(r.Version)
-	}
 	if r.AssetName == "" {
 		r.AssetName = Asset
+	}
+	if r.Binary == nil {
+		r.Binary = FakeBinary(r.Version)
+		if strings.HasSuffix(r.AssetName, ".zip") {
+			r.Binary = FakeArchive(r.Version, r.AssetName)
+		}
 	}
 	if r.Title == "" {
 		r.Title = "yt-dlp " + r.Version

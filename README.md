@@ -227,7 +227,7 @@ Everything is set with environment variables. Each one can also be read from a f
 | `YTDLP_DIR` | `<data>/yt-dlp` | Installed versions. |
 | `YTDLP_CHECK_TIME` | `00:00` | Nightly update check (local time, plus up to 15 min). |
 | `YTDLP_MAX_BYTES` | `200MiB` | Largest release file accepted. |
-| `YTDLP_ASSET` | by CPU | Release file to use, for example `yt-dlp_linux_aarch64`. |
+| `YTDLP_ASSET` | by CPU | Release file to use. The default is the one-folder build (`yt-dlp_linux.zip`, `yt-dlp_linux_aarch64.zip`), which is unpacked into `YTDLP_DIR`. A one-file build such as `yt-dlp_linux` also works, but it unpacks itself into `TMPDIR` each time it starts. |
 | `YTDLP_RELEASES_URL` | `https://api.github.com` | A mirror of GitHub's release API. |
 | `GITHUB_TOKEN` | – | Raises GitHub's rate limit (sent only to `api.github.com`). |
 | `YTDLP_CACHE_DIR` | `<data>/cache/yt-dlp` | yt-dlp's own cache. |
