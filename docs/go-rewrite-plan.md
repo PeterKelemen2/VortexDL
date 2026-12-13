@@ -592,7 +592,7 @@ Errors use one shape: `{"error": {"code": "invalid_credentials", "message": "...
 FROM node:22-alpine AS web        # npm ci && npm run build → /web/dist
 FROM golang:1.2x AS build         # COPY --from=web dist → web/dist ; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(cat VERSION)"
 FROM alpine:3 AS ffmpeg           # minimal static ffmpeg + ffprobe (see "Minimal ffmpeg" below); pinned FFMPEG_VERSION, source sha256-verified
-FROM gcr.io/distroless/cc-debian12:nonroot   # glibc for the yt-dlp standalone build; no shell, no package manager
+FROM gcr.io/distroless/static-debian12:nonroot   # + the glibc files and libz the yt-dlp standalone build loads; no shell, no package manager (was distroless cc until 2026-12-13)
 COPY --from=build  /out/vortexdl        /usr/local/bin/vortexdl
 COPY --from=ffmpeg /out/ffmpeg /out/ffprobe /usr/local/bin/
 COPY --from=ffmpeg /out/FFMPEG-LICENSE /out/ffmpeg-configure.txt /usr/share/licenses/ffmpeg/
@@ -796,7 +796,7 @@ When the ffmpeg version changes, the matrix runs again before the new build is a
 
 | | Today | Go |
 |---|---|---|
-| Image size | Debian + Python + nginx + supervisor + full ffmpeg + yt-dlp | distroless `cc` + static Go binary + minimal static ffmpeg/ffprobe; yt-dlp downloaded at first run. Measured (2026-12-12): `docker images` shows 83.7 MB; the layers add up to about 61 MB (Go binary 18.8 MB, ffmpeg + ffprobe 13.7 MB, distroless base about 28 MB). |
+| Image size | Debian + Python + nginx + supervisor + full ffmpeg + yt-dlp | distroless `cc` + static Go binary + minimal static ffmpeg/ffprobe; yt-dlp downloaded at first run. Measured (2026-12-12): `docker images` shows 83.7 MB; the layers add up to about 61 MB (Go binary 18.8 MB, ffmpeg + ffprobe 13.7 MB, distroless base about 28 MB). After `docs/backend-slimming-plan.md` (2026-12-13): 48.1 MB on distroless `static`. |
 | Idle memory | uvicorn + nginx + Python yt-dlp import | single Go process, yt-dlp only while jobs run |
 | Queries per authed request | 3–4 | 1 |
 | DB writes per download | 1 per progress tick (many/s) | about 3 (claim, finish, plus a cancel if any) |

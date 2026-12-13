@@ -24,8 +24,9 @@
 #   ffmpeg-test  runs docker/ffmpeg/test-matrix.sh on them; the final stage
 #                copies the binaries from here, so a failing matrix fails the
 #                build
-#   zlib         libz.so.1 from Debian 12, which yt-dlp_linux needs
-#   (final)      gcr.io/distroless/cc-debian12:nonroot
+#   glibc        the glibc files and libz.so.1 from Debian 12 that
+#                yt-dlp_linux loads from the system
+#   (final)      gcr.io/distroless/static-debian12:nonroot
 
 ARG ALPINE_VERSION=3.24
 # Must match the go directive in go.mod.
@@ -128,24 +129,44 @@ RUN MIN_FFMPEG=/opt/ffmpeg/ffmpeg \
     && rm -rf /tmp/ffmpeg-matrix
 
 # ---------------------------------------------------------------------------
-# zlib: the standalone yt-dlp build (yt-dlp_linux) links against the system
-# libz.so.1, which distroless cc doesn't have. Without it yt-dlp exits 127
-# ("error while loading shared libraries: libz.so.1") and the first-run
-# install fails its smoke test. Taken from the Debian release that the
-# runtime image is built from (debian12 = bookworm), so it matches its glibc.
+# glibc: the standalone yt-dlp build (yt-dlp_linux) is a PyInstaller bundle
+# that brings its own Python, OpenSSL, libgcc_s and libffi, but loads these
+# from the system: the glibc loader, libc, libdl, libm, libpthread, librt,
+# libutil, and libz. Measured with LD_DEBUG=libs on yt-dlp 2026.12.12 making
+# HTTPS requests. Nothing else of distroless cc (libssl, libstdc++, libgomp,
+# most of libc6) was used, so the runtime is distroless static plus these
+# files. Without one of them yt-dlp exits 127 ("error while loading shared
+# libraries") and the first-run install fails its smoke test.
+#
+# Taken from the Debian release that the runtime image is built from
+# (debian12 = bookworm). glibc 2.36 has the files and DNS lookups (NSS) and
+# the C.UTF-8 locale built in, so no NSS module or locale file is needed.
 # ---------------------------------------------------------------------------
-FROM debian:12-slim AS zlib
-RUN set -eu; \
-    lib=$(ls /usr/lib/*-linux-gnu/libz.so.1); \
-    mkdir -p "/out$(dirname "$lib")" /out/usr/share/licenses/zlib; \
-    cp -L "$lib" "/out$lib"; \
-    cp /usr/share/doc/zlib1g/copyright /out/usr/share/licenses/zlib/copyright
+FROM debian:12-slim AS glibc
+RUN <<'EOF'
+set -eu
+dir=$(ls -d /usr/lib/*-linux-gnu)
+triplet=${dir##*/}
+case "$(uname -m)" in
+x86_64) loader=/lib64/ld-linux-x86-64.so.2 ;;
+aarch64) loader=/lib/ld-linux-aarch64.so.1 ;;
+*) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+mkdir -p "/out/lib/$triplet" "/out$(dirname "$loader")" \
+    /out/usr/share/licenses/glibc /out/usr/share/licenses/zlib
+for lib in libc.so.6 libdl.so.2 libm.so.6 libpthread.so.0 librt.so.1 libutil.so.1 libz.so.1; do
+    cp -L "$dir/$lib" "/out/lib/$triplet/$lib"
+done
+cp -L "$loader" "/out$loader"
+cp /usr/share/doc/libc6/copyright /out/usr/share/licenses/glibc/copyright
+cp /usr/share/doc/zlib1g/copyright /out/usr/share/licenses/zlib/copyright
+EOF
 
 # ---------------------------------------------------------------------------
-# Runtime. distroless cc: glibc (for the standalone yt-dlp build), CA
-# certificates, tzdata. No shell and no package manager.
+# Runtime. distroless static: CA certificates, tzdata, /etc/passwd. No shell
+# and no package manager. The glibc stage adds what yt-dlp needs.
 # ---------------------------------------------------------------------------
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot
 
 ARG VERSION=
 LABEL org.opencontainers.image.title="VortexDL" \
@@ -153,7 +174,7 @@ LABEL org.opencontainers.image.title="VortexDL" \
       org.opencontainers.image.source="https://github.com/PeterKelemen2/VortexDL" \
       org.opencontainers.image.version="${VERSION}"
 
-COPY --from=zlib /out/ /
+COPY --from=glibc /out/ /
 COPY --from=build /out/vortexdl /usr/local/bin/vortexdl
 # The ffmpeg binaries come from the test stage, so the image only builds
 # when the feature test matrix has passed on exactly these files.

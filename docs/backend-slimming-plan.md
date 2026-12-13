@@ -1,6 +1,6 @@
 # Backend slimming plan
 
-Status: done · 2026-12-13 · items 1–5 are commits `9f7dc53` to `11cf374` on `go-rewrite`
+Status: done · 2026-12-13 · items 1–5 are commits `9f7dc53` to `11cf374` on `go-rewrite`; item 6 was added later
 
 ## Result
 
@@ -12,6 +12,7 @@ Measured the same way as the starting point below, with the build tags from the 
 | Cold build (empty caches) | 11.1 s wall, 56 s CPU | 5.8 s wall, 34 s CPU |
 | Cold build on top of a built standard library | 7.9 s wall, 28 s CPU | 2.8 s wall, 12.3 s CPU |
 | Build cache after a cold build | 214 MB | 136 MB |
+| Docker image (`docker image ls`) | 74.4 MB before item 6 | 48.1 MB |
 | Binary in the image (static) | 15.8 MB | 11.8 MB, SQLite included |
 | Local binary (links the system `libsqlite3`) | 15.8 MB | 10.2 MB |
 | Server start to first `/health` (new database) | 16 ms | 14 ms |
@@ -104,6 +105,20 @@ This removes `ProtonMail/go-crypto` and `cloudflare/circl` (55 MB of module down
 ## 5. Build without HTTP/2
 
 The server speaks plain HTTP (TLS is the reverse proxy's job), and the only HTTP client downloads yt-dlp releases from GitHub. Neither uses HTTP/2. The `nethttpomithttp2` build tag removes the bundled HTTP/2 code: 590 kB of binary.
+
+## 6. Run on distroless static instead of distroless cc
+
+Added after items 1–5, when the base image (about 28 MB) had become the largest part of the image.
+
+The Go binary and ffmpeg are static. Only the standalone yt-dlp build (a PyInstaller bundle) needs glibc. It brings its own Python, OpenSSL, libgcc_s and libffi. Traced with `LD_DEBUG=libs` while yt-dlp 2026.12.12 made HTTPS requests, it loads only the glibc loader, `libc`, `libdl`, `libm`, `libpthread`, `librt`, `libutil`, and `libz` from the system.
+
+- The runtime is `gcr.io/distroless/static-debian12:nonroot` (CA certificates, tzdata, `/etc/passwd`).
+- A `glibc` stage copies those eight files from `debian:12-slim`, the release distroless is built from, with the glibc and zlib copyright files. It replaces the `zlib` stage.
+- glibc 2.36 has the files and DNS lookups (NSS) and the C.UTF-8 locale built in, so no NSS module or locale file is needed.
+
+Checked in the new image: `yt-dlp --version`; HTTPS requests with no loader errors; a real download converted to MP3 by ffmpeg with metadata; and a fresh container that installs yt-dlp on first start, passes its health check, and uses `TZ`.
+
+If a later yt-dlp build loads another system library, the first-run install fails its smoke test with exit code 127. Trace it again with `LD_DEBUG=libs`, and add the library to the `glibc` stage.
 
 ## Not done, on purpose
 
