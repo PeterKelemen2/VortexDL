@@ -52,14 +52,19 @@ fetch() {
 
 mkdir -p "$src" "$out" "$deps"
 
+# Size: every function and variable gets its own section, so the final
+# static link (-Wl,--gc-sections) drops what ffmpeg doesn't reach, also in
+# LAME, libopus and musl. Used with ffmpeg's --enable-lto and --enable-small.
+SIZE_CFLAGS="-ffunction-sections -fdata-sections"
+
 # --- LAME (libmp3lame), static ---------------------------------------------
 cd "$src"
 fetch "$LAME_URL" "$LAME_SHA256" lame.tar.gz
 tar -xzf lame.tar.gz
 cd "lame-$LAME_VERSION"
 # LAME 3.100 is from 2017; -std=gnu17 keeps a newer GCC (C23 by default)
-# from rejecting old-style code.
-CFLAGS="-O2 -std=gnu17" ./configure --prefix="$deps" \
+# from rejecting old-style code. $SIZE_CFLAGS: see below.
+CFLAGS="-O2 -std=gnu17 $SIZE_CFLAGS" ./configure --prefix="$deps" \
     --enable-static --disable-shared --disable-frontend --disable-gtktest \
     --disable-dependency-tracking
 make -j"$jobs"
@@ -71,7 +76,7 @@ cd "$src"
 fetch "$OPUS_URL" "$OPUS_SHA256" opus.tar.gz
 tar -xzf opus.tar.gz
 cd "opus-$OPUS_VERSION"
-./configure --prefix="$deps" \
+CFLAGS="-O2 $SIZE_CFLAGS" ./configure --prefix="$deps" \
     --enable-static --disable-shared --disable-doc --disable-extra-programs \
     --disable-dependency-tracking
 make -j"$jobs"
@@ -91,10 +96,12 @@ cd "ffmpeg-$FFMPEG_VERSION"
 #  --enable-zlib: the PNG decoder and encoder depend on zlib, which is
 #    autodetected (and so off) by default.
 #  --pkg-config-flags=--static and -static: link everything statically.
+#  --enable-lto, $SIZE_CFLAGS and -Wl,--gc-sections: a smaller binary.
 set -- \
     --pkg-config-flags=--static \
-    --extra-cflags="-I$deps/include" \
-    --extra-ldflags="-L$deps/lib -static" \
+    --extra-cflags="-I$deps/include $SIZE_CFLAGS" \
+    --extra-ldflags="-L$deps/lib -static -Wl,--gc-sections" \
+    --enable-lto \
     --extra-libs=-lm \
     --disable-everything --disable-autodetect --disable-network \
     --disable-doc --disable-debug \
