@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter } from '@/router/router'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/utils/api'
 import { formatDateTime } from '@/utils/format'

@@ -1,5 +1,5 @@
 <script setup>
-import { useRouter } from 'vue-router'
+import { useRouter } from '@/router/router'
 import { ArrowLeft, Download } from '@/icons'
 import BrandMark from '@/components/BrandMark.vue'
 import { BRAND_NAME } from '@/constants/branding'

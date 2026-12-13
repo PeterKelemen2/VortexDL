@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter } from '@/router/router'
 import { useYtdlpStore } from '@/stores/ytdlp'
 import { useToast } from '@/composables/useToast'
 import { formatBytes } from '@/utils/format'

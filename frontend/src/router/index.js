@@ -1,9 +1,9 @@
-import { createRouter, createWebHistory } from 'vue-router'
 // Most visits start on home or login, so those two are in the main bundle.
 // The other views load when they are first opened.
 import LoginView from '@/views/LoginView.vue'
 import HomeView from '@/views/HomeView.vue'
 import { useAuthStore } from '@/stores/auth'
+import { createRouter } from '@/router/router'
 import { BRAND_NAME } from '@/constants/branding'
 
 const routes = [
@@ -11,25 +11,25 @@ const routes = [
   {
     path: '/settings',
     name: 'settings',
-    component: () => import('@/views/SettingsView.vue'),
+    load: () => import('@/views/SettingsView.vue'),
     meta: { title: 'Settings', requiresAuth: true },
   },
   {
     path: '/not-found',
     name: 'not-found',
-    component: () => import('@/views/NotFoundView.vue'),
+    load: () => import('@/views/NotFoundView.vue'),
     meta: { title: 'Not Found' },
   },
   {
     path: '/forbidden',
     name: 'forbidden',
-    component: () => import('@/views/ForbiddenView.vue'),
+    load: () => import('@/views/ForbiddenView.vue'),
     meta: { title: 'Forbidden' },
   },
   {
     path: '/register',
     name: 'register',
-    component: () => import('@/views/RegisterView.vue'),
+    load: () => import('@/views/RegisterView.vue'),
     meta: { title: 'Set up', guestOnly: true },
   },
   {
@@ -38,13 +38,7 @@ const routes = [
     component: LoginView,
     meta: { title: 'Login', guestOnly: true },
   },
-  { path: '/:pathMatch(.*)*', redirect: '/not-found' },
 ]
-
-const router = createRouter({
-  history: createWebHistory(),
-  routes,
-})
 
 // Only allow redirects to internal paths (no protocol-relative or external URLs).
 function resolveRedirect(redirectParam) {
@@ -53,12 +47,12 @@ function resolveRedirect(redirectParam) {
     redirectParam.startsWith('/') &&
     !redirectParam.startsWith('//')
   ) {
-    return { path: redirectParam }
+    return redirectParam
   }
   return { name: 'home' }
 }
 
-router.beforeEach(async (to) => {
+async function beforeEach(to) {
   const auth = useAuthStore()
   await auth.init()
 
@@ -89,12 +83,10 @@ router.beforeEach(async (to) => {
   }
 
   return true
-})
+}
 
-router.afterEach((to) => {
-  const title =
-    to.meta.title && typeof to.name === 'string' ? `${to.meta.title} | ${BRAND_NAME}` : BRAND_NAME
-  document.title = title
-})
+function afterEach(to) {
+  document.title = to.meta.title ? `${to.meta.title} | ${BRAND_NAME}` : BRAND_NAME
+}
 
-export default router
+export default createRouter({ routes, notFound: 'not-found', beforeEach, afterEach })

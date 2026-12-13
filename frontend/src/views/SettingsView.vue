@@ -1,6 +1,6 @@
 <script setup>
 import { computed, defineAsyncComponent } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
+import { useRouter, useRoute } from '@/router/router'
 import { useAuthStore } from '@/stores/auth'
 import { ContactRound, Users, Shield, ScrollText, Download } from '@/icons'
 

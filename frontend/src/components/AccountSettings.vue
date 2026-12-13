@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, reactive, watch, onMounted, onBeforeUnmount } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave } from '@/router/router'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/utils/api'
 import { profileImageUrl } from '@/utils/url'
