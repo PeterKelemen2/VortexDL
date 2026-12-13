@@ -26,8 +26,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ProtonMail/go-crypto/openpgp"
-
+	"github.com/PeterKelemen2/VortexDL/internal/pgp"
 	"github.com/PeterKelemen2/VortexDL/internal/store"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp"
 )
@@ -85,7 +84,7 @@ type Config struct {
 	// RetryMin and RetryMax bound the first-run install back-off.
 	RetryMin, RetryMax time.Duration
 	// KeyRing verifies the checksum files; nil means yt-dlp's key.
-	KeyRing openpgp.EntityList
+	KeyRing []*pgp.PublicKey
 	// Arch overrides runtime.GOARCH (tests).
 	Arch string
 }
@@ -102,7 +101,7 @@ type Manager struct {
 	log    *slog.Logger
 	pub    Publisher
 	client *client
-	kr     openpgp.EntityList
+	kr     []*pgp.PublicKey
 	now    func() time.Time
 
 	// static is set when YTDLP_PATH is used: the manager is then off.

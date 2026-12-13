@@ -6,7 +6,8 @@
 package managertest
 
 import (
-	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,9 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ProtonMail/go-crypto/openpgp"
-	"github.com/ProtonMail/go-crypto/openpgp/packet"
-
+	"github.com/PeterKelemen2/VortexDL/internal/pgp"
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/ytdlptest"
 )
 
@@ -56,9 +55,9 @@ type Release struct {
 type Server struct {
 	*httptest.Server
 	// KeyRing verifies this server's releases.
-	KeyRing openpgp.EntityList
+	KeyRing []*pgp.PublicKey
 
-	signer, other *openpgp.Entity
+	signer, other signingKey
 
 	mu       sync.Mutex
 	releases map[string][]Release // by channel
@@ -76,21 +75,32 @@ var repos = map[string]string{
 // New starts a server with no releases; it is closed when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{releases: map[string][]Release{}, signer: newEntity(t, "signer"), other: newEntity(t, "attacker")}
-	s.KeyRing = openpgp.EntityList{s.signer}
+	keys := testKeys()
+	s := &Server{releases: map[string][]Release{}, signer: keys[0], other: keys[1]}
+	s.KeyRing = []*pgp.PublicKey{s.signer.pub}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
 	return s
 }
 
-func newEntity(t testing.TB, name string) *openpgp.Entity {
-	t.Helper()
-	e, err := openpgp.NewEntity(name, "test", name+"@example.invalid", &packet.Config{Algorithm: packet.PubKeyAlgoEdDSA})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return e
+type signingKey struct {
+	priv *rsa.PrivateKey
+	pub  *pgp.PublicKey
 }
+
+// testKeys are the signer's key and an attacker's key. RSA keys are slow to
+// make, so every server in a test binary shares the same two.
+var testKeys = sync.OnceValue(func() [2]signingKey {
+	var out [2]signingKey
+	for i := range out {
+		priv, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			panic(err)
+		}
+		out[i] = signingKey{priv, pgp.NewPublicKey(&priv.PublicKey, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))}
+	}
+	return out
+})
 
 // FakeBinary is the fake yt-dlp (ytdlptest.Script) printing version for
 // --version, so a verified install also runs jobs.
@@ -150,11 +160,11 @@ func (s *Server) sig(r Release) []byte {
 	if r.BadSignature {
 		key = s.other
 	}
-	var buf bytes.Buffer
-	if err := openpgp.DetachSign(&buf, key, bytes.NewReader(s.sums(r)), nil); err != nil {
+	sig, err := pgp.Sign(key.priv, key.pub, s.sums(r), r.PublishedAt)
+	if err != nil {
 		panic(err)
 	}
-	return buf.Bytes()
+	return sig
 }
 
 func (s *Server) serve(w http.ResponseWriter, req *http.Request) {

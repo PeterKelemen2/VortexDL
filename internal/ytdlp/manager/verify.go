@@ -7,8 +7,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
-	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/PeterKelemen2/VortexDL/internal/pgp"
 )
 
 // publicKey is yt-dlp's release signing key, from public.key in the yt-dlp
@@ -22,26 +23,20 @@ var publicKey []byte
 const publicKeyFingerprint = "ac0cbbe6848d6a873464af4e57cf65933b5a7581"
 
 // DefaultKeyRing returns yt-dlp's signing key.
-func DefaultKeyRing() (openpgp.EntityList, error) {
-	kr, err := openpgp.ReadArmoredKeyRing(bytes.NewReader(publicKey))
+func DefaultKeyRing() ([]*pgp.PublicKey, error) {
+	k, err := pgp.ReadArmoredPublicKey(publicKey)
 	if err != nil {
 		return nil, fmt.Errorf("embedded yt-dlp key: %w", err)
 	}
-	if len(kr) != 1 || hex.EncodeToString(kr[0].PrimaryKey.Fingerprint) != publicKeyFingerprint {
+	if k.Fingerprint() != publicKeyFingerprint {
 		return nil, fmt.Errorf("embedded yt-dlp key: unexpected fingerprint")
 	}
-	return kr, nil
+	return []*pgp.PublicKey{k}, nil
 }
 
 // verifySignature checks a detached signature (binary or armored) of data.
-func verifySignature(kr openpgp.KeyRing, data, sig []byte) error {
-	var err error
-	if bytes.HasPrefix(bytes.TrimSpace(sig), []byte("-----BEGIN")) {
-		_, err = openpgp.CheckArmoredDetachedSignature(kr, bytes.NewReader(data), bytes.NewReader(sig), nil)
-	} else {
-		_, err = openpgp.CheckDetachedSignature(kr, bytes.NewReader(data), bytes.NewReader(sig), nil)
-	}
-	return err
+func verifySignature(kr []*pgp.PublicKey, data, sig []byte) error {
+	return pgp.Verify(kr, data, sig, time.Now())
 }
 
 // checksumFor finds the SHA-256 of name in a SHA2-256SUMS file

@@ -117,7 +117,7 @@ I confirmed each item below in the code. These problems are the reasons for the 
 | Queries | Hand-written `database/sql` in `internal/store` | Plain SQL, no ORM and no code generator. The app needs a few dozen queries, so a generator costs more than it saves. Each query helper takes a `Querier`, so it runs inside or outside a transaction. |
 | Migrations | Embedded SQL files, applied by `internal/store/migrate.go` | Runs from the binary (`vortexdl migrate`). Was `pressly/goose` until 2026-12-13; the history stays in goose's `goose_db_version` table and format. |
 | Passwords | `golang.org/x/crypto/argon2` (argon2id) + legacy bcrypt verifier | Existing users can still log in (see §6). |
-| Release signature check | `ProtonMail/go-crypto/openpgp` | Checks the yt-dlp `SHA2-256SUMS.sig` against yt-dlp's signing key, which is embedded in the binary. |
+| Release signature check | `internal/pgp` (on `crypto/rsa`) | Checks the yt-dlp `SHA2-256SUMS.sig` against yt-dlp's signing key, which is embedded in the binary. Was `ProtonMail/go-crypto/openpgp` until 2026-12-13; `internal/pgp` supports only what the check needs (a v4 RSA key, a v4 binary-document signature, SHA-2). |
 | Filesystem confinement | `os.Root` (stdlib) | Every read and write in a destination folder is confined to that folder, including through symlinks. |
 | Images | stdlib `image/*` + `x/image/webp` (decode) + `x/image/draw` | `image.DecodeConfig` checks dimensions **before** decoding. |
 | Rate limiting | `x/time/rate`, keyed buckets with TTL eviction | |
@@ -395,7 +395,7 @@ The image does **not** contain yt-dlp. The app downloads it on first run, keeps 
 **Verification before anything runs.** A downloaded binary runs with the app's permissions, so it is treated as untrusted until checked:
 1. It is downloaded over HTTPS, from `github.com` and its asset CDN only, with a size cap (`YTDLP_MAX_BYTES`, default 200 MB).
 2. Its SHA-256 must match the release's `SHA2-256SUMS` file.
-3. `SHA2-256SUMS.sig` must verify against **yt-dlp's release signing key, which is embedded in the Go binary** (`ProtonMail/go-crypto/openpgp`). Steps 2 and 3 together mean a tampered asset or a swapped checksum file is rejected.
+3. `SHA2-256SUMS.sig` must verify against **yt-dlp's release signing key, which is embedded in the Go binary** (`internal/pgp`). Steps 2 and 3 together mean a tampered asset or a swapped checksum file is rejected.
 4. `chmod 0755`, then a smoke test: `yt-dlp --version` must print the expected version within 10 s.
 5. Only then is it moved into place.
 

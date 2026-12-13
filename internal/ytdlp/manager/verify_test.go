@@ -12,8 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ProtonMail/go-crypto/openpgp"
-
 	"github.com/PeterKelemen2/VortexDL/internal/ytdlp/manager/managertest"
 )
 
@@ -66,7 +64,7 @@ func TestOtherKeyRejectsRealRelease(t *testing.T) {
 	if err := verifySignature(gh.KeyRing, sums, sig); err == nil {
 		t.Fatal("the test key verifies yt-dlp's signature")
 	}
-	if err := verifySignature(openpgp.EntityList{}, sums, sig); err == nil {
+	if err := verifySignature(nil, sums, sig); err == nil {
 		t.Fatal("an empty key ring verifies")
 	}
 }
