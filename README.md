@@ -4,6 +4,15 @@ A self-hosted web front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp), buil
 
 The server is a single Go binary with the Vue frontend embedded. It stores everything in one SQLite file, and the Docker image adds only a small static ffmpeg. yt-dlp itself is not bundled: the app downloads it on first start, checks its signature, and keeps it up to date.
 
+<p align="center">
+  <img src="assets/ui_screenshot.png"
+       alt="The VortexDL download page in the dark theme: the download form with a link, 1080p and the Videos folder picked, and a list of downloads with one in progress and three saved to server folders.">
+</p>
+
+<p align="center">
+  <em>The download page: one video downloading, and a playlist, an MP3 and a video saved to server folders.</em>
+</p>
+
 - [Features](#features)
 - [Quick start (Docker)](#quick-start-docker)
 - [Upgrading from the Python version](#upgrading-from-the-python-version)
