@@ -89,6 +89,8 @@ docker compose stop && tar -czf vortex-backup-$(date +%Y%m%d).tar.gz data && doc
 
 ## Upgrading from the Python version
 
+Versions up to **0.1.0** are the Python version (FastAPI, nginx, supervisord). From **0.2.0** on, VortexDL is the Go server described here. Both are published as `ghcr.io/peterkelemen2/vortex-dl`: `:0.1.0` stays available for the Python version, and `:latest` follows the Go version.
+
 The Go server takes over the Python version's data volume in place:
 - The database is migrated on the first start.
 - Passwords keep working. Each one is re-hashed with argon2id the next time its user signs in.
@@ -121,12 +123,24 @@ What changes for users:
    - Remove `JWT_SECRET`, `CORS_ORIGINS`, `COOKIE_SAMESITE`, `REMOTE_SECRET_KEY` and the `PROFILE_IMAGE_*` sizes, also from an `env_file:`. The server logs a warning for each old setting it ignores.
    - Remove the email settings (`SMTP_*`, `EMAIL_FROM*`, `FRONTEND_URL`, `INITIAL_ADMIN_EMAIL` and the like) and `REGISTRATION_MODE`. They are ignored, with a warning.
    - `SECURE_COOKIES` and `SQLALCHEMY_DATABASE_URI` are still read; their new names are `COOKIE_SECURE` and `DATABASE_PATH`.
-3. **Start it:** `docker compose pull && docker compose up -d`, then follow `docker compose logs -f`. You should see the migrations applied, the photo import summary and the yt-dlp install.
+3. **Start it** with `image: ghcr.io/peterkelemen2/vortex-dl:0.2.0` (or `:latest`): `docker compose pull && docker compose up -d`, then follow `docker compose logs -f`. You should see the migrations applied, the photo import summary and the yt-dlp install.
 4. **Sign in** with an existing account. If a login fails, set a new password from the command line: `docker compose exec vortex-dl vortexdl user set-password --username NAME`.
 
 Without a `user:` line the container runs as 10001:10001, and the folders must belong to that UID instead (`sudo chown -R 10001:10001 data uploads downloads`).
 
-**Automatic image updates** (Watchtower and the like): the Go version is published as `:latest`. If an old install follows `:latest`, it would get the new image on the old compose file, without the backup step and on the wrong port. Pin the old version's tag until you have done the steps above.
+**Automatic image updates** (Watchtower and the like): the Go version is published as `:latest`. If an old install follows `:latest`, it would get the new image on the old compose file, without the backup step and on the wrong port. Pin `image: ghcr.io/peterkelemen2/vortex-dl:0.1.0` until you have done the steps above.
+
+### Going back to the Python version
+
+The Python version can't read the database after the Go server has migrated it (the password hashes change), so a rollback restores `data` from the backup of step 1. The Go server doesn't change `uploads` (mounted read-only) or the files in `downloads`:
+
+```sh
+docker compose down
+mv data data-go      # keep the Go version's data until the rollback works
+tar -xzf vortex-python-backup.tar.gz data
+```
+
+Then put back the old `compose.yml` with `image: ghcr.io/peterkelemen2/vortex-dl:0.1.0`, and start it. Users, jobs and settings changed in the Go version are not in the restored database; files it saved to server folders stay where they are.
 
 ### Checking an upgrade before you switch
 
@@ -141,7 +155,7 @@ sudo cp -a uploads /tmp/vortex-upgrade-uploads
 docker run --rm -p 18080:8080 --user 1000:1000 \
   -v /tmp/vortex-upgrade-test:/app/data \
   -v /tmp/vortex-upgrade-uploads:/app/uploads:ro \
-  ghcr.io/peterkelemen2/vortex-dl:latest
+  ghcr.io/peterkelemen2/vortex-dl:0.2.0
 # In another terminal:
 curl -si -c /tmp/jar -H 'Content-Type: application/json' \
   -d '{"username":"YOUR_USER","password":"YOUR_PASSWORD"}' http://localhost:18080/auth/login | head -1   # HTTP/1.1 200 OK
