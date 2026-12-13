@@ -6,32 +6,84 @@ on:
   push:
     branches-ignore:
       - main
+    paths-ignore:
+      # Nothing here can change what the Go checks find. api/ stays: the
+      # audit tests read api/openapi.yaml.
+      - "**.md"
+      - "docs/**"
+      - "frontend/**"
+      - "backend/**"
+      - "docker/**"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker-compose*.yml"
+      - ".vscode/**"
+      - ".claude/**"
+      - ".impeccable/**"
   pull_request:
+    paths-ignore:
+      # The same list as for push.
+      - "**.md"
+      - "docs/**"
+      - "frontend/**"
+      - "backend/**"
+      - "docker/**"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker-compose*.yml"
+      - ".vscode/**"
+      - ".claude/**"
+      - ".impeccable/**"
+  # New vulnerabilities in Go or the modules turn up without a push.
+  schedule:
+    - cron: "17 5 * * 1"
   workflow_call:
 
 permissions:
   contents: read
 
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    env:
-      # The Makefile's TAGS: link the system SQLite instead of compiling the
-      # copy bundled with the driver.
-      CGO_ENABLED: "1"
-      GOFLAGS: -tags=libsqlite3,sqlite_omit_load_extension,netgo,osusergo,nethttpomithttp2
+# The Makefile's TAGS: link the system SQLite instead of compiling the copy
+# bundled with the driver (also for vet, which would compile it otherwise).
+env:
+  CGO_ENABLED: "1"
+  GOFLAGS: -tags=libsqlite3,sqlite_omit_load_extension,netgo,osusergo,nethttpomithttp2
 
+# lint and test run in parallel, each with its own Go cache. setup-go's
+# cache is keyed on go.sum and saved only when that key is new, so it froze
+# at the first commit after a dependency change. These caches are saved
+# after every run and restored from the newest one, so unchanged packages
+# are neither compiled nor tested again.
+jobs:
+  lint:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # The package lists on the runner are usually current enough; update
+      # them only when the install fails.
       - name: Install SQLite headers
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev
+        run: |
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev; }
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false
+
+      - name: Go cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/staticcheck
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-lint-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-lint-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-${{ runner.os }}-lint-
 
       - name: Vet
         run: go vet ./...
@@ -45,6 +97,34 @@ jobs:
       # code that is actually called.
       - name: Govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install SQLite headers
+        run: |
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev; }
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Go cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-test-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-test-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-${{ runner.os }}-test-
 
       - name: Test
         run: go test -race ./...
